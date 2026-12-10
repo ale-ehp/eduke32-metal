@@ -1,0 +1,73 @@
+# Compatibility and testing
+
+## Release status
+
+The engine and bundled port checks used **0.1.15**, based on EDuke32 r10673-0baaeaab4. The tested build is available as a [GitHub prerelease](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.15-beta). Earlier checks used 0.1.12. The Polymer rendering evaluation used local development builds based on 0.1.15.
+
+Each of the 12 entries in the gameplay and DOSBox tables had one completed movement pass of roughly 63–88 seconds after level entry. The recorded passes include walking, turns, and a return to the menu where available. Measurements were visual and windowed. Some isolated runs used invulnerability or no enemies to avoid respawns. The coverage is limited to the routes shown.
+
+### 0.1.15 engine and bundled port
+
+| Content | Path | Active play | Route / result |
+| --- | --- | ---: | --- |
+| Duke Nukem 3D Shareware | EDuke32, Polymost MSL | 72.6 s | Hollywood Holocaust, four rooftop sectors, grating and skyline. Street route remains untested in this pass. |
+| Platoon | EDuke32, Polymost ANGLE Metal | 67.6 s | Alpha Bravo, two sectors in the first building. The vehicle and ground were visible from the saved window view in a separate check. |
+| Retaliation | EDuke32, Polymost ANGLE Metal | 67.8 s | User map, entrance, alley, vehicle and connecting passages. Enemies disabled for the final pass. |
+| Shadow Warrior Shareware 1.2 | VoidSW, Polymost ANGLE Metal | 73.1 s | Seppuku Station, dojo, street and facades. Invulnerability used in the test profile. |
+
+No obvious render corruption in the sampled sections and menus of these four runs. Retaliation and Platoon are custom Duke content. Shadow Warrior uses the separate VoidSW executable bundled with 0.1.15.
+
+### Separate DOSBox Staging checks
+
+| Content | Active play | Route / result |
+| --- | ---: | --- |
+| Ken-Build | 87.0 s | NUKELAND demo map, initial room and blue area. |
+| Witchaven demo | 62.9 s | First-level passages and menu. Dark areas limit visual coverage. |
+| Redneck Rampage demo | 78.3 s | Road and fences. Enemies disabled in the test profile. |
+| TekWar demo | 83.8 s | City, lit platforms and corridors, then menu. A different route briefly showed black world rendering with the HUD still visible. |
+| Rise of the Triad shareware | 83.2 s | The HUNT Begins area 1, doors and structures. Temporary invulnerability at the start. |
+| Blood 1.11 shareware | 88.1 s | Cradle to Grave, starting pit and nearby stone passage. Enemies and attract demos disabled. |
+| PowerSlave demo | 70.1 s | Starting corridor, stone passages and open courtyard. |
+| Exhumed demo | 70.2 s | Starting corridor and courtyard, then back toward the structure. |
+
+DOSBox results cover the original DOS executables. They do not establish EDuke32 Metal compatibility. Previous loader checks also verified that Blood and Cryptic Passage data and the ROTT map/WAD formats require their own ports.
+
+### Earlier verification
+
+The public 0.1.12 work covered Duke shareware, Ion Fury: Aftershock gameplay, renderer selection, and windowed and fullscreen presentation, including the 16:9 4K rendering mode. Aftershock did not run as part of this 0.1.15 timed suite.
+
+### Polymer rendering on Metal
+
+The public beta uses **Polymer (ANGLE Metal)** for dynamic lighting. GL4ES and ANGLE translate Polymer’s OpenGL draw calls into Metal work. We also built a direct Metal Polymer prototype that submits level geometry, indexed ART textures, and point-light passes to Metal. GPU captures confirmed direct draws for the tested scene, and the timed direct runs recorded zero ANGLE draw calls. Polymost has its own native Metal renderer in the public beta.
+
+The same development build ran both renderers in Duke Nukem 3D Shareware E1L1 on an Apple silicon Mac, with a 3840×2160 render target, fullscreen output, and VSync disabled. Each timed run followed the same scripted movement route and used the same point light. We instrumented presentation separately to measure the cadence reported by macOS.
+
+| Metric | GL4ES / ANGLE Metal | Direct Metal Polymer prototype |
+| --- | ---: | ---: |
+| Engine frame submissions per second in the 5-second run | 397.6 | 225.2–228.4 across two runs |
+| Nonzero Metal presentation timestamps in a separate 5-second run | 1,108 | 1,144 |
+| 95th-percentile time between those presentation timestamps | 6.23 ms | 6.29 ms |
+
+ANGLE’s fences confirmed that the submitted GPU work reached completion. The monitor was configured at 120 Hz. The timestamp counts describe presentation events reported by Metal. Panel scanout and input-to-display latency would require separate measurements. [Apple’s presentation timestamp reference](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime?changes=_7_1)
+
+On the direct path, acquiring a drawable took about 3.5 ms at the median. Acquiring it later, committing the 4K scene earlier, and moving presentation to a separate thread produced similar frame rates. In a separate diagnostic, Metal completed about 217 frames per second even when GPU work consisted of clearing and compositing. Median GPU time was 0.87 ms and the drawable wait persisted. Under this presentation configuration, reducing scene shading alone failed to increase throughput. [Apple’s drawable acquisition reference](https://developer.apple.com/documentation/quartzcore/cametallayer/nextdrawable%28%29?changes=_2_2&language=objc)
+
+We also tested an optimization that removes redundant depth writes from additive light passes. Rendering identical input with the two versions gave byte-identical 4K RGB output and hardware depth in two fixed scenes. In the heavier scene it reduced the 95th-percentile GPU time from 4.63 ms to 3.61 ms, while completed frames per second fell from 227.4 to 223.0.
+
+The prototype stayed below the 240-frame/s target in this workload and remains experimental.
+
+### Still open
+
+- [ ] Independently test 0.1.15 from a clean Apple silicon Mac or macOS account, including Finder startup, audio output, peripherals and saved settings.
+- [ ] Add targeted validation for NAM and WWII GI with their respective data, and rerun Aftershock on 0.1.15. Confirm audio and controllers separately from the visual QA.
+- [ ] Extend the coverage beyond the routes above and repeat the 0.1.15 fullscreen and renderer-transition checks.
+- [ ] Track the backend-specific fixes and scope gaps linked below.
+
+### Related issues
+
+- [#2](https://github.com/ale-ehp/eduke32-metal/issues/2) — Indexed ART on ANGLE and remaining palette and transparency verification
+- [#3](https://github.com/ale-ehp/eduke32-metal/issues/3) — Native Metal sky clipping, fix verified in 0.1.15
+- [#4](https://github.com/ale-ehp/eduke32-metal/issues/4) — Historical Save Game overlay regression, local checks passed
+- [#5](https://github.com/ale-ehp/eduke32-metal/issues/5) — Separate TekWar DOSBox observation
+- [#6](https://github.com/ale-ehp/eduke32-metal/issues/6) — Native renderer compatibility coverage for advanced mod content
+- [#7](https://github.com/ale-ehp/eduke32-metal/issues/7) — Clean Mac acceptance checks

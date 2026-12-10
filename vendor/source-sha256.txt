@@ -1,0 +1,10 @@
+820440072f8f5b50188c1dae104f2ad25984de268785be40c41a099a510f0aec  vendor/sources/SDL2-2.30.3-source.tar.gz
+5037dc53af3efde1dc9a7043be8b2d242d914afa39c95d270b9d58cb3c1d8dc6  vendor/sources/angle-c5bf49e78850a5335a8fa2a7bfb53b559fbfc927.tar.gz
+4fab9d412a30ba06f936f8cb56c8c32e1aa513f40b7f7cb84dc6c369da51306e  vendor/sources/chromium-150.0.7871.250-DEPS
+368cca1106be99d39ecd32a38d8305585d802a475effb66380b91ffc9bcf709b  vendor/sources/chromium-LICENSE
+b4c8863547420103d268196abee159f550ae41b2aa46a840faad58381bfa017d  vendor/sources/electron-43.8.13-DEPS
+88c1915f511cb164626c51cbb9a766f3d91be3186b5590b9359bb88483ae21b2  vendor/sources/electron-43.8.13-SHASUMS256.txt
+a56a02e16fa232c619d06bcc4a02dd8790adffa8db48ce8f50aba51ad2372363  vendor/sources/electron-43.8.13-source.tar.gz
+f2c1c76592a82ffff8413ba3c4a1299b6c7ab06c734dee03fd88630485c2b920  vendor/sources/flac-1.5.0-source.tar.xz
+5c8253428e181840cd20d41f3ca16557a9cc04bad4a3d04cce84808677fa1061  vendor/sources/libogg-1.3.6.tar.xz
+b19c48b6384c5f9352d4c861a9659e3e7041918aad23da63e84559674816adac  vendor/sources/libvpx-1.16.0-source.tar.gz

@@ -1,0 +1,148 @@
+diff --git a/src/gl/directstate.c b/src/gl/directstate.c
+index a2c7edb..00f5ea2 100644
+--- a/src/gl/directstate.c
++++ b/src/gl/directstate.c
+@@ -366,7 +366,9 @@ void APIENTRY_GL4ES gl4es_glEnableClientStateIndexed(GLenum array, GLuint index)
+         errorShim(GL_INVALID_ENUM);
+     }
+ }
+-AliasDecl(void,gl4es_glEnableClientStatei,(GLenum array, GLuint index),gl4es_glEnableClientStateIndexed);
++void APIENTRY_GL4ES gl4es_glEnableClientStatei(GLenum array, GLuint index) {
++    gl4es_glEnableClientStateIndexed(array, index);
++}
+ 
+ void APIENTRY_GL4ES gl4es_glDisableClientStateIndexed(GLenum array, GLuint index) {
+     DBG(printf("glDisableClientStateIndexed(%s, %d)\n", PrintEnum(array), index);)
+@@ -380,7 +382,9 @@ void APIENTRY_GL4ES gl4es_glDisableClientStateIndexed(GLenum array, GLuint index
+         errorShim(GL_INVALID_ENUM);
+     }
+ }
+-AliasDecl(void,gl4es_glDisableClientStatei,(GLenum array, GLuint index),gl4es_glDisableClientStateIndexed);
++void APIENTRY_GL4ES gl4es_glDisableClientStatei(GLenum array, GLuint index) {
++    gl4es_glDisableClientStateIndexed(array, index);
++}
+ 
+ void APIENTRY_GL4ES gl4es_glEnableVertexArray(GLuint vaobj, GLenum array) {
+     DBG(printf("glEnableVertexArray(%d, %s)\n", vaobj, PrintEnum(array));)
+diff --git a/src/gl/fpe.c b/src/gl/fpe.c
+index a3d0d27..aa20cf7 100644
+--- a/src/gl/fpe.c
++++ b/src/gl/fpe.c
+@@ -1308,7 +1308,7 @@ void realize_glenv(int ispoint, int first, int count, GLenum type, const void* i
+                     tmp[2]+=1.f;
+                     vector4_normalize(tmp);
+                 }
+-                GoUniformfv(glprogram, glprogram->builtin_lights[i].halfVector, 1, 1, tmp);
++                GoUniformfv(glprogram, glprogram->builtin_lights[i].halfVector, 4, 1, tmp);
+                }
+                GoUniformfv(glprogram, glprogram->builtin_lights[i].spotDirection, 3, 1, glstate->light.lights[i].spotDirection);
+                GoUniformfv(glprogram, glprogram->builtin_lights[i].spotExponent, 1, 1, &glstate->light.lights[i].spotExponent);
+diff --git a/src/gl/gl4es.h b/src/gl/gl4es.h
+index 0e20d34..fad0b8d 100644
+--- a/src/gl/gl4es.h
++++ b/src/gl/gl4es.h
+@@ -2,6 +2,8 @@
+ #define _GL4ES_GL4ES_H_
+ 
+ #include "khash.h"
++#include <stdio.h>
++#include <stdlib.h>
+ 
+ #ifdef __ARM_NEON__
+ #include <arm_neon.h>
+@@ -107,12 +109,18 @@ static inline void errorGL() {	// next glGetError will be from GL
+     else if(glstate->type_error==2)
+         glstate->type_error = 1;    // will need to read glGetError...
+ }
+-static inline void errorShim(GLenum error) {	// next glGetError will be "error" from gl4es
++static inline void errorShimAt(GLenum error, const char *function) {	// next glGetError will be "error" from gl4es
++    static unsigned warnings;
++    if (error && warnings < 4 && getenv("ION_FULL_METAL_GL_DEBUG")) {
++        ++warnings;
++        fprintf(stderr, "GL4ES shim %s error 0x%x\n", function, error);
++    }
+     if(glstate->type_error && glstate->shim_error==GL_NO_ERROR)
+ 	    glstate->type_error = 1;
+     if(glstate->shim_error == GL_NO_ERROR)
+ 	    glstate->shim_error = error;
+ }
++#define errorShim(error) errorShimAt(error, __func__)
+ static inline void noerrorShim() {
+     if(glstate->type_error && glstate->shim_error==GL_NO_ERROR)
+ 	    glstate->type_error = 1;
+diff --git a/src/gl/gl_lookup.c b/src/gl/gl_lookup.c
+index 7eba566..a5e0115 100644
+--- a/src/gl/gl_lookup.c
++++ b/src/gl/gl_lookup.c
+@@ -35,7 +35,7 @@ void gl4es_Stub(void *x, ...) {
+ void APIENTRY_GL4ES gl4es_Stub(void *x) {}
+ #endif
+ 
+-void* APIENTRY_GL4ES gl4es_GetProcAddress(const char *name) {
++__attribute__((visibility("default"))) void* APIENTRY_GL4ES gl4es_GetProcAddress(const char *name) {
+     DBG(printf("glGetProcAddress(\"%s\")", name);)
+     // generated gles wrappers
+     #include "glesfuncs.inc"
+diff --git a/src/gl/init.c b/src/gl/init.c
+index 9c26f8b..10aa919 100644
+--- a/src/gl/init.c
++++ b/src/gl/init.c
+@@ -64,12 +64,12 @@ void glx_init();
+ static int inited = 0;
+ 
+ EXPORT
+-void set_getmainfbsize(void (APIENTRY_GL4ES  *new_getMainFBSize)(int* w, int* h)) {
++__attribute__((visibility("default"))) void set_getmainfbsize(void (APIENTRY_GL4ES  *new_getMainFBSize)(int* w, int* h)) {
+     gl4es_getMainFBSize = (void*)new_getMainFBSize;
+ }
+ 
+ EXPORT
+-void set_getprocaddress(void *(APIENTRY_GL4ES  *new_proc_address)(const char *)) {
++__attribute__((visibility("default"))) void set_getprocaddress(void *(APIENTRY_GL4ES  *new_proc_address)(const char *)) {
+     gles_getProcAddress = new_proc_address;
+ }
+ 
+@@ -86,7 +86,7 @@ EXPORT
+ __attribute__((constructor(101)))
+ #endif
+ #endif
+-void initialize_gl4es() {
++__attribute__((visibility("default"))) void initialize_gl4es() {
+ #ifdef BUILD_WINDOWS_DLL
+     if(!dll_inited) {
+        LOGE("Windows ES emulator's can't be initialized from DllMain (directX limitation)\n");
+diff --git a/src/gl/stencil.c b/src/gl/stencil.c
+index c4f4311..8f9cdad 100644
+--- a/src/gl/stencil.c
++++ b/src/gl/stencil.c
+@@ -78,7 +78,7 @@ void APIENTRY_GL4ES gl4es_glStencilFuncSeparate(GLenum face, GLenum func, GLint
+         return;
+     }
+     if(face==GL_FRONT_AND_BACK) {
+-        glStencilFunc(func, ref, mask);
++        gl4es_glStencilFunc(func, ref, mask);
+         return;
+     }
+ 
+@@ -132,7 +132,7 @@ void APIENTRY_GL4ES gl4es_glStencilOpSeparate(GLenum face, GLenum sfail, GLenum
+         return;
+     }
+     if(face==GL_FRONT_AND_BACK) {
+-        glStencilOp(sfail, zfail, zpass);
++        gl4es_glStencilOp(sfail, zfail, zpass);
+         return;
+     }
+ 
+diff --git a/src/gl/texgen.c b/src/gl/texgen.c
+index 104e945..d193ad0 100644
+--- a/src/gl/texgen.c
++++ b/src/gl/texgen.c
+@@ -252,7 +252,7 @@ void eye_loop_dual(const GLfloat *verts, const GLfloat *param1, const GLfloat* p
+     // based on https://www.opengl.org/wiki/Mathematics_of_glTexGen
+     // First get the ModelviewMatrix
+     GLfloat ModelviewMatrix[16], InvModelview[16];
+-    glGetFloatv(GL_MODELVIEW_MATRIX, InvModelview);
++    gl4es_glGetFloatv(GL_MODELVIEW_MATRIX, InvModelview);
+     // column major -> row major
+     matrix_transpose(InvModelview, ModelviewMatrix);
+     // And get the inverse

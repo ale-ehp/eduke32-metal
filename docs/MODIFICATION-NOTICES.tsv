@@ -1,0 +1,28 @@
+File	Avviso
+.gitignore	# Modified for the EDuke32 Metal beta on 2026-12-06.
+GNUmakefile	# Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08.
+source/audiolib/src/driver_sdl.cpp	// Modified for the EDuke32 Metal beta on 2026-12-08.
+source/build/include/baselayer.h	// Modified for the EDuke32 Metal beta on 2026-12-06.
+source/build/include/palette.h	// Modified for the EDuke32 Metal beta on 2026-12-06.
+source/build/include/polymer.h	// Modified for the EDuke32 Metal beta on 2026-12-06.
+source/build/include/polymost.h	// Modified for the EDuke32 Metal beta on 2026-12-10.
+source/build/src/engine.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.
+source/build/src/glsurface.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.
+source/build/src/palette.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.
+source/build/src/polymer.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.
+source/build/src/polymost.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-10.
+source/build/src/sdlayer.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.
+source/build/src/texcache.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.
+source/duke3d/src/GameListSource.game.h	// Modified for the EDuke32 Metal beta on 2026-12-08.
+source/duke3d/src/GameListSource.game.mm	// Modified for the EDuke32 Metal beta on 2026-12-08.
+source/duke3d/src/cmdline.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.
+source/duke3d/src/config.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.
+source/duke3d/src/demo.cpp	// Modified for the EDuke32 Metal beta on 2026-12-08.
+source/duke3d/src/game.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08.
+source/duke3d/src/menus.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08.
+source/duke3d/src/menus.h	// Modified for the EDuke32 Metal beta on 2026-12-08.
+source/duke3d/src/osdcmds.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.
+source/duke3d/src/osdfuncs.h	// Modified for the EDuke32 Metal beta on 2026-12-06.
+source/duke3d/src/startosx.game.mm	// Modified for the EDuke32 Metal beta on 2026-12-08.
+source/imgui/src/imgui_impl_opengl3.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.
+source/sw/src/game.cpp	// Modified for the EDuke32 Metal beta on 2026-12-09.

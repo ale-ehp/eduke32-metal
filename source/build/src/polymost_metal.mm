@@ -1,0 +1,1414 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
+#include "sdl_inc.h"
+#ifdef SDL_USEFOLDER
+# include <SDL2/SDL_metal.h>
+#else
+# include "SDL_metal.h"
+#endif
+#include <simd/simd.h>
+
+#include "compat.h"
+#include "baselayer.h"
+#include "palette.h"
+#include "polymost_metal.h"
+#include "metal_backend.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <vector>
+#include <array>
+#include <unordered_map>
+#include <atomic>
+#include <mutex>
+#include <time.h>
+
+namespace
+{
+struct Vertex
+{
+    simd_float4 position;
+    simd_float4 uvDistance;
+};
+
+struct Material
+{
+    simd_float4 shading;
+    simd_float4 address;
+    simd_float4 color;
+};
+
+struct BlendFactors
+{
+    unsigned source, destination;
+
+    bool operator==(const BlendFactors &other) const
+    {
+        return source == other.source && destination == other.destination;
+    }
+};
+constexpr BlendFactors standardBlend{BLENDFACTOR_SRC_ALPHA, BLENDFACTOR_ONE_MINUS_SRC_ALPHA};
+BlendFactors currentBlend = standardBlend;
+
+struct Draw
+{
+    size_t first, count;
+    int tile, palette;
+    Material material;
+    MTLViewport viewport;
+    PolymostMetalPass pass;
+    bool depthTest, depthWrite, blend, colorWrite;
+    BlendFactors blendFactors;
+    PolymostMetalMirror mirror = PolymostMetalMirror::None;
+};
+
+struct Tile
+{
+    int width, height;
+    std::vector<unsigned char> indices;
+};
+
+struct Palette
+{
+    int rows;
+    std::vector<unsigned char> rgba;
+};
+
+constexpr unsigned MaxBatchTextures = 512;
+constexpr unsigned MaxBatchPalettes = 64;
+
+struct BatchMaterial
+{
+    Material material;
+    uint32_t tile, palette, unused[2];
+};
+
+struct ResidentTile
+{
+    int width = 0, height = 0;
+    uint64_t checked = 0;
+    unsigned slot = 0;
+    std::vector<unsigned char> indices;
+    id<MTLTexture> texture = nil;
+};
+
+struct ResidentPalette
+{
+    int rows = 0;
+    uint64_t checked = 0;
+    unsigned slot = 0;
+    std::array<unsigned char, 256 * 3> base{};
+    std::vector<unsigned char> shades;
+    id<MTLTexture> texture = nil;
+};
+
+struct FrameSlot
+{
+    id<MTLCommandBuffer> command = nil;
+    id<MTLBuffer> vertices = nil;
+    id<MTLBuffer> arguments = nil;
+    id<MTLBuffer> materials = nil;
+};
+struct Capture
+{
+    int width = 0, height = 0;
+    uint64_t start = 0;
+    bool active = false, hasMirrorMask = false;
+    std::vector<Vertex> vertices;
+    std::vector<Draw> draws;
+    std::vector<id<MTLTexture>> tiles;
+    std::vector<id<MTLTexture>> palettes;
+    unsigned skipped = 0;
+    PolymostMetalPass phase = PolymostMetalPass::Overlay;
+    PolymostMetalMirror mirror = PolymostMetalMirror::None;
+};
+
+Capture capture;
+SDL_Window *metalWindow;
+CAMetalLayer *metalLayer;
+id<MTLDevice> device;
+id<MTLCommandQueue> queue;
+id<MTLRenderPipelineState> pipelines[2][3], batchPipelines[2][3], presentPipeline;
+id<MTLRenderPipelineState> customBlendPipelines[2][2][NUMBLENDFACTORS][NUMBLENDFACTORS];
+id<MTLLibrary> roomLibrary;
+id<MTLRenderPipelineState> saveThumbnailPipeline;
+id<MTLArgumentEncoder> batchArguments;
+bool batchingAvailable;
+id<MTLDepthStencilState> depthState, depthReadState, overlayState;
+id<MTLTexture> visibleDepth, depth, uhdColor, mirrorStencil;
+id<MTLDepthStencilState> stencilMask, stencilReflection[3];
+id<MTLRenderPipelineState> mirrorPipelines[2][2][3][NUMBLENDFACTORS][NUMBLENDFACTORS];
+bool presented, evidenceWritten;
+unsigned rooms, frames;
+uint64_t resourceFrame = 0;
+std::unordered_map<int, ResidentTile> residentTiles;
+std::unordered_map<int, ResidentPalette> residentPalettes;
+std::array<FrameSlot, 3> inFlight;
+unsigned nextSlot = 0;
+
+int directSwapInterval;
+
+uint64_t rawTime() { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW); }
+
+struct BenchPose { int x, y, z, angle, horizon, sector; };
+struct BenchRow {
+    uint64_t frame, completion, cpuScene, cpuEncode, submitted;
+    double gpuStart, gpuEnd;
+    BenchPose pose;
+};
+struct BenchPresentation { uint64_t frame, callback; double presentation; };
+std::atomic<uint64_t> loadedAt{0}, motionStart{0};
+constexpr uint64_t MotionDuration = 5000000000ull;
+std::mutex benchmarkLock;
+std::vector<BenchRow> benchmarkRows;
+std::vector<BenchPresentation> benchmarkPresentations;
+BenchPose benchmarkPose;
+bool benchmarkFinished = false;
+
+const char *benchmarkPath()
+{
+    static const char *path = std::getenv("EDUKE32_METAL_BENCH");
+    return path;
+}
+
+void benchmarkComplete(BenchRow row)
+{
+    const uint64_t loaded = loadedAt.load();
+    if (!loaded || row.completion < loaded + 3000000000ull)
+        return;
+
+    std::lock_guard<std::mutex> guard(benchmarkLock);
+    if (benchmarkFinished)
+        return;
+    if (!motionStart.load())
+    {
+        benchmarkRows.reserve(4096);
+        motionStart.store(row.completion);
+    }
+    benchmarkRows.push_back(row);
+    if (row.completion < motionStart.load() + MotionDuration)
+        return;
+
+    FILE *file = std::fopen(benchmarkPath(), "w");
+    if (!file) return;
+    std::fprintf(file, "# motion-start,%llu\n# motion-end,%llu\n",
+                 motionStart.load(), motionStart.load() + MotionDuration);
+    std::fprintf(file, "frame,completion_ns,gpu_start_s,gpu_end_s,cpu_scene_ns,cpu_encode_ns,submit_ns,x,y,z,angle,horizon,sector\n");
+    for (const auto &value : benchmarkRows)
+        std::fprintf(file, "%llu,%llu,%.9f,%.9f,%llu,%llu,%llu,%d,%d,%d,%d,%d,%d\n",
+            value.frame, value.completion, value.gpuStart, value.gpuEnd, value.cpuScene, value.cpuEncode,
+            value.submitted, value.pose.x, value.pose.y, value.pose.z, value.pose.angle, value.pose.horizon, value.pose.sector);
+    for (const auto &shown : benchmarkPresentations)
+        std::fprintf(file, "# presented,%llu,%llu,%.9f\n", shown.frame, shown.callback, shown.presentation);
+    std::fprintf(file, "# complete\n");
+    std::fclose(file);
+    benchmarkFinished = true;
+}
+
+void injectMotion(SDL_Window *window)
+{
+    if (!benchmarkPath()) return;
+    const auto start = motionStart.load();
+    if (!start) return;
+    const auto elapsed = rawTime() - start;
+    struct Step { unsigned ms; SDL_Scancode key; bool down; };
+    static const Step steps[] = {
+        {0, SDL_SCANCODE_LSHIFT, 1}, {0, SDL_SCANCODE_A, 1},
+        {1600, SDL_SCANCODE_A, 0}, {1650, SDL_SCANCODE_W, 1},
+        {2800, SDL_SCANCODE_W, 0}, {2850, SDL_SCANCODE_LEFT, 1},
+        {2980, SDL_SCANCODE_LEFT, 0}, {3070, SDL_SCANCODE_W, 1},
+        {4300, SDL_SCANCODE_W, 0}, {4350, SDL_SCANCODE_D, 1},
+        {5000, SDL_SCANCODE_D, 0}, {5000, SDL_SCANCODE_LSHIFT, 0},
+    };
+    static size_t step = 0;
+    while (step < sizeof(steps) / sizeof(*steps) && elapsed >= steps[step].ms * 1000000ull)
+    {
+        const auto &current = steps[step++];
+        SDL_Event event = {};
+        event.type = current.down ? SDL_KEYDOWN : SDL_KEYUP;
+        event.key.state = current.down ? SDL_PRESSED : SDL_RELEASED;
+        event.key.windowID = SDL_GetWindowID(window);
+        event.key.keysym.scancode = current.key;
+        event.key.keysym.sym = SDL_GetKeyFromScancode(current.key);
+        SDL_PushEvent(&event);
+    }
+}
+
+const char *evidenceDirectory()
+{
+    return std::getenv("EDUKE32_METAL_OUTPUT");
+}
+
+constexpr auto shaderSource = R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+
+struct Vertex { float4 position; float4 uvDistance; };
+struct Varying { float4 position [[position]]; float4 uvDistance; };
+struct Material { float4 shading; float4 address; float4 color; };
+
+vertex Varying room_vertex(uint n [[vertex_id]], const device Vertex *vertices [[buffer(0)]])
+{
+    return {vertices[n].position, vertices[n].uvDistance};
+}
+
+struct Fragment { float4 color [[color(0)]]; float depth [[color(1)]]; };
+
+static Fragment shadeRoom(Varying in, Material m, float4 correction,
+    texture2d<uint, access::read> art, texture2d<float, access::read> palette)
+{
+    if (m.address.w > 0.5)
+        return {in.uvDistance, in.position.z};
+    float2 uv = mix(fract(in.uvDistance.xy), clamp(in.uvDistance.xy, 0.0, 1.0), m.address.xy);
+    uint2 size(art.get_width(), art.get_height());
+    uint2 texel = min(uint2(uv.yx * float2(size)), size - 1);
+    uint index = art.read(texel).r;
+    if (index == 255 || m.color.a <= m.address.z)
+        discard_fragment();
+    float rows = m.shading.w;
+    float shade = clamp(m.shading.x + clamp(m.shading.y * in.uvDistance.z
+                       - 0.5 * m.shading.z, 0.0, rows), 0.0, rows - 1.0);
+    uint row = uint(shade);
+    float4 a = palette.read(uint2(index, row));
+    float4 b = palette.read(uint2(index, min(row + 1, uint(rows) - 1)));
+    float4 color = mix(a, b, fract(shade) * m.shading.z) * m.color;
+    if (any(correction.xyz != 1.0))
+    {
+        const float luma = dot(color.rgb, float3(0.2126, 0.7152, 0.0722));
+        const float bias = (correction.x - 1.0) + 0.5 * (1.0 - correction.y);
+        color.rgb = mix(float3(luma), color.rgb, correction.z) * correction.y + bias * color.a;
+    }
+    return {color, in.position.z};
+}
+fragment Fragment room_evidence(Varying in [[stage_in]], constant Material &m [[buffer(0)]],
+    texture2d<uint, access::read> art [[texture(0)]],
+    texture2d<float, access::read> palette [[texture(1)]], constant float4 &correction [[buffer(2)]])
+{
+    return shadeRoom(in, m, correction, art, palette);
+}
+fragment float4 room_fragment(Varying in [[stage_in]], constant Material &m [[buffer(0)]],
+    texture2d<uint, access::read> art [[texture(0)]],
+    texture2d<float, access::read> palette [[texture(1)]], constant float4 &correction [[buffer(2)]])
+{
+    return shadeRoom(in, m, correction, art, palette).color;
+}
+struct BatchMaterial { Material material; uint tile; uint palette; uint2 unused; };
+struct BatchResources {
+    array<texture2d<uint, access::read>, 512> tiles [[id(0)]];
+    array<texture2d<float, access::read>, 64> palettes [[id(512)]];
+};
+struct BatchVarying { float4 position [[position]]; float3 values; uint material [[flat]]; };
+
+vertex BatchVarying room_batch_vertex(uint id [[vertex_id]], const device Vertex *vertices [[buffer(0)]])
+{
+    const auto v = vertices[id];
+    return {v.position, v.uvDistance.xyz, uint(v.uvDistance.w)};
+}
+static Fragment shadeBatch(BatchVarying in, const device BatchMaterial *materials,
+                           const device BatchResources &resources, float4 correction)
+{
+    const auto item = materials[in.material];
+    return shadeRoom({in.position, float4(in.values, item.material.color.a)}, item.material, correction,
+                     resources.tiles[item.tile], resources.palettes[item.palette]);
+}
+fragment Fragment room_batch_evidence(BatchVarying in [[stage_in]], const device BatchMaterial *materials [[buffer(0)]],
+                                      const device BatchResources &resources [[buffer(1)]],
+                                      constant float4 &correction [[buffer(2)]])
+{
+    return shadeBatch(in, materials, resources, correction);
+}
+fragment float4 room_batch_fragment(BatchVarying in [[stage_in]], const device BatchMaterial *materials [[buffer(0)]],
+                                    const device BatchResources &resources [[buffer(1)]],
+                                    constant float4 &correction [[buffer(2)]])
+{
+    return shadeBatch(in, materials, resources, correction).color;
+}
+struct PresentVarying { float4 position [[position]]; float2 uv; };
+vertex PresentVarying uhd_vertex(uint n [[vertex_id]])
+{
+    float2 uv = float2((n << 1) & 2, n & 2);
+    return { float4(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1), uv };
+}
+fragment float4 uhd_fragment(PresentVarying in [[stage_in]], texture2d<float> color [[texture(0)]])
+{
+    constexpr sampler filtering(coord::normalized, address::clamp_to_edge, filter::linear);
+    return color.sample(filtering, in.uv);
+}
+fragment float4 save_thumbnail_fragment(PresentVarying in [[stage_in]], texture2d<float> color [[texture(0)]],
+                                        constant float2 &crop [[buffer(0)]])
+{
+    constexpr sampler filtering(coord::normalized, address::clamp_to_edge, filter::linear);
+    return color.sample(filtering, float2(crop.x + in.uv.x * crop.y, in.uv.y));
+}
+)MSL";
+
+simd_float4x4 matrix(const float *values)
+{
+    simd_float4x4 result;
+    std::memcpy(&result, values, sizeof(result));
+    return result;
+}
+
+Palette makePalette(const PolymostMetalSurface &surface)
+{
+    Palette result{surface.shadeCount, {}};
+    result.rgba.resize(size_t(result.rows) * 256 * 4);
+    for (size_t i = 0; i < size_t(result.rows) * 256; ++i)
+    {
+        const auto color = surface.shadeTable[i];
+        auto out = result.rgba.data() + i * 4;
+        std::memcpy(out, surface.basePalette + color * 3, 3);
+        out[3] = 255;
+    }
+    return result;
+}
+
+bool writeImage(NSString *path, const std::vector<unsigned char> &rgb, int width, int height)
+{
+    FILE *file = std::fopen(path.fileSystemRepresentation, "wb");
+    if (file == nullptr)
+        return false;
+    const bool header = std::fprintf(file, "P6\n%d %d\n255\n", width, height) > 0;
+    const bool data = std::fwrite(rgb.data(), 1, rgb.size(), file) == rgb.size();
+    return std::fclose(file) == 0 && header && data;
+}
+
+id<MTLTexture> texture(id<MTLDevice> device, MTLPixelFormat format, int width, int height,
+                       MTLTextureUsage usage, MTLStorageMode storage)
+{
+    auto descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+                          width:width height:height mipmapped:NO];
+    descriptor.usage = usage;
+    descriptor.storageMode = storage;
+    return [device newTextureWithDescriptor:descriptor];
+}
+
+MTLRenderPipelineDescriptor *roomPipelineDescriptor(bool batch, bool evidence, bool mirror = false)
+{
+    auto descriptor = [MTLRenderPipelineDescriptor new];
+    descriptor.vertexFunction = [roomLibrary newFunctionWithName:batch ? @"room_batch_vertex" : @"room_vertex"];
+    NSString *fragment = batch ? (evidence ? @"room_batch_evidence" : @"room_batch_fragment")
+                               : (evidence ? @"room_evidence" : @"room_fragment");
+    descriptor.fragmentFunction = [roomLibrary newFunctionWithName:fragment];
+    descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+    if (evidence)
+        descriptor.colorAttachments[1].pixelFormat = MTLPixelFormatR32Float;
+    descriptor.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+    if (mirror)
+        descriptor.stencilAttachmentPixelFormat = MTLPixelFormatStencil8;
+    return descriptor;
+}
+
+void configureBlend(MTLRenderPipelineColorAttachmentDescriptor *color, BlendFactors blend)
+{
+    static constexpr MTLBlendFactor rgb[] = {
+        MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorSourceColor, MTLBlendFactorOneMinusSourceColor,
+        MTLBlendFactorSourceAlpha, MTLBlendFactorOneMinusSourceAlpha, MTLBlendFactorDestinationAlpha,
+        MTLBlendFactorOneMinusDestinationAlpha, MTLBlendFactorDestinationColor, MTLBlendFactorOneMinusDestinationColor,
+    };
+    static_assert(sizeof(rgb) / sizeof(*rgb) == NUMBLENDFACTORS, "Blend factors must match palette definitions");
+    static constexpr MTLBlendFactor alpha[] = {
+        MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorSourceAlpha, MTLBlendFactorOneMinusSourceAlpha,
+        MTLBlendFactorSourceAlpha, MTLBlendFactorOneMinusSourceAlpha, MTLBlendFactorDestinationAlpha,
+        MTLBlendFactorOneMinusDestinationAlpha, MTLBlendFactorDestinationAlpha, MTLBlendFactorOneMinusDestinationAlpha,
+    };
+
+    color.blendingEnabled = YES;
+    color.sourceRGBBlendFactor = rgb[blend.source];
+    color.destinationRGBBlendFactor = rgb[blend.destination];
+    color.sourceAlphaBlendFactor = alpha[blend.source];
+    color.destinationAlphaBlendFactor = alpha[blend.destination];
+}
+
+id<MTLRenderPipelineState> roomPipeline(const Draw &draw, bool evidence, bool batch, bool mirror)
+{
+    if (mirror)
+    {
+        const auto factors = draw.blend ? draw.blendFactors : standardBlend;
+        const int mode = !draw.colorWrite ? 2 : draw.blend ? 1 : 0;
+        auto &pipeline = mirrorPipelines[batch][evidence][mode][factors.source][factors.destination];
+        if (!pipeline)
+        {
+            auto descriptor = roomPipelineDescriptor(batch, evidence, true);
+            auto color = descriptor.colorAttachments[0];
+            color.writeMask = draw.colorWrite ? MTLColorWriteMaskAll : MTLColorWriteMaskNone;
+            configureBlend(color, factors);
+            color.blendingEnabled = mode == 1;
+            NSError *error = nil;
+            pipeline = [device newRenderPipelineStateWithDescriptor:descriptor error:&error];
+            if (!pipeline)
+                std::fprintf(stderr, "EDuke32 Metal mirror pipeline: %s\n", error.localizedDescription.UTF8String);
+        }
+        return pipeline;
+    }
+    auto &standard = batch ? batchPipelines[evidence] : pipelines[evidence];
+    if (!draw.colorWrite || !draw.blend || draw.blendFactors == standardBlend)
+        return standard[!draw.colorWrite ? 2 : draw.blend ? 1 : 0];
+
+    const auto factors = draw.blendFactors;
+    auto &pipeline = customBlendPipelines[batch][evidence][factors.source][factors.destination];
+    if (!pipeline)
+    {
+        auto descriptor = roomPipelineDescriptor(batch, evidence);
+        configureBlend(descriptor.colorAttachments[0], factors);
+        NSError *error = nil;
+        pipeline = [device newRenderPipelineStateWithDescriptor:descriptor error:&error];
+        if (!pipeline)
+        {
+            std::fprintf(stderr, "EDuke32 Metal blend pipeline: %s\n", error.localizedDescription.UTF8String);
+            return standard[1];
+        }
+        if (std::getenv("EDUKE32_METAL_LOG"))
+            std::fprintf(stderr, "EDuke32 Metal custom blend pipeline: source=%u destination=%u batch=%d.\n",
+                         factors.source, factors.destination, batch);
+    }
+    return pipeline;
+}
+
+bool initializePipeline()
+{
+    if (queue)
+        return true;
+    NSError *error = nil;
+    roomLibrary = [device newLibraryWithSource:@(shaderSource) options:nil error:&error];
+    if (!roomLibrary)
+    {
+        std::fprintf(stderr, "Metal room shader: %s\n", error.localizedDescription.UTF8String);
+        return false;
+    }
+
+    batchingAvailable = device.argumentBuffersSupport == MTLArgumentBuffersTier2 &&
+                        std::getenv("EDUKE32_METAL_UNBATCHED") == nullptr;
+    for (unsigned batch = 0; batch <= unsigned(batchingAvailable); ++batch)
+    {
+        for (unsigned evidence = 0; evidence != 2; ++evidence)
+        {
+            auto descriptor = roomPipelineDescriptor(batch, evidence);
+            if (batch && !batchArguments)
+                batchArguments = [descriptor.fragmentFunction newArgumentEncoderWithBufferIndex:1];
+            auto &standard = batch ? batchPipelines[evidence] : pipelines[evidence];
+            auto color = descriptor.colorAttachments[0];
+            configureBlend(color, standardBlend);
+            for (unsigned configuration = 0; configuration != 3; ++configuration)
+            {
+                color.writeMask = configuration == 2 ? MTLColorWriteMaskNone : MTLColorWriteMaskAll;
+                color.blendingEnabled = configuration == 1;
+                standard[configuration] = [device newRenderPipelineStateWithDescriptor:descriptor error:&error];
+                if (!standard[configuration])
+                {
+                    std::fprintf(stderr, "EDuke32 Metal %s pipeline: %s\n",
+                                 batch ? "batch" : "room", error.localizedDescription.UTF8String);
+                    if (!batch)
+                        return false;
+                    batchingAvailable = false;
+                    break;
+                }
+            }
+            if (batch && !batchingAvailable)
+                break;
+        }
+    }
+    batchingAvailable &= batchArguments != nil;
+    if (batchingAvailable)
+        std::fprintf(stderr, "EDuke32 Metal ordered material batches active.\n");
+
+    auto compositor = [MTLRenderPipelineDescriptor new];
+    compositor.vertexFunction = [roomLibrary newFunctionWithName:@"uhd_vertex"];
+    compositor.fragmentFunction = [roomLibrary newFunctionWithName:@"uhd_fragment"];
+    compositor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+    presentPipeline = [device newRenderPipelineStateWithDescriptor:compositor error:&error];
+    if (!presentPipeline)
+    {
+        std::fprintf(stderr, "EDuke32 Metal UHD compositor: %s\n", error.localizedDescription.UTF8String);
+        return false;
+    }
+
+    auto depthDescriptor = [MTLDepthStencilDescriptor new];
+    depthDescriptor.depthCompareFunction = MTLCompareFunctionLessEqual;
+    depthDescriptor.depthWriteEnabled = YES;
+    depthState = [device newDepthStencilStateWithDescriptor:depthDescriptor];
+    depthDescriptor.depthWriteEnabled = NO;
+    depthReadState = [device newDepthStencilStateWithDescriptor:depthDescriptor];
+    depthDescriptor.depthCompareFunction = MTLCompareFunctionAlways;
+    overlayState = [device newDepthStencilStateWithDescriptor:depthDescriptor];
+    auto stencil = [MTLStencilDescriptor new];
+    stencil.stencilCompareFunction = MTLCompareFunctionAlways;
+    stencil.depthStencilPassOperation = MTLStencilOperationReplace;
+    depthDescriptor.frontFaceStencil = stencil;
+    depthDescriptor.backFaceStencil = stencil;
+    stencilMask = [device newDepthStencilStateWithDescriptor:depthDescriptor];
+    stencil.stencilCompareFunction = MTLCompareFunctionEqual;
+    stencil.depthStencilPassOperation = MTLStencilOperationKeep;
+    depthDescriptor.frontFaceStencil = stencil;
+    depthDescriptor.backFaceStencil = stencil;
+    stencilReflection[0] = [device newDepthStencilStateWithDescriptor:depthDescriptor];
+    depthDescriptor.depthCompareFunction = MTLCompareFunctionLessEqual;
+    stencilReflection[1] = [device newDepthStencilStateWithDescriptor:depthDescriptor];
+    depthDescriptor.depthWriteEnabled = YES;
+    stencilReflection[2] = [device newDepthStencilStateWithDescriptor:depthDescriptor];
+    queue = [device newCommandQueue];
+    return depthState && depthReadState && overlayState && queue;
+}
+
+bool prepareTextures(const PolymostMetalSurface &surface)
+{
+    auto &tile = residentTiles[surface.tile];
+    if (tile.checked != resourceFrame)
+    {
+        const auto count = size_t(surface.width) * surface.height;
+        if (!tile.texture || tile.width != surface.width || tile.height != surface.height ||
+            std::memcmp(tile.indices.data(), surface.indices, count) != 0)
+        {
+            auto created = texture(device, MTLPixelFormatR8Uint, surface.height, surface.width,
+                                   MTLTextureUsageShaderRead, MTLStorageModeShared);
+            if (!created) return false;
+            tile.indices.assign(surface.indices, surface.indices + count);
+            [created replaceRegion:MTLRegionMake2D(0, 0, surface.height, surface.width)
+                        mipmapLevel:0 withBytes:tile.indices.data() bytesPerRow:surface.height];
+            // Replace, rather than edit, a texture that a submitted frame may still sample.
+            tile.texture = created;
+            tile.width = surface.width;
+            tile.height = surface.height;
+        }
+        tile.checked = resourceFrame;
+        tile.slot = unsigned(capture.tiles.size());
+        capture.tiles.push_back(tile.texture);
+    }
+
+    auto &palette = residentPalettes[surface.palette];
+    if (palette.checked != resourceFrame)
+    {
+        const auto count = size_t(surface.shadeCount) * 256;
+        if (!palette.texture || palette.rows != surface.shadeCount ||
+            std::memcmp(palette.base.data(), surface.basePalette, palette.base.size()) != 0 ||
+            std::memcmp(palette.shades.data(), surface.shadeTable, count) != 0)
+        {
+            const auto colors = makePalette(surface);
+            auto created = texture(device, MTLPixelFormatRGBA8Unorm, 256, colors.rows,
+                                   MTLTextureUsageShaderRead, MTLStorageModeShared);
+            if (!created) return false;
+            [created replaceRegion:MTLRegionMake2D(0, 0, 256, colors.rows)
+                        mipmapLevel:0 withBytes:colors.rgba.data() bytesPerRow:1024];
+            std::memcpy(palette.base.data(), surface.basePalette, palette.base.size());
+            palette.shades.assign(surface.shadeTable, surface.shadeTable + count);
+            palette.texture = created;
+            palette.rows = colors.rows;
+        }
+        palette.checked = resourceFrame;
+        palette.slot = unsigned(capture.palettes.size());
+        capture.palettes.push_back(palette.texture);
+    }
+    return true;
+}
+
+bool writeDepth(NSString *path, const std::vector<float> &values)
+{
+    FILE *file = std::fopen(path.fileSystemRepresentation, "wb");
+    if (!file)
+        return false;
+    const bool written = std::fwrite(values.data(), sizeof(float), values.size(), file) == values.size();
+    return std::fclose(file) == 0 && written;
+}
+
+bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
+{
+    if (!initializePipeline())
+        return false;
+
+    if (!thumbnail)
+        injectMotion(metalWindow);
+    const auto encodeStart = rawTime();
+    int w, h;
+    SDL_Metal_GetDrawableSize(metalWindow, &w, &h);
+    if (w <= 0 || h <= 0)
+        return false;
+    id<CAMetalDrawable> drawable = nil;
+    if (!thumbnail)
+    {
+        metalLayer.drawableSize = CGSizeMake(w, h);
+        drawable = [metalLayer nextDrawable];
+        if (!drawable)
+            return false;
+        w = int(drawable.texture.width);
+        h = int(drawable.texture.height);
+    }
+    const bool uhd = g_metalUhd;
+    const int renderWidth = thumbnail ? capture.width : uhd ? 3840 : w;
+    const int renderHeight = thumbnail ? capture.height : uhd ? 2160 : h;
+    if (!depth || depth.width != NSUInteger(renderWidth) || depth.height != NSUInteger(renderHeight))
+    {
+        depth = texture(device, MTLPixelFormatDepth32Float, renderWidth, renderHeight,
+                        MTLTextureUsageRenderTarget, MTLStorageModePrivate);
+    }
+    if (!thumbnail && uhd && !uhdColor)
+        uhdColor = texture(device, MTLPixelFormatBGRA8Unorm, 3840, 2160,
+                           MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
+    const auto sceneTexture = thumbnail ? texture(device, MTLPixelFormatBGRA8Unorm, renderWidth, renderHeight,
+                                                  MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate)
+                                        : uhd ? uhdColor : drawable.texture;
+    const bool evidence = !thumbnail && polymostMetalWantsEvidence();
+    if (evidence && (!visibleDepth || visibleDepth.width != NSUInteger(renderWidth) ||
+                    visibleDepth.height != NSUInteger(renderHeight)))
+        visibleDepth = texture(device, MTLPixelFormatR32Float, renderWidth, renderHeight,
+                               MTLTextureUsageRenderTarget, MTLStorageModeShared);
+
+    auto &slot = inFlight[nextSlot];
+    nextSlot = (nextSlot + 1) % inFlight.size();
+    if (slot.command && slot.command.status < MTLCommandBufferStatusCompleted)
+        [slot.command waitUntilCompleted];
+    const auto bytes = capture.vertices.size() * sizeof(Vertex);
+    if (slot.vertices.length < bytes)
+    {
+        const auto capacity = std::max(bytes, size_t(slot.vertices.length) * 2);
+        slot.vertices = [device newBufferWithLength:capacity options:MTLResourceStorageModeShared];
+    }
+    const auto vertices = slot.vertices;
+    if (!depth || (evidence && !visibleDepth) || !vertices || !sceneTexture)
+        return false;
+    std::memcpy(vertices.contents, capture.vertices.data(), bytes);
+
+    bool batch = batchingAvailable && !capture.tiles.empty() && !capture.palettes.empty() &&
+                 capture.tiles.size() <= MaxBatchTextures && capture.palettes.size() <= MaxBatchPalettes;
+    if (batch)
+    {
+        if (!slot.arguments)
+            slot.arguments = [device newBufferWithLength:batchArguments.encodedLength options:MTLResourceStorageModeShared];
+        const auto materialBytes = capture.draws.size() * sizeof(BatchMaterial);
+        if (slot.materials.length < materialBytes)
+            slot.materials = [device newBufferWithLength:std::max(materialBytes, slot.materials.length * 2)
+                                                 options:MTLResourceStorageModeShared];
+        batch = slot.arguments && slot.materials;
+        if (batch)
+        {
+            auto *gpu = static_cast<BatchMaterial *>(slot.materials.contents);
+            auto *positions = static_cast<Vertex *>(vertices.contents);
+            for (size_t n = 0; n < capture.draws.size(); ++n)
+            {
+                const auto &draw = capture.draws[n];
+                gpu[n].material = draw.material;
+                gpu[n].tile = draw.tile >= 0 ? residentTiles.find(draw.tile)->second.slot : 0;
+                gpu[n].palette = draw.tile >= 0 ? residentPalettes.find(draw.palette)->second.slot : 0;
+                for (size_t vertex = draw.first; vertex < draw.first + draw.count; ++vertex)
+                    positions[vertex].uvDistance.w = float(n);
+            }
+            [batchArguments setArgumentBuffer:slot.arguments offset:0];
+            for (size_t n = 0; n < capture.tiles.size(); ++n)
+                [batchArguments setTexture:capture.tiles[n] atIndex:n];
+            for (size_t n = 0; n < capture.palettes.size(); ++n)
+                [batchArguments setTexture:capture.palettes[n] atIndex:MaxBatchTextures + n];
+        }
+    }
+
+    NSString *directory = evidence ? @(evidenceDirectory()) : nil;
+    MTLCaptureManager *manager = [MTLCaptureManager sharedCaptureManager];
+    bool tracing = false;
+    if (evidence && std::getenv("EDUKE32_METAL_CAPTURE") &&
+        [manager supportsDestination:MTLCaptureDestinationGPUTraceDocument])
+    {
+        auto descriptor = [MTLCaptureDescriptor new];
+        descriptor.captureObject = queue;
+        descriptor.destination = MTLCaptureDestinationGPUTraceDocument;
+        descriptor.outputURL = [NSURL fileURLWithPath:
+            [directory stringByAppendingPathComponent:@"metal-room.gputrace"]];
+        NSError *error = nil;
+        tracing = [manager startCaptureWithDescriptor:descriptor error:&error];
+        if (!tracing)
+            std::fprintf(stderr, "Metal room trace: %s\n", error.localizedDescription.UTF8String);
+    }
+
+    bool usesMirror = capture.hasMirrorMask &&
+        std::any_of(capture.draws.begin() + firstDraw, capture.draws.end(), [](const Draw &draw) {
+            return draw.mirror == PolymostMetalMirror::Mask;
+        });
+    if (usesMirror && (!mirrorStencil || mirrorStencil.width != NSUInteger(renderWidth) ||
+        mirrorStencil.height != NSUInteger(renderHeight)))
+        mirrorStencil = texture(device, MTLPixelFormatStencil8, renderWidth, renderHeight,
+                                MTLTextureUsageRenderTarget, MTLStorageModePrivate);
+
+    if (usesMirror && (!mirrorStencil || !stencilMask || !stencilReflection[0] ||
+                       !stencilReflection[1] || !stencilReflection[2]))
+    {
+        static bool logged = false;
+        if (!logged)
+        {
+            std::fprintf(stderr, "EDuke32 Metal mirror stencil unavailable; drawing the main view.\n");
+            logged = true;
+        }
+        usesMirror = false;
+    }
+
+    auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = sceneTexture;
+    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+    if (evidence)
+    {
+        pass.colorAttachments[1].texture = visibleDepth;
+        pass.colorAttachments[1].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[1].storeAction = MTLStoreActionStore;
+        pass.colorAttachments[1].clearColor = MTLClearColorMake(1, 0, 0, 0);
+    }
+    pass.depthAttachment.texture = depth;
+    pass.depthAttachment.loadAction = MTLLoadActionClear;
+    pass.depthAttachment.storeAction = MTLStoreActionDontCare;
+    pass.depthAttachment.clearDepth = 1;
+    if (usesMirror)
+    {
+        pass.stencilAttachment.texture = mirrorStencil;
+        pass.stencilAttachment.loadAction = MTLLoadActionClear;
+        pass.stencilAttachment.storeAction = MTLStoreActionDontCare;
+        pass.stencilAttachment.clearStencil = 0;
+    }
+
+    const auto command = [queue commandBuffer];
+    command.label = @"EDuke32 direct Metal frame and fullscreen presentation";
+    auto openEncoder = [&] {
+        const auto encoder = [command renderCommandEncoderWithDescriptor:pass];
+        encoder.label = @"EDuke32 direct MSL | rooms, sprites, overlays and text";
+        [encoder setVertexBuffer:vertices offset:0 atIndex:0];
+        const simd_float4 correction{g_videoGamma, g_videoContrast, g_videoSaturation, 0.f};
+        [encoder setFragmentBytes:&correction length:sizeof(correction) atIndex:2];
+        if (batch)
+        {
+            [encoder setFragmentBuffer:slot.materials offset:0 atIndex:0];
+            [encoder setFragmentBuffer:slot.arguments offset:0 atIndex:1];
+            for (const auto &tile : capture.tiles)
+                [encoder useResource:tile usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
+            for (const auto &palette : capture.palettes)
+                [encoder useResource:palette usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
+        }
+        if (pass.stencilAttachment.texture)
+            [encoder setStencilReferenceValue:1];
+        return encoder;
+    };
+    auto encoder = openEncoder();
+    bool inMirrorEncoder = usesMirror;
+    bool sawMirror = false;
+    id<MTLRenderPipelineState> boundPipeline = nil;
+    id<MTLDepthStencilState> boundDepth = nil;
+    id<MTLTexture> boundTile = nil, boundPalette = nil;
+    MTLViewport boundViewport{};
+
+    // Match engine pixel coordinates to the compositor drawable.
+    const double scaleX = double(renderWidth) / capture.width, scaleY = double(renderHeight) / capture.height;
+    unsigned drawCounts[5] = {}, masked = 0, translucent = 0, depthOnly = 0;
+    unsigned encodedDraws = 0;
+    for (size_t i = firstDraw; i < capture.draws.size();)
+    {
+        const auto &draw = capture.draws[i];
+        // Polymost clears Z before drawing the normal camera. Keep the
+        // reflected color while starting the main room with untouched depth.
+        if (inMirrorEncoder && sawMirror && draw.mirror == PolymostMetalMirror::None)
+        {
+            [encoder endEncoding];
+            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+            if (evidence)
+                pass.colorAttachments[1].loadAction = MTLLoadActionLoad;
+            pass.stencilAttachment.texture = nil;
+            encoder = openEncoder();
+            boundPipeline = nil;
+            boundDepth = nil;
+            boundTile = boundPalette = nil;
+            boundViewport = {};
+            inMirrorEncoder = false;
+        }
+        if (!inMirrorEncoder && draw.mirror != PolymostMetalMirror::None)
+        {
+            ++i;
+            continue;
+        }
+        sawMirror |= draw.mirror != PolymostMetalMirror::None;
+        const auto requiredPipeline = roomPipeline(draw, evidence, batch, inMirrorEncoder);
+        if (!requiredPipeline)
+        {
+            ++i;
+            continue;
+        }
+        const auto requiredDepth = inMirrorEncoder && draw.mirror == PolymostMetalMirror::Mask ? stencilMask :
+            inMirrorEncoder && draw.mirror == PolymostMetalMirror::Reflection ? stencilReflection[!draw.depthTest ? 0 : draw.depthWrite ? 2 : 1] :
+            !draw.depthTest ? overlayState : draw.depthWrite ? depthState : depthReadState;
+        size_t end = i + 1;
+        size_t verticesInGroup = draw.count;
+        if (batch)
+            while (end < capture.draws.size())
+            {
+                const auto &next = capture.draws[end];
+                if (next.first != draw.first + verticesInGroup || draw.colorWrite != next.colorWrite ||
+                    draw.mirror != next.mirror ||
+                    draw.blend != next.blend || (draw.blend && !(draw.blendFactors == next.blendFactors)) ||
+                    draw.depthTest != next.depthTest || draw.depthWrite != next.depthWrite ||
+                    std::memcmp(&next.viewport, &draw.viewport, sizeof(draw.viewport)) != 0)
+                    break;
+                verticesInGroup += next.count;
+                ++end;
+            }
+
+        for (size_t n = i; n < end; ++n)
+        {
+            const auto &item = capture.draws[n];
+            ++drawCounts[static_cast<unsigned>(item.pass)];
+            masked += item.tile >= 0 && item.material.address.z >= 0.f;
+            translucent += item.tile >= 0 && item.blend && item.material.color.a < 1.f;
+            depthOnly += !item.colorWrite;
+        }
+        i = end;
+        if (boundPipeline != requiredPipeline)
+        {
+            [encoder setRenderPipelineState:requiredPipeline];
+            boundPipeline = requiredPipeline;
+        }
+        if (boundDepth != requiredDepth)
+        {
+            [encoder setDepthStencilState:requiredDepth];
+            boundDepth = requiredDepth;
+        }
+        const auto &source = draw.viewport;
+        const MTLViewport viewport{source.originX * scaleX, source.originY * scaleY,
+                                   source.width * scaleX, source.height * scaleY, 0, 1};
+        if (std::memcmp(&boundViewport, &viewport, sizeof(viewport)) != 0)
+        {
+            [encoder setViewport:viewport];
+            boundViewport = viewport;
+        }
+        if (!batch && draw.tile >= 0)
+        {
+            const auto tile = residentTiles.find(draw.tile)->second.texture;
+            const auto palette = residentPalettes.find(draw.palette)->second.texture;
+            if (boundTile != tile)
+            {
+                [encoder setFragmentTexture:tile atIndex:0];
+                boundTile = tile;
+            }
+            if (boundPalette != palette)
+            {
+                [encoder setFragmentTexture:palette atIndex:1];
+                boundPalette = palette;
+            }
+        }
+        if (!batch)
+            [encoder setFragmentBytes:&draw.material length:sizeof(Material) atIndex:0];
+        if (evidence)
+            [encoder pushDebugGroup:[NSString stringWithFormat:@"EDuke32 direct pass %u tile %d, vertices %zu..%zu",
+                                      static_cast<unsigned>(draw.pass), draw.tile, draw.first, draw.first + verticesInGroup - 1]];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:draw.first vertexCount:verticesInGroup];
+        ++encodedDraws;
+        if (evidence)
+            [encoder popDebugGroup];
+    }
+    [encoder endEncoding];
+
+    if (thumbnail)
+    {
+        if (!saveThumbnailPipeline)
+        {
+            auto descriptor = [MTLRenderPipelineDescriptor new];
+            descriptor.vertexFunction = [roomLibrary newFunctionWithName:@"uhd_vertex"];
+            descriptor.fragmentFunction = [roomLibrary newFunctionWithName:@"save_thumbnail_fragment"];
+            descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+            NSError *error = nil;
+            saveThumbnailPipeline = [device newRenderPipelineStateWithDescriptor:descriptor error:&error];
+            if (!saveThumbnailPipeline)
+            {
+                std::fprintf(stderr, "EDuke32 Metal save thumbnail pipeline: %s\n", error.localizedDescription.UTF8String);
+                return false;
+            }
+        }
+
+        constexpr int width = 320, height = 200, stride = width * 4;
+        const auto image = texture(device, MTLPixelFormatBGRA8Unorm, width, height,
+                                   MTLTextureUsageRenderTarget, MTLStorageModePrivate);
+        const auto pixels = [device newBufferWithLength:stride * height options:MTLResourceStorageModeShared];
+        if (!image || !pixels)
+            return false;
+
+        const auto target = [MTLRenderPassDescriptor renderPassDescriptor];
+        target.colorAttachments[0].texture = image;
+        target.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        target.colorAttachments[0].storeAction = MTLStoreActionStore;
+        const auto downsample = [command renderCommandEncoderWithDescriptor:target];
+        downsample.label = @"EDuke32 save preview from the Metal scene";
+        [downsample setRenderPipelineState:saveThumbnailPipeline];
+        [downsample setFragmentTexture:sceneTexture atIndex:0];
+        const float span = std::min(1.f, float(renderHeight) * 4.f / (float(renderWidth) * 3.f));
+        const simd_float2 crop = {(1.f - span) * .5f, span};
+        [downsample setFragmentBytes:&crop length:sizeof(crop) atIndex:0];
+        [downsample drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [downsample endEncoding];
+
+        const auto blit = [command blitCommandEncoder];
+        [blit copyFromTexture:image sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                   sourceSize:MTLSizeMake(width, height, 1) toBuffer:pixels destinationOffset:0
+               destinationBytesPerRow:stride destinationBytesPerImage:stride * height];
+        [blit endEncoding];
+        [command commit];
+        [command waitUntilCompleted];
+        if (command.status != MTLCommandBufferStatusCompleted)
+        {
+            std::fprintf(stderr, "EDuke32 Metal save thumbnail command: %s\n", command.error.localizedDescription.UTF8String);
+            return false;
+        }
+        std::memcpy(thumbnail, pixels.contents, stride * height);
+        return true;
+    }
+
+    ++frames;
+    static bool reportedRooms = false;
+    const bool firstRooms = drawCounts[0] && !reportedRooms;
+    reportedRooms |= firstRooms;
+    static bool reportedDepthOnly = false;
+    const bool logEvidence = std::getenv("EDUKE32_METAL_LOG") != nullptr;
+    const bool firstDepthOnly = depthOnly && !reportedDepthOnly;
+    reportedDepthOnly |= firstDepthOnly;
+    if (frames == 1 || firstRooms || evidence || (logEvidence && (firstDepthOnly || frames % 120 == 0)))
+        std::fprintf(stderr, "EDuke32 direct Metal frame %u: room=%u sprites=%u overlay=%u text=%u fade=%u masked=%u translucent=%u depthOnly=%u skipped=%u encoded=%u batch=%d\n",
+                     frames, drawCounts[0], drawCounts[1], drawCounts[2], drawCounts[3], drawCounts[4], masked,
+                     translucent, depthOnly, capture.skipped, encodedDraws, batch);
+
+    const int presentScale = uhd ? std::min(w / 16, h / 9) : 0;
+    const int presentWidth = uhd ? presentScale * 16 : w, presentHeight = uhd ? presentScale * 9 : h;
+    if (uhd)
+    {
+        const auto output = [MTLRenderPassDescriptor renderPassDescriptor];
+        output.colorAttachments[0].texture = drawable.texture;
+        output.colorAttachments[0].loadAction = MTLLoadActionClear;
+        output.colorAttachments[0].storeAction = MTLStoreActionStore;
+        output.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+        const auto compositor = [command renderCommandEncoderWithDescriptor:output];
+        compositor.label = @"EDuke32 UHD 16:9 to CAMetalLayer";
+        [compositor setRenderPipelineState:presentPipeline];
+        [compositor setViewport:MTLViewport{double((w - presentWidth)/2), double((h - presentHeight)/2),
+                                            double(presentWidth), double(presentHeight), 0, 1}];
+        [compositor setFragmentTexture:sceneTexture atIndex:0];
+        [compositor drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [compositor endEncoding];
+    }
+
+    const size_t rowBytes = (size_t(w) * 4 + 255) & ~size_t(255);
+    id<MTLBuffer> pixels = nil, uhdPixels = nil;
+    const size_t uhdRowBytes = size_t(renderWidth) * 4;
+    if (evidence)
+    {
+        pixels = [device newBufferWithLength:rowBytes * h options:MTLResourceStorageModeShared];
+        const auto blit = [command blitCommandEncoder];
+        blit.label = @"Read back the same drawable submitted for presentation";
+        [blit copyFromTexture:drawable.texture sourceSlice:0 sourceLevel:0
+               sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1)
+               toBuffer:pixels destinationOffset:0 destinationBytesPerRow:rowBytes
+               destinationBytesPerImage:rowBytes * h];
+        if (uhd)
+        {
+            uhdPixels = [device newBufferWithLength:uhdRowBytes * renderHeight options:MTLResourceStorageModeShared];
+            [blit copyFromTexture:sceneTexture sourceSlice:0 sourceLevel:0
+                   sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(renderWidth, renderHeight, 1)
+                   toBuffer:uhdPixels destinationOffset:0 destinationBytesPerRow:uhdRowBytes
+                   destinationBytesPerImage:uhdRowBytes * renderHeight];
+        }
+        [blit endEncoding];
+    }
+    if (evidence)
+    {
+        [drawable addPresentedHandler:^(id<MTLDrawable> shown)
+        {
+            std::printf("CAMetalLayer presentation drawable=%lu display_time=%.6f\n",
+                        (unsigned long)shown.drawableID, shown.presentedTime);
+            std::fflush(stdout);
+        }];
+    }
+    if (benchmarkPath())
+    {
+        const uint64_t submission = rawTime();
+        const BenchRow row{frames, 0, encodeStart - capture.start, submission - encodeStart, submission,
+                           0., 0., benchmarkPose};
+        [command addCompletedHandler:^(id<MTLCommandBuffer> finished)
+        {
+            if (finished.status != MTLCommandBufferStatusCompleted)
+                return;
+            auto sample = row;
+            sample.completion = rawTime();
+            sample.gpuStart = finished.GPUStartTime;
+            sample.gpuEnd = finished.GPUEndTime;
+            benchmarkComplete(sample);
+        }];
+        [drawable addPresentedHandler:^(id<MTLDrawable> shown)
+        {
+            const uint64_t callback = rawTime();
+            const auto start = motionStart.load();
+            if (start && callback >= start && callback < start + MotionDuration)
+            {
+                std::lock_guard<std::mutex> guard(benchmarkLock);
+                benchmarkPresentations.push_back({row.frame, callback, shown.presentedTime});
+            }
+        }];
+    }
+    [command presentDrawable:drawable];
+    [command addCompletedHandler:^(id<MTLCommandBuffer> finished) {
+        if (finished.status != MTLCommandBufferStatusCompleted)
+            std::fprintf(stderr, "Metal room command: %s\n", finished.error.localizedDescription.UTF8String);
+    }];
+    slot.command = command;
+    [command commit];
+    if (evidence)
+        [command waitUntilCompleted];
+    if (tracing)
+        [manager stopCapture];
+    if (evidence && command.status != MTLCommandBufferStatusCompleted)
+        return false;
+
+    if (!presented || evidence)
+    {
+        const auto &view = capture.draws.front().viewport;
+        std::printf("Metal room presented GPU=\"%s\" drawable=%dx%d engine=%dx%d viewport=[%.0f,%.0f,%.0f,%.0f] "
+                    "triangles=%zu draws=%zu indexed_tiles=%zu shade_tables=%zu trace=%d fullscreen=%d\n",
+                    device.name.UTF8String, w, h, capture.width, capture.height, view.originX * scaleX,
+                    view.originY * scaleY, view.width * scaleX, view.height * scaleY, capture.vertices.size() / 3,
+                    capture.draws.size(), capture.tiles.size(), capture.palettes.size(), tracing,
+                    bool(SDL_GetWindowFlags(metalWindow) & SDL_WINDOW_FULLSCREEN));
+        std::printf("EDuke32 Metal target %dx%d, screen %dx%d, fit %dx%d, displaySyncEnabled=%d\n",
+                    renderWidth, renderHeight, w, h, presentWidth, presentHeight, bool(metalLayer.displaySyncEnabled));
+        std::fflush(stdout);
+    }
+    presented = true;
+
+    if (!pixels)
+        return true;
+    const auto *bgra = static_cast<const unsigned char *>(pixels.contents);
+    std::vector<unsigned char> rgb(size_t(w) * h * 3);
+    std::vector<float> z(size_t(renderWidth) * renderHeight);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const auto source = bgra + rowBytes * y + x * 4;
+            const auto target = rgb.data() + (size_t(y) * w + x) * 3;
+            target[0] = source[2];
+            target[1] = source[1];
+            target[2] = source[0];
+        }
+    [visibleDepth getBytes:z.data() bytesPerRow:renderWidth * sizeof(float)
+               fromRegion:MTLRegionMake2D(0, 0, renderWidth, renderHeight) mipmapLevel:0];
+    if (uhdPixels)
+    {
+        std::vector<unsigned char> image(size_t(renderWidth) * renderHeight * 3);
+        const auto *pixels = static_cast<const unsigned char *>(uhdPixels.contents);
+        for (size_t n = 0; n < image.size() / 3; ++n)
+        {
+            image[n * 3] = pixels[n * 4 + 2];
+            image[n * 3 + 1] = pixels[n * 4 + 1];
+            image[n * 3 + 2] = pixels[n * 4];
+        }
+        writeImage([directory stringByAppendingPathComponent:@"metal-uhd.ppm"], image, renderWidth, renderHeight);
+    }
+    evidenceWritten = writeImage([directory stringByAppendingPathComponent:@"metal-room.ppm"], rgb, w, h) &&
+                      writeDepth([directory stringByAppendingPathComponent:@"metal-depth.f32"], z);
+    if (!evidenceWritten)
+        std::fprintf(stderr, "Metal room: unable to write evidence.\n");
+    return true;
+}
+} // namespace
+
+int polymostMetalAspect()
+{
+    static const int aspect = []
+    {
+        const char *value = std::getenv("EDUKE32_METAL_ASPECT");
+        if (value && std::strcmp(value, "16:9") == 0)
+            return 16;
+        if (value && std::strcmp(value, "21:9") == 0)
+            return 21;
+        if (value)
+            std::fprintf(stderr, "EDUKE32_METAL_ASPECT expects 16:9 or 21:9.\n");
+        return 0;
+    }();
+    return aspect;
+}
+
+bool polymostMetalReference()
+{
+    return polymostMetalAspect() && std::getenv("EDUKE32_METAL_GL_REFERENCE");
+}
+
+bool polymostMetalEnabled()
+{
+    return g_metalBackend == MetalBackendMode::Direct;
+}
+
+bool polymostMetalWantsEvidence()
+{
+    if (!evidenceDirectory() || evidenceWritten || rooms < 12)
+        return false;
+    if (std::getenv("ION_COMPARE_INITIAL_FRAME"))
+    {
+        const auto loaded = loadedAt.load();
+        return loaded && rawTime() >= loaded + 1500000000ull;
+    }
+    return true;
+}
+
+void polymostMetalSetWindow(SDL_Window *window)
+{
+    polymostMetalFinishWork();
+    metalWindow = window;
+    metalLayer = nil;
+    presented = false;
+    rooms = 0;
+    if (!window)
+        return;
+    @autoreleasepool
+    {
+        metalLayer = (__bridge CAMetalLayer *)metalSDLNativeLayer();
+        if (!metalLayer)
+        {
+            std::fprintf(stderr, "EDuke32: Metal view unavailable.\n");
+            return;
+        }
+        device = metalLayer.device ?: MTLCreateSystemDefaultDevice();
+        metalLayer.device = device;
+        metalLayer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+        metalLayer.framebufferOnly = polymostMetalEnabled() && evidenceDirectory() == nullptr;
+        metalLayer.opaque = YES;
+        metalLayer.displaySyncEnabled = directSwapInterval != 0;
+    }
+}
+
+void polymostMetalFinishWork()
+{
+    for (auto &slot : inFlight)
+        if (slot.command && slot.command.status < MTLCommandBufferStatusCompleted)
+            [slot.command waitUntilCompleted];
+}
+
+void polymostMetalSurfaceSize(int &width, int &height)
+{
+    if (!metalWindow)
+        return;
+    int w, h;
+    SDL_Metal_GetDrawableSize(metalWindow, &w, &h);
+    if (w > 0 && h > 0)
+    {
+        width = w;
+        height = h;
+    }
+}
+
+bool polymostMetalHasPresented()
+{
+    return presented;
+}
+
+void polymostMetalBeginRoom(int width, int height)
+{
+    if (capture.active)
+        return;
+    ++rooms;
+    if (!metalLayer || width <= 0 || height <= 0)
+        return;
+    capture.width = width;
+    capture.height = height;
+    ++resourceFrame;
+    capture.start = rawTime();
+    capture.active = true;
+}
+
+bool polymostMetalCapturing()
+{
+    return capture.active;
+}
+
+void polymostMetalSubmitFan(const float *xyzuv, int count, const float *modelView,
+                            const float *projection, const float *rotation,
+                            const int *viewport, const PolymostMetalSurface &surface)
+{
+    const bool colorWrite = surface.colorWrite && capture.mirror != PolymostMetalMirror::Mask;
+    if (count < 3 || (colorWrite && (surface.width <= 0 || surface.height <= 0 ||
+        surface.shadeCount <= 0 || !surface.indices || !surface.basePalette || !surface.shadeTable)))
+        return;
+
+    if (colorWrite && !prepareTextures(surface))
+    {
+        ++capture.skipped;
+        return;
+    }
+    const auto transform = simd_mul(matrix(projection), simd_mul(matrix(modelView), matrix(rotation)));
+    const size_t first = capture.vertices.size();
+    const auto append = [&](int index)
+    {
+        const float *v = xyzuv + 5 * index;
+        auto position = simd_mul(transform, simd_make_float4(v[0], v[1], v[2], 1.f));
+        // OpenGL clip depth is [-w,w], Metal uses [0,w].
+        position.z = 0.5f * (position.z + position.w);
+        // Polymost places parallax sky fans beyond the far plane under GL_DEPTH_CLAMP.
+        if (surface.clampFarDepth && position.w > 0.f)
+            position.z = std::min(position.z, position.w);
+        capture.vertices.push_back({position, simd_make_float4(v[3], v[4], v[2], 0.f)});
+    };
+    for (int i = 1; i + 1 < count; ++i)
+    {
+        append(0);
+        append(i);
+        append(i + 1);
+    }
+
+    capture.hasMirrorMask |= capture.mirror == PolymostMetalMirror::Mask;
+    const auto material = Material{
+        simd_make_float4(surface.shade, surface.visibility, surface.interpolate, float(surface.shadeCount)),
+        simd_make_float4(surface.clampU, surface.clampV, surface.alphaCut, colorWrite ? 0.f : 1.f),
+        simd_make_float4(surface.r, surface.g, surface.b, surface.a),
+    };
+    const MTLViewport metalViewport{
+        double(viewport[0]), double(capture.height - viewport[1] - viewport[3]),
+        double(viewport[2]), double(viewport[3]), 0, 1,
+    };
+    capture.draws.push_back({first, capture.vertices.size() - first, colorWrite ? surface.tile : -1, surface.palette,
+                             material, metalViewport,
+                             capture.phase == PolymostMetalPass::Sprites && !surface.depthTest ?
+                                 PolymostMetalPass::Overlay : capture.phase,
+                             surface.depthTest, surface.depthWrite, surface.blend, colorWrite, currentBlend, capture.mirror});
+}
+
+void polymostMetalSetBlendFactors(unsigned source, unsigned destination)
+{
+    currentBlend = {source, destination};
+}
+
+void polymostMetalSetMirror(PolymostMetalMirror stage)
+{
+    capture.mirror = stage;
+}
+
+void polymostMetalSetPass(PolymostMetalPass pass)
+{
+    capture.phase = pass;
+}
+
+void polymostMetalNoteUnsupported()
+{
+    ++capture.skipped;
+}
+
+void polymostMetalSubmitRects(const PolymostMetalRect *rects, unsigned count, PolymostMetalPass pass)
+{
+    if (!capture.active || !count)
+        return;
+    const auto first = capture.vertices.size();
+    for (unsigned i = 0; i < count; ++i)
+    {
+        const auto &r = rects[i];
+        const float left = 2.f * r.x / capture.width - 1.f;
+        const float right = 2.f * (r.x + r.width) / capture.width - 1.f;
+        const float top = 1.f - 2.f * r.y / capture.height;
+        const float bottom = 1.f - 2.f * (r.y + r.height) / capture.height;
+        const auto color = simd_make_float4(r.r, r.g, r.b, r.a);
+        capture.vertices.insert(capture.vertices.end(), {
+            {simd_make_float4(left, top, 0.f, 1.f), color},
+            {simd_make_float4(right, top, 0.f, 1.f), color},
+            {simd_make_float4(right, bottom, 0.f, 1.f), color},
+            {simd_make_float4(left, top, 0.f, 1.f), color},
+            {simd_make_float4(right, bottom, 0.f, 1.f), color},
+            {simd_make_float4(left, bottom, 0.f, 1.f), color},
+        });
+    }
+    const Material solid{{0.f, 0.f, 0.f, 0.f}, {0.f, 0.f, 0.f, 1.f}, {1.f, 1.f, 1.f, rects[0].a}};
+    capture.draws.push_back({first, capture.vertices.size() - first, -1, -1, solid,
+                             MTLViewport{0, 0, double(capture.width), double(capture.height), 0, 1},
+                             pass, false, false, pass == PolymostMetalPass::Fade, true, standardBlend, capture.mirror});
+}
+
+PolymostMetalSaveCheckpoint polymostMetalSaveStart()
+{
+    return {unsigned(capture.draws.size()), unsigned(capture.vertices.size()), capture.skipped, capture.phase,
+            capture.mirror, capture.hasMirrorMask};
+}
+
+bool polymostMetalReadSaveThumbnail(PolymostMetalSaveCheckpoint checkpoint, unsigned char *bgra)
+{
+    bool ok = false;
+    @autoreleasepool
+    {
+        if (capture.active && checkpoint.draws < capture.draws.size())
+            ok = render(bgra, checkpoint.draws);
+    }
+    // Leave the active frame's prefix and texture slots intact. The saved view
+    // must not be encoded again over the main frame when the menu is presented.
+    if (checkpoint.draws <= capture.draws.size() && checkpoint.vertices <= capture.vertices.size())
+    {
+        capture.draws.resize(checkpoint.draws);
+        capture.vertices.resize(checkpoint.vertices);
+        capture.skipped = checkpoint.skipped;
+        capture.phase = checkpoint.pass;
+        capture.mirror = checkpoint.mirror;
+        capture.hasMirrorMask = checkpoint.hasMirrorMask;
+    }
+    return ok;
+}
+
+void polymostMetalEndRoom()
+{
+    if (!capture.active)
+        return;
+    capture.active = false;
+    @autoreleasepool
+    {
+        if (!capture.draws.empty())
+            render();
+    }
+    capture.vertices.clear();
+    capture.draws.clear();
+    capture.tiles.clear();
+    capture.palettes.clear();
+    capture.skipped = 0;
+    capture.phase = PolymostMetalPass::Overlay;
+    capture.mirror = PolymostMetalMirror::None;
+    capture.hasMirrorMask = false;
+    if (resourceFrame % 300 == 0)
+    {
+        for (auto it = residentTiles.begin(); it != residentTiles.end();)
+            it = resourceFrame - it->second.checked > 300 ? residentTiles.erase(it) : std::next(it);
+        for (auto it = residentPalettes.begin(); it != residentPalettes.end();)
+            it = resourceFrame - it->second.checked > 300 ? residentPalettes.erase(it) : std::next(it);
+    }
+}
+
+void polymostMetalWriteReference(const unsigned char *rgb, const float *depthValues, int width, int height)
+{
+    @autoreleasepool
+    {
+        NSString *directory = @(evidenceDirectory());
+        const size_t stride = size_t(width) * 3;
+        std::vector<unsigned char> reference(stride * height);
+        std::vector<float> z(size_t(width) * height);
+        for (int row = 0; row < height; ++row)
+        {
+            const int source = height - 1 - row;
+            std::memcpy(reference.data() + row * stride, rgb + source * stride, stride);
+            std::memcpy(z.data() + row * width, depthValues + source * width, size_t(width) * sizeof(float));
+        }
+        evidenceWritten = writeImage([directory stringByAppendingPathComponent:@"opengl-room.ppm"],
+                                     reference, width, height) &&
+                          writeDepth([directory stringByAppendingPathComponent:@"opengl-depth.f32"], z);
+        if (!evidenceWritten)
+            std::fprintf(stderr, "OpenGL room: unable to write evidence.\n");
+    }
+}
+
+void polymostMetalBenchmarkLoaded()
+{
+    if (benchmarkPath() || std::getenv("ION_COMPARE_INITIAL_FRAME"))
+        loadedAt.store(rawTime());
+}
+
+void polymostMetalBenchmarkPose(int x, int y, int z, int angle, int horizon, int sector)
+{
+    if (benchmarkPath())
+        benchmarkPose = {x, y, z, angle, horizon, sector};
+}
+
+void polymostMetalSetSwapInterval(int interval)
+{
+    directSwapInterval = interval;
+    if (metalLayer)
+        metalLayer.displaySyncEnabled = interval != 0;
+}

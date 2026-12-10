@@ -1,0 +1,69 @@
+# EDuke32 Metal Beta 0.1.15 quick start
+
+EDuke32 Metal is an independent community port of the EDuke32 engine for Apple silicon, with Metal rendering. It requires macOS 14 or later and your own game files. The Finder picker registers supported base games. The bundled engine can also load maps and mods compatible with this version of EDuke32. Graphics compatibility depends on the renderer and the assets used.
+
+1. Download the [macOS app ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.15-beta/EDuke32-Metal-0.1.15-beta-macOS-app.zip).
+2. Double-click the ZIP in Finder and open **EDuke32 Metal Beta.app**. The offline HTML guide is next to it. Supply the game's installation folder or its archive. Select `DUKE3D.GRP` for Duke Nukem 3D, including shareware, the archive from your installation for Ion Fury or Aftershock (for example, `fury.grp`), or `SW.GRP` for Shadow Warrior. Leave any supplied `.grpinfo` next to the game archive. If a folder contains several recognized games, the picker asks which one to launch.
+3. To switch games, choose **Choose Game…** in **Setup**. If Setup is hidden, quit the game, hold **Option (⌥)** while reopening the app, and choose **Choose Game…**. You can also run `open -n -a "/path/to/EDuke32 Metal Beta.app" --args --choose-game`.
+4. To change the renderer or display format, open **Options → Display Setup → Video Mode** in the game and apply your choices. **16:9 4K UHD** renders at 3840×2160 and scales the image to fit while preserving its proportions. **21:9 Native** uses the entire drawable. On a 3440×1440 surface, the 16:9 mode uses the central 2560×1440 pixels.
+5. Press **U** during play to cycle through Classic, native Polymost, and Polymer. An existing custom binding takes precedence. You can also select **Polymost ANGLE (Mods)** in the video menu.
+
+To verify the download, save the matching `.zip.sha256` file next to the ZIP and run `shasum -c EDuke32-Metal-0.1.15-beta-macOS-app.zip.sha256` in Terminal from that folder. The same release page provides the matching source archive. [Release downloads](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.15-beta)
+
+| Setup choice | Rendering |
+| --- | --- |
+| **Classic (8-bit)** | Indexed software rendering. |
+| **Polymost (Native Metal / MSL)** | Draws level geometry, ART textures, sprites, and the game interface directly with Metal. |
+| **Polymost ANGLE (Mods)** | Runs Polymost through GL4ES and ANGLE. Use it for replacement textures, models, and mods that rely on the compatibility path. |
+| **Polymer (ANGLE Metal)** | Runs Polymer's dynamic lighting through GL4ES and ANGLE. |
+
+To use Polymer, choose **Polymer (ANGLE Metal)**. In the 4K evaluation, this mode processed more frames than the experimental direct Metal Polymer renderer, with similar presentation cadence. [Polymer test results](TESTING.md#polymer-rendering-on-metal)
+
+The Shadow Warrior profile runs the bundled VoidSW executable and offers Classic (8-bit) and Polymost (ANGLE Metal) in Setup.
+
+Each game has its own settings and saves under `~/Library/Application Support/EDuke32 Metal Beta/Profiles`. The beta remembers the selection in its own `Game.plist` and reads game files from the chosen location. The beta and the stable app use separate profiles.
+
+## Tested games, maps, and mods
+
+The [test matrix](TESTING.md) covers the games, maps, and mods tested in 0.1.12 and 0.1.15, along with separate DOSBox checks. The [QA tracker](https://github.com/ale-ehp/eduke32-metal/issues/1) lists renderer limitations and open issues.
+
+## Dependency checks and offline repair
+
+Before starting the engine, the launcher checks macOS, the Apple silicon CPU, and the Metal device. It verifies the bundled SDL, FLAC, libogg, ANGLE EGL/GLESv2, GL4ES, and the engine that incorporates libvpx. Select game data separately.
+
+To view the dependency list at any time, hold **Option (⌥)** while opening the app and choose **Dependencies…**. The launcher saves the report to `~/Library/Application Support/EDuke32 Metal Beta/Runtime Dependencies.txt`. To run the check from Terminal, use one of the following commands.
+
+```sh
+open -n -a "/path/to/EDuke32 Metal Beta.app" --args --dependencies
+"/path/to/EDuke32 Metal Beta.app/Contents/MacOS/EDuke32 Metal Beta" --check-dependencies
+```
+
+If a component is missing, **Install Repaired Copy** uses the verified recovery archive bundled with that version. The launcher installs a signed copy under `~/Library/Application Support/EDuke32 Metal Beta/Repaired Apps` and reuses it on subsequent launches of that beta. You can cancel before installation. The original app and game profiles stay in place. The check and repair work offline without Homebrew or Xcode.
+
+If macOS blocks the launcher, the launcher is damaged, or the recovery archive is unavailable, extract the original ZIP again.
+
+## EDuke32 Setup
+
+The standard **Setup** window opens before the game. **Start** launches with the selected settings, and **Cancel** cancels the launch. **Always show this window at startup** controls whether Setup opens automatically for the selected game. To reopen it, hold **Option (⌥)** while opening the app and choose **Startup Setup…**, or pass `--setup` to the launcher from Terminal.
+
+The **Game** row shows the active profile. **Choose Game…** lists registered games, and **Choose Game Folder…** adds a game or updates its path. Select the game's installation folder. **Cancel** returns to the current Setup window and keeps your unsaved choices. Use the Finder app to manage game profiles. The bundled `eduke32` executable retains the standard command-line interface. **Start** saves the selected renderer to that profile. You can still change the renderer and format in the game's **Video Mode** menu. The offline guide explains when to use each renderer.
+
+### Fullscreen resolution
+
+In 0.1.15 Beta, **Fullscreen** uses the logical resolution of the macOS desktop, such as 1470×956. Retina/HiDPI is disabled in this version. To select a different window size, clear **Fullscreen** in Setup and choose the size in **Video mode**.
+
+**16:9 4K UHD** in the game's video menu renders internally at 3840×2160 and scales the scene for display. See **Fullscreen resolution** in **1 - EDuke32 Metal Beta Guide.html** for the same instructions offline.
+
+## Audio output
+
+The beta plays music and sound effects through Core Audio. To select an output, quit the game, hold **Option (⌥)** while opening the app, and choose **Audio Output…**. The beta remembers the choice across games and leaves the macOS output setting alone. Select the default output to follow macOS on subsequent launches. When you open the app bundle, playback on devices with both output and input uses an output-only queue and does not request microphone access.
+
+If the launcher finds no compatible output, select **Play Without Audio** to continue for that session.
+
+## Gatekeeper
+
+The beta is ad hoc signed. If Gatekeeper blocks it after transfer, try opening it in Finder, then open **1 - EDuke32 Metal Beta Guide.html** next to the app. The guide opens in English and offers a language selector. Choose **Open Privacy & Security**, then **Open Anyway** for EDuke32 Metal Beta under **Security** and confirm in macOS if you trust the source. You can also open **System Settings → Privacy & Security** from the Apple menu. On managed Macs, follow your administrator's policy.
+
+## Build from source
+
+Download the source archive from the release and follow the [build and packaging instructions](BUILD.md). Supply game data, saves, and personal profiles separately.

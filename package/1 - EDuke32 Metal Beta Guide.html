@@ -1,0 +1,999 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EDuke32 Metal Beta</title>
+<style>
+:root { color-scheme: light dark; font: 110%/1.6 system-ui, sans-serif; }
+body { margin: 3rem auto; padding: 0 1.25rem; max-width: 39rem; overflow-wrap: anywhere; }
+h1, h2, h3 { line-height: 1.25; }
+.page-links { display: flex; flex-wrap: wrap; gap: .4rem 1.25rem; padding: 0; list-style: none; }
+section { margin-block-start: 2rem; }
+.renderer-list article { border-block-start: 1px solid; padding-block-start: .7rem; }
+.renderer-list h3 { margin: 0; font-size: 1.05rem; }
+.renderer-list p { margin-block-start: .45rem; }
+select { font: inherit; max-inline-size: 100%; }
+.button { display: inline-block; padding: .65rem 1rem; border-radius: .6rem; color: white; background: #1857b6; font-weight: 650; }
+:focus-visible { outline: 3px solid currentColor; outline-offset: 4px; }
+</style>
+</head>
+<body>
+<main>
+<div id="language-picker" hidden>
+  <label for="language" id="language-label">Language</label>
+  <select id="language" autocomplete="off"></select>
+</div>
+<h1 id="heading">EDuke32 Metal Beta</h1>
+<nav aria-labelledby="heading">
+<ul class="page-links">
+  <li><a id="startup-link" href="#startup">Open EDuke32 Metal Beta</a></li>
+  <li><a id="renderers-link" href="#renderers">Choosing a renderer</a></li>
+  <li><a id="video-link" href="#video">Fullscreen resolution</a></li>
+</ul>
+</nav>
+<section id="startup" aria-labelledby="startup-heading">
+<h2 id="startup-heading">Open EDuke32 Metal Beta</h2>
+<p id="intro">Follow these steps if macOS blocks the beta on first launch.</p>
+<ol>
+  <li id="attempt">In Finder, try to open EDuke32 Metal Beta.app and dismiss the macOS alert.</li>
+  <li><a id="open-settings" class="button" href="x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension">Open Privacy &amp; Security</a><br><span id="browser">If your browser asks to open System Settings, allow it.</span></li>
+  <li id="approve">Scroll down to Security. Find EDuke32 Metal Beta, click Open Anyway, then confirm in macOS.</li>
+</ol>
+<p id="manual">If the button doesn’t open the pane, choose System Settings → Privacy &amp; Security from the Apple menu. If Open Anyway is missing, try opening the beta again and check the pane immediately. On a managed Mac, your administrator may control this option.</p>
+<p id="trust">Allow the beta to open only if you trust its source. The button opens System Settings. It leaves your security settings unchanged.</p>
+<p id="choose-game-tip">In Setup, click “Choose Game…” to switch to a registered game or add a new folder or GRP file.</p>
+</section>
+<section id="renderers" aria-labelledby="renderers-heading">
+<h2 id="renderers-heading">Choosing a renderer</h2>
+<p dir="ltr"><strong>Shadow Warrior</strong> · <kbd>⌥ Option</kbd> → <strong>Choose Game</strong> → <code>SW.GRP</code><br>
+<strong>VoidSW</strong> · <strong>Options → Screen Menu → Colour</strong> · Classic (8-bit) / Polymost (ANGLE Metal)</p>
+<p dir="ltr"><strong>EDuke32</strong> · <strong>Setup</strong> / <strong>Renderer</strong> · <kbd>U</kbd></p>
+<div class="renderer-list">
+  <article aria-labelledby="classic-label">
+    <h3 id="classic-label"><bdi lang="en" dir="ltr">Classic (8-bit)</bdi></h3>
+    <p id="classic-description">The CPU draws each frame with the original indexed palette of 256 colors. This mode is the closest to the DOS game’s appearance, including how the scene changes when you look up or down.</p>
+  </article>
+  <article aria-labelledby="native-label">
+    <h3 id="native-label"><bdi lang="en" dir="ltr">Polymost (Native Metal / MSL)</bdi></h3>
+    <p id="native-description">The GPU draws walls, floors and sprites directly with Metal and MSL shaders, using the game’s original ART textures. This is the native Metal mode for the artwork that ships with the game.</p>
+  </article>
+  <article aria-labelledby="polymer-label">
+    <h3 id="polymer-label"><bdi lang="en" dir="ltr">Polymer (ANGLE Metal)</bdi></h3>
+    <p id="polymer-description">GL4ES and ANGLE translate Polymer’s graphics commands to Metal. Choose this mode for dynamic lighting in maps that use it.</p>
+  </article>
+  <article aria-labelledby="mods-label">
+    <h3 id="mods-label"><bdi lang="en" dir="ltr">Polymost ANGLE (Mods)</bdi></h3>
+    <p id="mods-description">GL4ES and ANGLE translate Polymost’s graphics commands to Metal. This compatibility mode is for mods that change textures or use 3D models in place of sprites.</p>
+  </article>
+</div>
+<p id="renderer-keys">During play, press U to cycle through Classic, native Polymost and Polymer. Select Polymost ANGLE (Mods) under “Renderer”.</p>
+</section>
+<section id="video" aria-labelledby="video-heading">
+<h2 id="video-heading">Fullscreen resolution</h2>
+<p id="video-desktop">In beta 0.1.15, fullscreen uses the macOS desktop’s logical resolution, for example 1470×956. Retina/HiDPI is disabled in this version.</p>
+<p id="video-window">To choose another size, turn off “Fullscreen” in the startup Setup window and select the window resolution under “Video mode”. Choose the graphics renderer under “Renderer” in the startup Setup window.</p>
+<p id="video-uhd">“16:9 4K UHD” in the game’s video menu renders the scene internally at 3840×2160 and resizes it for display.</p>
+</section>
+</main>
+<script>
+"use strict";
+
+// Keep the strings in the same order as the corresponding page fields.
+const fields = ["language-label", "startup-heading", "intro", "attempt", "open-settings", "browser", "approve", "manual", "trust"];
+const languages = [
+  ["en", "English"],
+  ["zh-Hans", "简体中文", [
+    "语言", "打开 EDuke32 Metal Beta", "如果 macOS 阻止测试版首次启动，请按以下步骤操作。",
+    "在“访达”中尝试打开 EDuke32 Metal Beta.app，然后关闭 macOS 提示。", "打开“隐私与安全”", "如果浏览器询问是否打开“系统设置”，请选择允许。",
+    "向下滚动到“安全性”。找到 EDuke32 Metal Beta，点按“仍要打开”，然后在 macOS 中确认。",
+    "如果按钮无法打开面板，请从苹果菜单中选取“系统设置”→“隐私与安全”。如果没有“仍要打开”，请再次尝试打开测试版，并立即查看该面板。在受管理的 Mac 上，此选项可能由管理员控制。",
+    "请仅在信任来源时允许打开测试版。此按钮只打开“系统设置”，不会更改安全性设置。"
+  ]],
+  ["hi", "हिन्दी", [
+    "भाषा", "EDuke32 Metal Beta खोलें", "अगर macOS पहली बार बीटा खोलने से रोकता है, तो ये चरण अपनाएँ।",
+    "Finder में EDuke32 Metal Beta.app खोलने की कोशिश करें और macOS की चेतावनी बंद करें।", "गोपनीयता और सुरक्षा खोलें", "अगर ब्राउज़र सिस्टम सेटिंग खोलने की अनुमति माँगे, तो अनुमति दें।",
+    "नीचे स्क्रोल करके ‘सुरक्षा’ पर जाएँ। EDuke32 Metal Beta के लिए ‘फिर भी खोलें’ पर क्लिक करें और macOS में पुष्टि करें।",
+    "अगर बटन से पैनल नहीं खुलता, तो Apple मेनू से ‘सिस्टम सेटिंग’ → ‘गोपनीयता और सुरक्षा’ चुनें। अगर ‘फिर भी खोलें’ दिखाई नहीं देता, तो बीटा दोबारा खोलने की कोशिश करें और तुरंत पैनल देखें। प्रबंधित Mac पर यह विकल्प व्यवस्थापक के नियंत्रण में हो सकता है।",
+    "स्रोत पर भरोसा होने पर ही बीटा खोलने दें। बटन सिर्फ़ सिस्टम सेटिंग खोलता है और सुरक्षा सेटिंग्ज़ नहीं बदलता।"
+  ]],
+  ["es", "Español", [
+    "Idioma", "Abrir EDuke32 Metal Beta", "Sigue estos pasos si macOS bloquea la beta al abrirla por primera vez.",
+    "En el Finder, intenta abrir EDuke32 Metal Beta.app y cierra el aviso de macOS.", "Abrir Privacidad y seguridad", "Si el navegador pide permiso para abrir Ajustes del Sistema, concédelo.",
+    "Desplázate hasta Seguridad. Busca EDuke32 Metal Beta, haz clic en «Abrir igualmente» y confirma en macOS.",
+    "Si el botón no abre el panel, elige Ajustes del Sistema → Privacidad y seguridad en el menú Apple. Si no aparece «Abrir igualmente», intenta abrir la beta otra vez y consulta el panel enseguida. En un Mac gestionado, esta opción puede depender del administrador.",
+    "Permite la apertura de la beta solo si confías en su origen. El botón abre Ajustes del Sistema y deja intactos tus ajustes de seguridad."
+  ]],
+  ["ar", "العربية", [
+    "اللغة", "فتح EDuke32 Metal Beta", "اتّبع الخطوات التالية إذا منع macOS تشغيل الإصدار التجريبي للمرة الأولى.",
+    "حاول فتح EDuke32 Metal Beta.app في فايندر، ثم أغلق تنبيه macOS.", "فتح الخصوصية والأمن", "إذا طلب المتصفح فتح إعدادات النظام، فاسمح بذلك.",
+    "مرّر لأسفل إلى «الأمن». ابحث عن EDuke32 Metal Beta، وانقر على «فتح على أية حال»، ثم أكّد في macOS.",
+    "إذا لم يفتح الزر اللوحة، فاختر «إعدادات النظام» ثم «الخصوصية والأمن» من قائمة Apple. إذا لم يظهر «فتح على أية حال»، فحاول فتح الإصدار التجريبي مجددًا وتحقّق من اللوحة فورًا. على أجهزة Mac المُدارة، قد يتحكّم المسؤول بهذا الخيار.",
+    "اسمح بفتح الإصدار التجريبي فقط إذا كنت تثق بمصدره. يفتح الزر إعدادات النظام ولا يغيّر إعدادات الأمان."
+  ]],
+  ["fr", "Français", [
+    "Langue", "Ouvrir EDuke32 Metal Beta", "Suivez ces étapes si macOS bloque la bêta au premier lancement.",
+    "Dans le Finder, essayez d’ouvrir EDuke32 Metal Beta.app, puis fermez l’alerte de macOS.", "Ouvrir Confidentialité et sécurité", "Si le navigateur demande à ouvrir Réglages Système, autorisez-le.",
+    "Faites défiler jusqu’à Sécurité. Repérez EDuke32 Metal Beta, cliquez sur « Ouvrir quand même », puis confirmez dans macOS.",
+    "Si le bouton n’ouvre pas le panneau, choisissez Réglages Système → Confidentialité et sécurité dans le menu Apple. Si « Ouvrir quand même » est absent, essayez à nouveau d’ouvrir la bêta et vérifiez immédiatement ce panneau. Sur un Mac géré, cette option peut dépendre de l’administrateur.",
+    "Autorisez l’ouverture uniquement si vous faites confiance à la provenance de la bêta. Le bouton ouvre Réglages Système sans modifier vos réglages de sécurité."
+  ]],
+  ["bn", "বাংলা", [
+    "ভাষা", "EDuke32 Metal Beta খুলুন", "প্রথমবার চালুর সময় macOS বিটা সংস্করণটি আটকে দিলে এই ধাপগুলি অনুসরণ করুন।",
+    "Finder-এ EDuke32 Metal Beta.app খোলার চেষ্টা করুন এবং macOS-এর সতর্কবার্তা বন্ধ করুন।", "গোপনীয়তা ও নিরাপত্তা খুলুন", "ব্রাউজার সিস্টেম সেটিংস খোলার অনুমতি চাইলে অনুমতি দিন।",
+    "নিচে স্ক্রল করে ‘নিরাপত্তা’ বিভাগে যান। EDuke32 Metal Beta-এর জন্য ‘তবুও খুলুন’ বেছে নিয়ে macOS-এ নিশ্চিত করুন।",
+    "বোতামে প্যানেল না খুললে Apple মেনু থেকে ‘সিস্টেম সেটিংস’ ও তারপর ‘গোপনীয়তা ও নিরাপত্তা’ বেছে নিন। ‘তবুও খুলুন’ দেখা না গেলে বিটা আবার খোলার চেষ্টা করুন এবং সঙ্গে সঙ্গে প্যানেল দেখুন। পরিচালিত Mac-এ প্রশাসক এই বিকল্পটি নিয়ন্ত্রণ করতে পারেন।",
+    "উৎসটি বিশ্বস্ত হলে তবেই বিটা খোলার অনুমতি দিন। বোতামটি শুধু সিস্টেম সেটিংস খোলে এবং নিরাপত্তা সেটিংস বদলায় না।"
+  ]],
+  ["pt-BR", "Português (Brasil)", [
+    "Idioma", "Abrir EDuke32 Metal Beta", "Siga estas etapas se o macOS bloquear a versão beta na primeira abertura.",
+    "No Finder, tente abrir EDuke32 Metal Beta.app e feche o alerta do macOS.", "Abrir Privacidade e Segurança", "Se o navegador pedir permissão para abrir os Ajustes do Sistema, permita.",
+    "Role até Segurança. Localize EDuke32 Metal Beta, clique em “Abrir Mesmo Assim” e confirme no macOS.",
+    "Se o botão não abrir o painel, escolha Ajustes do Sistema → Privacidade e Segurança no menu Apple. Se “Abrir Mesmo Assim” não aparecer, tente abrir a versão beta novamente e verifique o painel logo depois. Em um Mac gerenciado, o administrador pode controlar essa opção.",
+    "Só permita a abertura se confiar na origem da versão beta. O botão abre os Ajustes do Sistema e deixa seus ajustes de segurança intactos."
+  ]],
+  ["ru", "Русский", [
+    "Язык", "Открыть EDuke32 Metal Beta", "Выполните эти действия, если macOS блокирует первый запуск бета-версии.",
+    "В Finder попробуйте открыть EDuke32 Metal Beta.app и закройте предупреждение macOS.", "Открыть раздел «Конфиденциальность и безопасность»", "Если браузер запросит разрешение открыть «Системные настройки», разрешите.",
+    "Прокрутите до раздела «Безопасность». Найдите EDuke32 Metal Beta, нажмите «Все равно открыть» и подтвердите действие в macOS.",
+    "Если кнопка не открывает нужный раздел, в меню Apple выберите «Системные настройки» → «Конфиденциальность и безопасность». Если кнопки «Все равно открыть» нет, повторите попытку запуска и сразу проверьте настройки. На управляемом Mac этот параметр может контролировать администратор.",
+    "Разрешайте запуск бета-версии только в том случае, если доверяете её источнику. Кнопка открывает системные настройки, не изменяя параметров безопасности."
+  ]],
+  ["ur", "اردو", [
+    "زبان", "EDuke32 Metal Beta کھولیں", "اگر macOS پہلی بار بیٹا چلانے سے روکے تو یہ مراحل اختیار کریں۔",
+    "فائنڈر میں EDuke32 Metal Beta.app کھولنے کی کوشش کریں اور macOS کا انتباہ بند کریں۔", "رازداری اور سکیورٹی کھولیں", "اگر براؤزر سسٹم کی ترتیبات کھولنے کی اجازت مانگے تو اجازت دیں۔",
+    "نیچے اسکرول کر کے «سکیورٹی» تک جائیں۔ EDuke32 Metal Beta کے لیے «پھر بھی کھولیں» پر کلک کریں اور macOS میں تصدیق کریں۔",
+    "اگر بٹن سے پینل نہ کھلے تو Apple مینو سے «سسٹم کی ترتیبات» اور پھر «رازداری اور سکیورٹی» منتخب کریں۔ اگر «پھر بھی کھولیں» نظر نہ آئے تو بیٹا دوبارہ کھولنے کی کوشش کریں اور فوراً پینل دیکھیں۔ زیرِ انتظام Mac پر یہ اختیار منتظم کے پاس ہو سکتا ہے۔",
+    "بیٹا تبھی کھولنے دیں جب آپ کو اس کے ماخذ پر اعتماد ہو۔ بٹن صرف سسٹم کی ترتیبات کھولتا ہے اور سکیورٹی کی ترتیبات نہیں بدلتا۔"
+  ]],
+  ["id", "Bahasa Indonesia", [
+    "Bahasa", "Membuka EDuke32 Metal Beta", "Ikuti langkah berikut jika macOS memblokir versi beta saat pertama dibuka.",
+    "Di Finder, coba buka EDuke32 Metal Beta.app, lalu tutup peringatan macOS.", "Buka Privasi & Keamanan", "Jika peramban meminta izin untuk membuka Pengaturan Sistem, izinkan.",
+    "Gulir ke bagian Keamanan. Temukan EDuke32 Metal Beta, klik “Tetap Buka”, lalu konfirmasikan di macOS.",
+    "Jika tombol tidak membuka panel, pilih Pengaturan Sistem → Privasi & Keamanan dari menu Apple. Jika “Tetap Buka” tidak muncul, coba buka versi beta kembali dan segera periksa panel. Pada Mac yang dikelola, pilihan ini mungkin dikendalikan oleh administrator.",
+    "Izinkan versi beta dibuka hanya jika Anda memercayai sumbernya. Tombol ini membuka Pengaturan Sistem tanpa mengubah pengaturan keamanan."
+  ]],
+  ["de", "Deutsch", [
+    "Sprache", "EDuke32 Metal Beta öffnen", "Führe diese Schritte aus, wenn macOS die Beta beim ersten Start blockiert.",
+    "Versuche, EDuke32 Metal Beta.app im Finder zu öffnen, und schließe den macOS-Warnhinweis.", "Datenschutz & Sicherheit öffnen", "Wenn dein Browser die Systemeinstellungen öffnen möchte, erlaube es.",
+    "Scrolle nach unten zu „Sicherheit“. Suche EDuke32 Metal Beta, klicke auf „Dennoch öffnen“ und bestätige in macOS.",
+    "Wenn die Taste das Fenster nicht öffnet, wähle im Apple-Menü „Systemeinstellungen“ → „Datenschutz & Sicherheit“. Fehlt „Dennoch öffnen“, versuche erneut, die Beta zu öffnen, und sieh sofort in den Einstellungen nach. Bei einem verwalteten Mac kann diese Option von der Administration gesteuert werden.",
+    "Erlaube den Start nur, wenn du der Quelle der Beta vertraust. Die Taste öffnet die Systemeinstellungen, ohne die Sicherheitseinstellungen zu ändern."
+  ]],
+  ["ja", "日本語", [
+    "言語", "EDuke32 Metal Betaを開く", "初回起動時にmacOSがベータ版の起動をブロックした場合は、次の手順に従ってください。",
+    "FinderでEDuke32 Metal Beta.appを開こうとしてから、macOSの警告を閉じます。", "「プライバシーとセキュリティ」を開く", "ブラウザから「システム設定」を開く許可を求められたら、許可します。",
+    "下にスクロールして「セキュリティ」の項目に移動します。EDuke32 Metal Betaの「このまま開く」をクリックし、macOSで確認します。",
+    "ボタンで開けない場合は、Appleメニューから「システム設定」→「プライバシーとセキュリティ」を選びます。「このまま開く」が表示されない場合は、ベータ版をもう一度開こうとして、すぐにこの画面を確認してください。管理対象のMacでは、管理者がこの操作を制限している場合があります。",
+    "信頼できる入手元から取得した場合にのみ、ベータ版を開くことを許可してください。このボタンは「システム設定」を開くだけで、セキュリティ設定は変更しません。"
+  ]],
+  ["it", "Italiano", [
+    "Lingua", "Aprire EDuke32 Metal Beta", "Segui questi passaggi se macOS blocca il primo avvio della beta.",
+    "Nel Finder prova ad aprire EDuke32 Metal Beta.app e chiudi l’avviso di macOS.", "Apri Privacy e sicurezza", "Se il browser chiede di aprire Impostazioni di Sistema, conferma.",
+    "Scorri fino a Sicurezza. Trova EDuke32 Metal Beta, fai clic su «Apri comunque» e conferma in macOS.",
+    "Se il pulsante non apre il pannello, dal menu Apple scegli Impostazioni di Sistema → Privacy e sicurezza. Se «Apri comunque» non compare, prova ad aprire di nuovo la beta e controlla subito il pannello. Su un Mac gestito, la scelta può spettare all’amministratore.",
+    "Autorizza l’avvio solo se conosci la provenienza della beta. Il pulsante apre Impostazioni di Sistema e lascia inalterate le impostazioni di sicurezza."
+  ]],
+  ["zh-Hant", "繁體中文", [
+    "語言", "打開 EDuke32 Metal Beta", "如果 macOS 阻擋測試版首次啟動，請依照下列步驟操作。",
+    "在 Finder 中嘗試打開 EDuke32 Metal Beta.app，然後關閉 macOS 提示。", "打開「隱私權與安全性」", "如果瀏覽器詢問是否要打開「系統設定」，請允許。",
+    "向下捲動到「安全性」。找到 EDuke32 Metal Beta，按一下「強制打開」，然後在 macOS 中確認。",
+    "如果按鈕無法打開此面板，請從 Apple 選單選擇「系統設定」→「隱私權與安全性」。如果沒有「強制打開」，請再次嘗試打開測試版，並立即查看面板。在受管理的 Mac 上，管理者可能會限制此選項。",
+    "請只在信任來源時允許打開測試版。按鈕只會打開「系統設定」，不會更改安全性設定。"
+  ]],
+  ["ko", "한국어", [
+    "언어", "EDuke32 Metal Beta 열기", "처음 실행할 때 macOS가 베타 버전을 차단하면 다음 단계를 따르세요.",
+    "Finder에서 EDuke32 Metal Beta.app을 열어 본 다음 macOS 경고를 닫으세요.", "개인정보 보호 및 보안 열기", "브라우저에서 시스템 설정을 열지 묻는 경우 허용하세요.",
+    "아래로 스크롤하여 ‘보안’으로 이동하세요. EDuke32 Metal Beta를 찾아 ‘그래도 열기’를 클릭하고 macOS에서 확인하세요.",
+    "버튼으로 패널이 열리지 않으면 Apple 메뉴에서 ‘시스템 설정’ → ‘개인정보 보호 및 보안’을 선택하세요. ‘그래도 열기’가 보이지 않으면 베타 버전을 다시 열어 보고 즉시 패널을 확인하세요. 관리되는 Mac에서는 관리자가 이 옵션을 제어할 수 있습니다.",
+    "출처를 신뢰할 때만 베타 버전 열기를 허용하세요. 버튼은 시스템 설정만 열고 보안 설정은 변경하지 않습니다."
+  ]],
+  ["nl", "Nederlands", [
+    "Taal", "EDuke32 Metal Beta openen", "Volg deze stappen als macOS de bèta bij het eerste gebruik blokkeert.",
+    "Probeer EDuke32 Metal Beta.app vanuit de Finder te openen en sluit de macOS-waarschuwing.", "Privacy en beveiliging openen", "Geef toestemming als je browser vraagt om Systeeminstellingen te openen.",
+    "Scrol omlaag naar ‘Beveiliging’. Zoek EDuke32 Metal Beta, klik op ‘Open toch’ en bevestig in macOS.",
+    "Als de knop het paneel niet opent, kies je ‘Systeeminstellingen’ → ‘Privacy en beveiliging’ in het Apple-menu. Staat ‘Open toch’ er niet, probeer de bèta dan opnieuw te openen en kijk meteen in het paneel. Op een beheerde Mac kan de beheerder deze optie beheren.",
+    "Sta het openen alleen toe als je de herkomst van de bèta vertrouwt. De knop opent Systeeminstellingen en verandert je beveiligingsinstellingen niet."
+  ]],
+  ["tr", "Türkçe", [
+    "Dil", "EDuke32 Metal Beta’yı açma", "macOS beta sürümünün ilk kez açılmasını engellerse bu adımları izleyin.",
+    "Finder’da EDuke32 Metal Beta.app’i açmayı deneyin ve macOS uyarısını kapatın.", "Gizlilik ve Güvenlik’i aç", "Tarayıcınız Sistem Ayarları’nı açmak için izin isterse izin verin.",
+    "Güvenlik bölümüne kadar aşağı kaydırın. EDuke32 Metal Beta’yı bulun, “Yine de Aç”ı tıklayın ve macOS’te onaylayın.",
+    "Düğme bölümü açmazsa Apple menüsünde Sistem Ayarları → Gizlilik ve Güvenlik’i seçin. “Yine de Aç” görünmüyorsa beta sürümünü tekrar açmayı deneyip hemen bu bölümü kontrol edin. Yönetilen Mac’lerde bu seçeneği yönetici denetleyebilir.",
+    "Beta sürümünün kaynağına güveniyorsanız açılmasına izin verin. Düğme Sistem Ayarları’nı açar ve güvenlik ayarlarını değiştirmez."
+  ]],
+  ["uk", "Українська", [
+    "Мова", "Відкриття EDuke32 Metal Beta", "Якщо macOS блокує перший запуск бета-версії, виконайте наведені дії.",
+    "Спробуйте відкрити EDuke32 Metal Beta.app у Finder й закрийте попередження macOS.", "Відкрити «Приватність і безпека»", "Якщо браузер запитає дозвіл відкрити Системні параметри, надайте його.",
+    "Прокрутіть до розділу «Безпека». Знайдіть EDuke32 Metal Beta, натисніть «Все одно відкрити» й підтвердьте дію в macOS.",
+    "Якщо кнопка не відкриває розділ, виберіть «Системні параметри» → «Приватність і безпека» в меню Apple. Якщо кнопки «Все одно відкрити» немає, знову спробуйте відкрити бета-версію та одразу перевірте цей розділ. На керованому Mac цим параметром може керувати адміністратор.",
+    "Дозволяйте запуск бета-версії, лише якщо довіряєте її джерелу. Кнопка відкриває Системні параметри й не змінює налаштування безпеки."
+  ]],
+  ["pl", "Polski", [
+    "Język", "Otwieranie EDuke32 Metal Beta", "Wykonaj te kroki, jeśli macOS blokuje pierwsze uruchomienie wersji beta.",
+    "Spróbuj otworzyć EDuke32 Metal Beta.app w Finderze i zamknij ostrzeżenie macOS.", "Otwórz Prywatność i ochronę", "Jeśli przeglądarka poprosi o otwarcie Ustawień systemowych, zezwól na to.",
+    "Przewiń w dół do sekcji „Ochrona”. Znajdź EDuke32 Metal Beta, kliknij „Otwórz mimo to” i potwierdź w macOS.",
+    "Jeśli przycisk nie otwiera panelu, wybierz „Ustawienia systemowe” → „Prywatność i ochrona” z menu Apple. Jeśli nie widzisz przycisku „Otwórz mimo to”, spróbuj ponownie otworzyć wersję beta i od razu sprawdź panel. Na zarządzanym Macu opcją może sterować administrator.",
+    "Zezwalaj na uruchomienie wersji beta tylko wtedy, gdy ufasz jej źródłu. Przycisk otwiera Ustawienia systemowe bez zmieniania ustawień ochrony."
+  ]],
+  ["he", "עברית", [
+    "שפה", "פתיחת EDuke32 Metal Beta", "אם macOS חוסמת את ההפעלה הראשונה של גרסת הבטא, יש לבצע את הפעולות הבאות.",
+    "יש לנסות לפתוח את EDuke32 Metal Beta.app ב-Finder ולסגור את ההתראה של macOS.", "פתיחת ״פרטיות ואבטחה״", "אם הדפדפן מבקש לפתוח את ״הגדרות המערכת״, יש לאפשר זאת.",
+    "יש לגלול מטה אל ״אבטחה״, לאתר את EDuke32 Metal Beta, ללחוץ על ״פתיחה בכל זאת״ ולאשר ב-macOS.",
+    "אם הכפתור אינו פותח את החלונית, יש לבחור בתפריט Apple את ״הגדרות המערכת״ ואז את ״פרטיות ואבטחה״. אם ״פתיחה בכל זאת״ לא מופיע, יש לנסות לפתוח שוב את גרסת הבטא ולבדוק מיד בחלונית. במחשב Mac מנוהל, ייתכן שמנהל המערכת שולט באפשרות זו.",
+    "יש לאשר את פתיחת גרסת הבטא רק אם המקור שלה מהימן. הכפתור פותח את ״הגדרות המערכת״ ואינו משנה את הגדרות האבטחה."
+  ]],
+  ["sv", "Svenska", [
+    "Språk", "Öppna EDuke32 Metal Beta", "Följ stegen om macOS blockerar betaversionen vid första starten.",
+    "Försök att öppna EDuke32 Metal Beta.app i Finder och stäng sedan macOS-varningen.", "Öppna Integritet och säkerhet", "Tillåt att Systeminställningar öppnas om webbläsaren frågar.",
+    "Rulla ned till Säkerhet. Leta upp EDuke32 Metal Beta, klicka på ”Öppna ändå” och bekräfta i macOS.",
+    "Om knappen inte öppnar panelen väljer du Systeminställningar → Integritet och säkerhet från Apple-menyn. Om ”Öppna ändå” saknas försöker du öppna betaversionen igen och kontrollerar panelen direkt. På en hanterad Mac kan administratören styra det här alternativet.",
+    "Tillåt att betaversionen öppnas endast om du litar på källan. Knappen öppnar Systeminställningar utan att ändra säkerhetsinställningarna."
+  ]],
+  ["vi", "Tiếng Việt", [
+    "Ngôn ngữ", "Mở EDuke32 Metal Beta", "Làm theo các bước sau nếu macOS chặn bản thử nghiệm trong lần mở đầu tiên.",
+    "Thử mở EDuke32 Metal Beta.app trong Finder rồi đóng cảnh báo của macOS.", "Mở Quyền riêng tư & Bảo mật", "Nếu trình duyệt hỏi có mở Cài đặt hệ thống không, hãy cho phép.",
+    "Cuộn xuống mục Bảo mật. Tìm EDuke32 Metal Beta, bấm “Vẫn mở” rồi xác nhận trong macOS.",
+    "Nếu nút không mở đúng mục, hãy chọn mục Cài đặt hệ thống → Quyền riêng tư & Bảo mật trong menu Apple. Nếu không thấy “Vẫn mở”, hãy thử mở lại bản thử nghiệm rồi kiểm tra mục này ngay. Trên máy Mac được quản lý, quản trị viên có thể kiểm soát tùy chọn này.",
+    "Chỉ cho phép mở bản thử nghiệm nếu bạn tin cậy nguồn cung cấp. Nút này mở Cài đặt hệ thống và giữ nguyên cài đặt bảo mật."
+  ]],
+  ["th", "ไทย", [
+    "ภาษา", "เปิด EDuke32 Metal Beta", "ทำตามขั้นตอนต่อไปนี้หาก macOS บล็อกการเปิดรุ่นเบต้าในครั้งแรก",
+    "ลองเปิด EDuke32 Metal Beta.app ใน Finder แล้วปิดข้อความเตือนของ macOS", "เปิดความเป็นส่วนตัวและความปลอดภัย", "หากเบราว์เซอร์ขอเปิดการตั้งค่าระบบ ให้เลือกอนุญาต",
+    "เลื่อนลงไปที่หัวข้อความปลอดภัย ค้นหา EDuke32 Metal Beta คลิก “ยืนยันจะเปิด” แล้วยืนยันใน macOS",
+    "หากปุ่มไม่เปิดแผงนี้ ให้เลือกการตั้งค่าระบบ → ความเป็นส่วนตัวและความปลอดภัยจากเมนู Apple หากไม่พบ “ยืนยันจะเปิด” ให้ลองเปิดรุ่นเบต้าอีกครั้งแล้วตรวจสอบแผงทันที ผู้ดูแลระบบอาจควบคุมตัวเลือกนี้บน Mac ที่ได้รับการจัดการ",
+    "อนุญาตให้เปิดรุ่นเบต้าเฉพาะเมื่อคุณเชื่อถือแหล่งที่มา ปุ่มนี้เปิดการตั้งค่าระบบโดยไม่เปลี่ยนการตั้งค่าความปลอดภัย"
+  ]],
+  ["ca", "Català", [
+    "Idioma", "Obrir EDuke32 Metal Beta", "Segueix aquests passos si el macOS bloqueja la beta en obrir-la per primera vegada.",
+    "Al Finder, prova d’obrir EDuke32 Metal Beta.app i tanca l’avís del macOS.", "Obre Privacitat i seguretat", "Si el navegador demana permís per obrir la configuració del sistema, accepta-ho.",
+    "Desplaça’t fins a Seguretat. Busca EDuke32 Metal Beta, fes clic a «Obre de tota manera» i confirma-ho al macOS.",
+    "Si el botó no obre el tauler, al menú Apple selecciona Configuració del Sistema → Privacitat i seguretat. Si no veus «Obre de tota manera», prova d’obrir la beta una altra vegada i comprova el tauler de seguida. En un Mac gestionat, l’administrador pot controlar aquesta opció.",
+    "Permet l’obertura de la beta només si en coneixes i en confies l’origen. El botó obre la configuració del sistema sense canviar els paràmetres de seguretat."
+  ]],
+  ["cs", "Čeština", [
+    "Jazyk", "Otevření EDuke32 Metal Beta", "Pokud macOS první spuštění betaverze zablokuje, postupujte podle těchto kroků.",
+    "Ve Finderu zkuste otevřít EDuke32 Metal Beta.app a zavřete upozornění macOS.", "Otevřít Soukromí a zabezpečení", "Pokud prohlížeč požádá o otevření Nastavení systému, povolte to.",
+    "Přejděte dolů do části Zabezpečení. Najděte EDuke32 Metal Beta, klikněte na „Přesto otevřít“ a potvrďte volbu v macOS.",
+    "Pokud tlačítko panel neotevře, zvolte v nabídce Apple Nastavení systému → Soukromí a zabezpečení. Pokud se volba „Přesto otevřít“ nezobrazí, zkuste betaverzi otevřít znovu a ihned panel zkontrolujte. Na spravovaném Macu může tuto volbu ovládat správce.",
+    "Betaverzi povolte otevřít pouze v případě, že důvěřujete jejímu zdroji. Tlačítko otevře Nastavení systému a nezmění nastavení zabezpečení."
+  ]],
+  ["da", "Dansk", [
+    "Sprog", "Åbn EDuke32 Metal Beta", "Følg disse trin, hvis macOS blokerer betaversionen første gang, den åbnes.",
+    "Prøv at åbne EDuke32 Metal Beta.app i Finder, og luk macOS-advarslen.", "Åbn Anonymitet & sikkerhed", "Hvis browseren beder om lov til at åbne Systemindstillinger, skal du tillade det.",
+    "Rul ned til Sikkerhed. Find EDuke32 Metal Beta, klik på »Åbn alligevel«, og bekræft i macOS.",
+    "Hvis knappen ikke åbner panelet, skal du vælge Systemindstillinger → Anonymitet & sikkerhed i Apple-menuen. Hvis »Åbn alligevel« mangler, så prøv at åbne betaen igen, og se straks efter i panelet. På en administreret Mac kan administratoren styre denne mulighed.",
+    "Tillad kun åbning, hvis du har tillid til betaversionens kilde. Knappen åbner Systemindstillinger uden at ændre sikkerhedsindstillingerne."
+  ]],
+  ["el", "Ελληνικά", [
+    "Γλώσσα", "Άνοιγμα του EDuke32 Metal Beta", "Ακολουθήστε αυτά τα βήματα αν το macOS αποκλείσει το πρώτο άνοιγμα της δοκιμαστικής έκδοσης.",
+    "Δοκιμάστε να ανοίξετε το EDuke32 Metal Beta.app στο Finder και κλείστε την ειδοποίηση του macOS.", "Άνοιγμα του «Απόρρητο και ασφάλεια»", "Αν το πρόγραμμα περιήγησης ζητήσει να ανοίξει τις Ρυθμίσεις συστήματος, επιτρέψτε το.",
+    "Κάντε κύλιση προς τα κάτω στην ενότητα «Ασφάλεια». Βρείτε το EDuke32 Metal Beta, κάντε κλικ στο «Άνοιγμα οπωσδήποτε» και επιβεβαιώστε στο macOS.",
+    "Αν το κουμπί δεν ανοίξει τον πίνακα, επιλέξτε Ρυθμίσεις συστήματος → Απόρρητο και ασφάλεια από το μενού Apple. Αν λείπει το «Άνοιγμα οπωσδήποτε», δοκιμάστε ξανά να ανοίξετε τη δοκιμαστική έκδοση και ελέγξτε αμέσως τον πίνακα. Σε διαχειριζόμενο Mac, αυτή η επιλογή μπορεί να ελέγχεται από τον διαχειριστή.",
+    "Επιτρέψτε το άνοιγμα μόνο αν εμπιστεύεστε την προέλευση της δοκιμαστικής έκδοσης. Το κουμπί ανοίγει τις Ρυθμίσεις συστήματος χωρίς να αλλάζει τις ρυθμίσεις ασφαλείας."
+  ]],
+  ["fi", "Suomi", [
+    "Kieli", "Avaa EDuke32 Metal Beta", "Noudata näitä ohjeita, jos macOS estää beetaversion avaamisen ensimmäisellä kerralla.",
+    "Yritä avata EDuke32 Metal Beta.app Finderissa ja sulje macOS:n varoitus.", "Avaa Tietosuoja ja suojaus", "Jos selain pyytää lupaa avata Järjestelmäasetukset, salli se.",
+    "Vieritä alas Suojaus-kohtaan. Etsi EDuke32 Metal Beta, klikkaa ”Avaa kuitenkin” ja vahvista valinta macOS:ssä.",
+    "Jos painike ei avaa näkymää, valitse Omenavalikosta Järjestelmäasetukset → Tietosuoja ja suojaus. Jos ”Avaa kuitenkin” puuttuu, yritä avata beetaversio uudelleen ja tarkista näkymä heti. Hallitussa Macissa ylläpitäjä voi hallita tätä valintaa.",
+    "Salli avaaminen vain, jos luotat beetaversion lähteeseen. Painike avaa Järjestelmäasetukset muuttamatta suojausasetuksia."
+  ]],
+  ["hr", "Hrvatski", [
+    "Jezik", "Otvaranje aplikacije EDuke32 Metal Beta", "Slijedite ove korake ako macOS blokira prvo otvaranje beta verzije.",
+    "Pokušajte otvoriti EDuke32 Metal Beta.app u Finderu i zatvorite upozorenje sustava macOS.", "Otvori Privatnost i sigurnost", "Ako preglednik zatraži otvaranje Postavki sustava, dopustite to.",
+    "Pomaknite se do odjeljka Sigurnost. Pronađite EDuke32 Metal Beta, kliknite „Otvori svejedno” i potvrdite u sustavu macOS.",
+    "Ako tipka ne otvori odjeljak, iz izbornika Apple odaberite Postavke sustava → Privatnost i sigurnost. Ako ne vidite „Otvori svejedno”, ponovno pokušajte otvoriti beta verziju i odmah provjerite odjeljak. Na upravljanom Macu administrator može upravljati tom opcijom.",
+    "Dopustite otvaranje samo ako vjerujete izvoru beta verzije. Tipka otvara Postavke sustava bez promjene sigurnosnih postavki."
+  ]],
+  ["hu", "Magyar", [
+    "Nyelv", "Az EDuke32 Metal Beta megnyitása", "Kövesse ezeket a lépéseket, ha a macOS megakadályozza a bétaverzió első megnyitását.",
+    "Próbálja megnyitni az EDuke32 Metal Beta.app alkalmazást a Finderben, majd zárja be a macOS figyelmeztetését.", "Az Adatvédelem és biztonság megnyitása", "Ha a böngésző engedélyt kér a Rendszerbeállítások megnyitására, adja meg.",
+    "Görgessen a Biztonság szakaszhoz. Keresse meg az EDuke32 Metal Beta alkalmazást, kattintson a „Megnyitás mindenképp” gombra, majd erősítse meg a választást a macOS-ben.",
+    "Ha a gomb nem nyitja meg a panelt, az Apple menüben válassza a Rendszerbeállítások → Adatvédelem és biztonság elemet. Ha nem látható a „Megnyitás mindenképp” lehetőség, próbálja újra megnyitni a bétát, és azonnal ellenőrizze a panelt. Felügyelt Macen ezt a lehetőséget a rendszergazda szabályozhatja.",
+    "Csak megbízható forrásból származó bétaverzió megnyitását engedélyezze. A gomb megnyitja a Rendszerbeállításokat, és nem módosítja a biztonsági beállításokat."
+  ]],
+  ["ms", "Bahasa Melayu", [
+    "Bahasa", "Buka EDuke32 Metal Beta", "Ikuti langkah ini jika macOS menyekat versi beta ketika dibuka buat kali pertama.",
+    "Dalam Finder, cuba buka EDuke32 Metal Beta.app, kemudian tutup amaran macOS.", "Buka Privasi & Keselamatan", "Jika pelayar meminta izin untuk membuka Seting Sistem, benarkannya.",
+    "Skrol ke bahagian Keselamatan. Cari EDuke32 Metal Beta, klik “Buka Juga”, kemudian sahkan dalam macOS.",
+    "Jika butang tidak membuka panel, pilih Seting Sistem → Privasi & Keselamatan daripada menu Apple. Jika “Buka Juga” tiada, cuba buka versi beta sekali lagi dan terus periksa panel. Pada Mac terurus, pilihan ini mungkin dikawal oleh pentadbir.",
+    "Benarkan versi beta dibuka hanya jika anda mempercayai sumbernya. Butang ini membuka Seting Sistem tanpa mengubah seting keselamatan."
+  ]],
+  ["nb", "Norsk bokmål", [
+    "Språk", "Åpne EDuke32 Metal Beta", "Følg disse trinnene hvis macOS blokkerer betaversjonen første gang den åpnes.",
+    "Prøv å åpne EDuke32 Metal Beta.app i Finder, og lukk varselet fra macOS.", "Åpne Personvern og sikkerhet", "Hvis nettleseren ber om å åpne Systeminnstillinger, gir du tillatelse.",
+    "Rull ned til Sikkerhet. Finn EDuke32 Metal Beta, klikk på «Åpne likevel», og bekreft i macOS.",
+    "Hvis knappen ikke åpner panelet, velger du Systeminnstillinger → Personvern og sikkerhet fra Apple-menyen. Hvis «Åpne likevel» mangler, prøver du å åpne betaversjonen på nytt og sjekker panelet med en gang. På en administrert Mac kan administratoren styre dette valget.",
+    "Tillat åpning bare hvis du stoler på betaversjonens kilde. Knappen åpner Systeminnstillinger uten å endre sikkerhetsinnstillingene."
+  ]],
+  ["ro", "Română", [
+    "Limbă", "Deschiderea EDuke32 Metal Beta", "Urmează acești pași dacă macOS blochează prima deschidere a versiunii beta.",
+    "În Finder, încearcă să deschizi EDuke32 Metal Beta.app, apoi închide alerta macOS.", "Deschide Intimitate și securitate", "Dacă browserul cere permisiunea de a deschide Configurări sistem, acordă-i permisiunea.",
+    "Derulează până la Securitate. Găsește EDuke32 Metal Beta, fă clic pe „Deschideți oricum” și confirmă în macOS.",
+    "Dacă butonul nu deschide panoul, alege Configurări sistem → Intimitate și securitate din meniul Apple. Dacă nu apare „Deschideți oricum”, încearcă din nou să deschizi versiunea beta și verifică imediat panoul. Pe un Mac gestionat, administratorul poate controla această opțiune.",
+    "Permite deschiderea versiunii beta numai dacă ai încredere în sursă. Butonul deschide Configurări sistem fără să modifice configurările de securitate."
+  ]],
+  ["sk", "Slovenčina", [
+    "Jazyk", "Otvorenie aplikácie EDuke32 Metal Beta", "Ak macOS zablokuje prvé otvorenie betaverzie, postupujte podľa týchto krokov.",
+    "Vo Finderi skúste otvoriť EDuke32 Metal Beta.app a zatvorte upozornenie macOS.", "Otvoriť Súkromie a bezpečnosť", "Ak prehliadač požiada o otvorenie Systémových nastavení, povoľte to.",
+    "Prejdite nadol do časti Bezpečnosť. Nájdite EDuke32 Metal Beta, kliknite na „Otvoriť aj tak“ a potvrďte voľbu v macOS.",
+    "Ak tlačidlo panel neotvorí, vyberte v menu Apple Systémové nastavenia → Súkromie a bezpečnosť. Ak možnosť „Otvoriť aj tak“ chýba, skúste betaverziu otvoriť znova a hneď skontrolujte panel. Na spravovanom Macu môže túto možnosť ovládať správca.",
+    "Otvorenie povoľte iba vtedy, ak dôverujete zdroju betaverzie. Tlačidlo otvorí Systémové nastavenia bez zmeny nastavení bezpečnosti."
+  ]],
+  ["sl", "Slovenščina", [
+    "Jezik", "Odpiranje aplikacije EDuke32 Metal Beta", "Če macOS blokira prvo odpiranje različice beta, sledite tem korakom.",
+    "V Finderju poskusite odpreti EDuke32 Metal Beta.app in zaprite opozorilo sistema macOS.", "Odpri Zasebnost in varnost", "Če brskalnik zahteva dovoljenje za odpiranje sistemskih nastavitev, mu dovolite.",
+    "Pomaknite se navzdol do razdelka Varnost. Poiščite EDuke32 Metal Beta, kliknite »Vseeno odpri« in potrdite v sistemu macOS.",
+    "Če gumb ne odpre podokna, v meniju Apple izberite Sistemske nastavitve → Zasebnost in varnost. Če možnosti »Vseeno odpri« ni, znova poskusite odpreti različico beta in takoj preverite podokno. V upravljanem računalniku Mac lahko to možnost nadzira skrbnik.",
+    "Odpiranje dovolite samo, če zaupate viru različice beta. Gumb odpre sistemske nastavitve in ne spremeni varnostnih nastavitev."
+  ]],
+  ["pt-PT", "Português (Portugal)", [
+    "Idioma", "Abrir EDuke32 Metal Beta", "Siga estes passos se o macOS bloquear a versão beta na primeira abertura.",
+    "No Finder, tente abrir a aplicação EDuke32 Metal Beta.app e feche o aviso do macOS.", "Abrir Privacidade e segurança", "Se o navegador pedir autorização para abrir as Definições do Sistema, autorize.",
+    "Desloque-se até à secção Segurança. Procure EDuke32 Metal Beta, clique em «Abrir» e confirme no macOS.",
+    "Se o botão não abrir o painel, selecione Definições do Sistema → Privacidade e segurança no menu Apple. Se a opção «Abrir» não aparecer, tente abrir a versão beta novamente e verifique logo o painel. Num Mac gerido, o administrador pode controlar esta opção.",
+    "Autorize a abertura apenas se confiar na origem da versão beta. O botão abre as Definições do Sistema sem alterar as definições de segurança."
+  ]],
+  ["zh-HK", "繁體中文（香港）", [
+    "語言", "開啟 EDuke32 Metal Beta", "如果 macOS 阻止測試版首次啟動，請依照以下步驟操作。",
+    "在 Finder 嘗試開啟 EDuke32 Metal Beta.app，然後關閉 macOS 提示。", "開啟「私隱與保安」", "如瀏覽器詢問是否要開啟「系統設定」，請允許。",
+    "向下捲動至「保安」。找到 EDuke32 Metal Beta，按一下「強制開啟」，然後在 macOS 確認。",
+    "如按鈕未能開啟此面板，請在 Apple 選單選取「系統設定」→「私隱與保安」。如未見「強制開啟」，請再次嘗試開啟測試版，並立即查看此面板。在受管理的 Mac 上，此選項可能由管理員控制。",
+    "請只在信任來源時允許開啟測試版。按鈕只會開啟「系統設定」，不會更改保安設定。"
+  ]],
+  ["es-419", "Español (Latinoamérica)", [
+    "Idioma", "Abrir EDuke32 Metal Beta", "Sigue estos pasos si macOS bloquea la versión beta al abrirla por primera vez.",
+    "En el Finder, intenta abrir EDuke32 Metal Beta.app y cierra la alerta de macOS.", "Abrir Privacidad y seguridad", "Si el navegador te pide permiso para abrir Configuración del Sistema, concédelo.",
+    "Desplázate hasta Seguridad. Busca EDuke32 Metal Beta, haz clic en «Abrir de todos modos» y confirma en macOS.",
+    "Si el botón no abre el panel, elige Configuración del Sistema → Privacidad y seguridad en el menú Apple. Si no aparece «Abrir de todos modos», intenta abrir la versión beta de nuevo y revisa el panel enseguida. En una Mac administrada, esta opción puede depender del administrador.",
+    "Permite la apertura de la versión beta solo si confías en su origen. El botón abre Configuración del Sistema y deja intacta tu configuración de seguridad."
+  ]],
+];
+
+const videoTranslations = new Map([
+  ["zh-Hans", [
+    "全屏分辨率",
+    "在 0.1.15 测试版中，全屏使用 macOS 桌面的逻辑分辨率，例如 1470×956。此版本已停用 Retina/HiDPI。",
+    "如需选择其他尺寸，请在启动设置中取消勾选“Fullscreen”（全屏），再在“Video mode”（视频模式）中选择窗口分辨率。在启动设置窗口的“Renderer”（渲染器）中选择图形渲染器。",
+    "游戏视频菜单中的“16:9 4K UHD”以 3840×2160 在内部渲染场景，再缩放到显示区域。"
+  ]],
+  ["hi", [
+    "पूर्ण स्क्रीन का रिज़ॉल्यूशन",
+    "बीटा 0.1.15 में पूर्ण स्क्रीन macOS डेस्कटॉप का लॉजिकल रिज़ॉल्यूशन इस्तेमाल करती है, जैसे 1470×956। इस संस्करण में Retina/HiDPI बंद है।",
+    "दूसरा आकार चुनने के लिए स्टार्टअप सेटअप में “Fullscreen” (पूर्ण स्क्रीन) हटाएँ और “Video mode” (वीडियो मोड) में विंडो का रिज़ॉल्यूशन चुनें। स्टार्टअप सेटअप में “Renderer” (रेंडरर) से ग्राफ़िक्स रेंडरर चुनें।",
+    "गेम के वीडियो मेनू का “16:9 4K UHD” विकल्प दृश्य को अंदरूनी तौर पर 3840×2160 में रेंडर करता है और फिर उसे प्रदर्शन क्षेत्र के आकार में ढालता है।"
+  ]],
+  ["es", [
+    "Resolución a pantalla completa",
+    "En la beta 0.1.15, la pantalla completa usa la resolución lógica del escritorio de macOS, por ejemplo, 1470×956. Retina/HiDPI está desactivado en esta versión.",
+    "Para elegir otro tamaño, desmarca «Fullscreen» (pantalla completa) en la configuración de inicio y elige una resolución de ventana en «Video mode» (modo de vídeo). Elige el motor gráfico en «Renderer» (renderizador) en la configuración de inicio.",
+    "La opción «16:9 4K UHD» del menú de vídeo del juego renderiza la escena internamente a 3840×2160 y la escala para mostrarla."
+  ]],
+  ["ar", [
+    "دقة ملء الشاشة",
+    "في الإصدار التجريبي 0.1.15، يستخدم ملء الشاشة الدقة المنطقية لسطح مكتب macOS، مثل 1470×956. وضع Retina/HiDPI معطّل في هذا الإصدار.",
+    "لاختيار حجم آخر، ألغِ تحديد «Fullscreen» (ملء الشاشة) في نافذة الإعداد عند بدء التشغيل، ثم اختر دقة النافذة من «Video mode» (وضع الفيديو). اختر محرّك الرسوم من «Renderer» (محرّك التصيير) في نافذة الإعداد عند بدء التشغيل.",
+    "يعرض خيار «16:9 4K UHD» في قائمة الفيديو داخل اللعبة المشهد داخليًا بدقة 3840×2160، ثم يغيّر حجمه ليناسب مساحة العرض."
+  ]],
+  ["fr", [
+    "Résolution en plein écran",
+    "Dans la bêta 0.1.15, le plein écran utilise la résolution logique du bureau de macOS, par exemple 1470×956. Retina/HiDPI est désactivé dans cette version.",
+    "Pour choisir d’autres dimensions, décochez « Fullscreen » (plein écran) dans la configuration de démarrage, puis choisissez la résolution de la fenêtre dans « Video mode » (mode vidéo). Choisissez le moteur de rendu dans « Renderer » (moteur de rendu) dans la configuration de démarrage.",
+    "L’option « 16:9 4K UHD » du menu vidéo du jeu calcule l’image à 3840×2160 en interne et la redimensionne pour l’affichage."
+  ]],
+  ["bn", [
+    "পূর্ণস্ক্রিনের রেজোলিউশন",
+    "বিটা 0.1.15-এ পূর্ণস্ক্রিন macOS ডেস্কটপের লজিক্যাল রেজোলিউশন ব্যবহার করে, যেমন 1470×956। এই সংস্করণে Retina/HiDPI বন্ধ।",
+    "অন্য মাপ বেছে নিতে শুরুর সেটআপে “Fullscreen” (পূর্ণস্ক্রিন) থেকে টিক সরিয়ে “Video mode” (ভিডিও মোড) থেকে উইন্ডোর রেজোলিউশন বেছে নিন। শুরুর সেটআপে “Renderer” (রেন্ডারার) থেকে গ্রাফিক্স রেন্ডারার বেছে নিন।",
+    "গেমের ভিডিও মেনুতে “16:9 4K UHD” দৃশ্যটি অভ্যন্তরীণভাবে 3840×2160-এ রেন্ডার করে, তারপর দেখানোর এলাকার মাপে এনে প্রদর্শন করে।"
+  ]],
+  ["pt-BR", [
+    "Resolução em tela cheia",
+    "Na versão beta 0.1.15, a tela cheia usa a resolução lógica da área de trabalho do macOS, por exemplo, 1470×956. Retina/HiDPI está desativado nesta versão.",
+    "Para escolher outro tamanho, desmarque “Fullscreen” (tela cheia) na configuração inicial e escolha a resolução da janela em “Video mode” (modo de vídeo). Escolha o renderizador gráfico em “Renderer” (renderizador) na configuração inicial.",
+    "A opção “16:9 4K UHD” do menu de vídeo do jogo renderiza a cena internamente a 3840×2160 e a redimensiona para a exibição."
+  ]],
+  ["ru", [
+    "Разрешение в полноэкранном режиме",
+    "В бета-версии 0.1.15 полноэкранный режим использует логическое разрешение рабочего стола macOS, например 1470×956. Режим Retina/HiDPI в этой версии отключён.",
+    "Чтобы выбрать другой размер, снимите флажок «Fullscreen» (полноэкранный режим) в окне запуска и выберите разрешение окна в списке «Video mode» (видеорежим). Выберите графический движок в списке «Renderer» (отрисовка) в окне запуска.",
+    "Режим «16:9 4K UHD» в меню видео игры отрисовывает сцену во внутреннем разрешении 3840×2160 и масштабирует изображение для вывода на экран."
+  ]],
+  ["ur", [
+    "فل اسکرین ریزولوشن",
+    "بیٹا 0.1.15 میں فل اسکرین macOS ڈیسک ٹاپ کی منطقی ریزولوشن استعمال کرتی ہے، مثلاً 1470×956۔ اس ورژن میں Retina/HiDPI بند ہے۔",
+    "دوسرا سائز منتخب کرنے کے لیے ابتدائی سیٹ اپ میں «Fullscreen» (فل اسکرین) کو غیر منتخب کریں اور «Video mode» (ویڈیو موڈ) سے ونڈو کی ریزولوشن چنیں۔ ابتدائی سیٹ اپ میں «Renderer» (رینڈرر) سے گرافکس رینڈرر منتخب کریں۔",
+    "گیم کے ویڈیو مینو میں «16:9 4K UHD» منظر کو اندرونی طور پر 3840×2160 میں رینڈر کرتا ہے اور پھر دکھانے کی جگہ کے مطابق اس کا سائز بدلتا ہے۔"
+  ]],
+  ["id", [
+    "Resolusi layar penuh",
+    "Pada versi beta 0.1.15, layar penuh menggunakan resolusi logis desktop macOS, misalnya 1470×956. Retina/HiDPI dinonaktifkan pada versi ini.",
+    "Untuk memilih ukuran lain, hapus centang “Fullscreen” (layar penuh) pada pengaturan awal, lalu pilih resolusi jendela di “Video mode” (mode video). Pilih perender grafis di “Renderer” (perender) pada pengaturan awal.",
+    "Opsi “16:9 4K UHD” di menu video gim merender adegan secara internal pada 3840×2160, lalu menyesuaikan ukurannya untuk ditampilkan."
+  ]],
+  ["de", [
+    "Vollbildauflösung",
+    "In Beta 0.1.15 verwendet der Vollbildmodus die logische Auflösung des macOS-Schreibtischs, beispielsweise 1470×956. Retina/HiDPI ist in dieser Version deaktiviert.",
+    "Entferne für eine andere Größe im Startdialog das Häkchen bei „Fullscreen“ (Vollbild) und wähle unter „Video mode“ (Videomodus) eine Fensterauflösung. Wähle den Grafikrenderer im Startdialog unter „Renderer“.",
+    "Die Option „16:9 4K UHD“ im Videomenü des Spiels rendert die Szene intern mit 3840×2160 und skaliert das Bild anschließend für die Ausgabe."
+  ]],
+  ["ja", [
+    "フルスクリーンの解像度",
+    "ベータ 0.1.15 のフルスクリーン表示では、1470×956 など、macOS のデスクトップの論理解像度を使用します。このバージョンでは Retina/HiDPI は無効です。",
+    "別のサイズを選ぶには、起動時の設定で「Fullscreen」（フルスクリーン）のチェックを外して、「Video mode」（ビデオモード）でウインドウの解像度を選びます。起動時の設定画面の「Renderer」（レンダラー）で描画方式を選びます。",
+    "ゲーム内のビデオメニューで「16:9 4K UHD」を選ぶと、シーンを内部で 3840×2160 で描画し、表示領域に合わせて拡大・縮小します。"
+  ]],
+  ["it", [
+    "Risoluzione a schermo intero",
+    "Nella beta 0.1.15 lo schermo intero usa la risoluzione logica del desktop macOS, per esempio 1470×956. Retina/HiDPI è disattivata in questa versione.",
+    "Per scegliere altre dimensioni, togli la spunta a «Fullscreen» (schermo intero) nella finestra di Setup e scegli la risoluzione della finestra in «Video mode» (modalità video). Scegli il renderer grafico alla voce «Renderer» nella finestra di Setup.",
+    "L’opzione «16:9 4K UHD» nel menu video del gioco disegna la scena internamente a 3840×2160 e la ridimensiona per visualizzarla."
+  ]],
+  ["zh-Hant", [
+    "全螢幕解析度",
+    "在 0.1.15 測試版中，全螢幕使用 macOS 桌面的邏輯解析度，例如 1470×956。此版本已停用 Retina/HiDPI。",
+    "若要選擇其他尺寸，請在啟動設定中取消勾選「Fullscreen」（全螢幕），再於「Video mode」（視訊模式）選擇視窗解析度。在啟動設定視窗的「Renderer」（渲染器）中選擇圖形渲染器。",
+    "遊戲視訊選單中的「16:9 4K UHD」會以 3840×2160 在內部渲染場景，再縮放到顯示區域。"
+  ]],
+  ["ko", [
+    "전체 화면 해상도",
+    "베타 0.1.15의 전체 화면 모드는 1470×956과 같은 macOS 데스크탑의 논리 해상도를 사용합니다. 이 버전에서는 Retina/HiDPI가 꺼져 있습니다.",
+    "다른 크기를 선택하려면 시작 설정에서 ‘Fullscreen’(전체 화면)을 해제하고 ‘Video mode’(비디오 모드)에서 창 해상도를 선택하세요. 시작 설정의 ‘Renderer’(렌더러)에서 그래픽 렌더러를 선택하세요.",
+    "게임의 비디오 메뉴에 있는 ‘16:9 4K UHD’ 옵션은 장면을 내부적으로 3840×2160으로 렌더링한 다음 표시 영역에 맞게 크기를 조정합니다."
+  ]],
+  ["nl", [
+    "Resolutie op volledig scherm",
+    "In bèta 0.1.15 gebruikt de schermvullende weergave de logische resolutie van het macOS-bureaublad, bijvoorbeeld 1470×956. Retina/HiDPI is in deze versie uitgeschakeld.",
+    "Voor een ander formaat schakel je ‘Fullscreen’ (volledig scherm) uit in de opstartconfiguratie en kies je de vensterresolutie onder ‘Video mode’ (videomodus). Kies de grafische renderer onder ‘Renderer’ in de opstartconfiguratie.",
+    "Met ‘16:9 4K UHD’ in het videomenu van het spel wordt de scène intern gerenderd op 3840×2160 en daarna op maat gemaakt voor de weergave."
+  ]],
+  ["tr", [
+    "Tam ekran çözünürlüğü",
+    "0.1.15 beta sürümünde tam ekran, macOS masaüstünün 1470×956 gibi mantıksal çözünürlüğünü kullanır. Bu sürümde Retina/HiDPI devre dışıdır.",
+    "Başka bir boyut seçmek için başlangıç ayarlarında “Fullscreen” (tam ekran) işaretini kaldırıp “Video mode” (video modu) altında pencere çözünürlüğünü seçin. Başlangıç ayarlarında “Renderer” (görüntü işleyici) altında grafik işleyicisini seçin.",
+    "Oyunun video menüsündeki “16:9 4K UHD”, sahneyi dahili olarak 3840×2160 çözünürlükte işler ve görüntüyü gösterim için ölçeklendirir."
+  ]],
+  ["uk", [
+    "Роздільна здатність у повноекранному режимі",
+    "У бета-версії 0.1.15 повноекранний режим використовує логічну роздільну здатність робочого столу macOS, наприклад 1470×956. Retina/HiDPI у цій версії вимкнено.",
+    "Щоб вибрати інший розмір, зніміть позначку «Fullscreen» (повноекранний режим) у вікні початкових налаштувань і виберіть роздільну здатність вікна в меню «Video mode» (відеорежим). Виберіть графічний рушій у полі «Renderer» (відтворення) у вікні початкових налаштувань.",
+    "Пункт «16:9 4K UHD» у меню відео гри відтворює сцену у внутрішній роздільній здатності 3840×2160, а потім масштабує зображення для показу."
+  ]],
+  ["pl", [
+    "Rozdzielczość pełnoekranowa",
+    "W wersji beta 0.1.15 tryb pełnoekranowy używa logicznej rozdzielczości biurka macOS, na przykład 1470×956. Retina/HiDPI jest w tej wersji wyłączone.",
+    "Aby wybrać inny rozmiar, odznacz „Fullscreen” (pełny ekran) w ustawieniach startowych i wybierz rozdzielczość okna w polu „Video mode” (tryb wideo). W ustawieniach startowych wybierz silnik renderowania w polu „Renderer”.",
+    "Opcja „16:9 4K UHD” w menu wideo gry renderuje scenę wewnętrznie w rozdzielczości 3840×2160, a następnie skaluje obraz do wyświetlenia."
+  ]],
+  ["he", [
+    "רזולוציה במסך מלא",
+    "בגרסת בטא 0.1.15, מצב מסך מלא משתמש ברזולוציה הלוגית של מכתבת macOS, למשל 1470×956. Retina/HiDPI מושבת בגרסה זו.",
+    "כדי לבחור גודל אחר, בטלו את הסימון ליד ״Fullscreen״ (מסך מלא) בחלון ההגדרות בעת ההפעלה ובחרו רזולוציית חלון תחת ״Video mode״ (מצב וידאו). בחלון ההגדרות בעת ההפעלה, בחרו מנוע תצוגה תחת ״Renderer״ (מנוע תצוגה).",
+    "האפשרות ״16:9 4K UHD״ בתפריט הווידאו של המשחק מעבדת את הסצנה פנימית ברזולוציה 3840×2160 ואז משנה את גודל התמונה לתצוגה."
+  ]],
+  ["sv", [
+    "Upplösning i helskärm",
+    "I betaversion 0.1.15 används macOS-skrivbordets logiska upplösning i helskärm, till exempel 1470×956. Retina/HiDPI är avstängt i den här versionen.",
+    "Om du vill välja en annan storlek avmarkerar du ”Fullscreen” (helskärm) i startinställningarna och väljer fönsterupplösning under ”Video mode” (videoläge). Välj grafikmotor under ”Renderer” (grafikmotor) i startinställningarna.",
+    "Alternativet ”16:9 4K UHD” i spelets videomeny renderar scenen internt i 3840×2160 och skalar sedan bilden för visning."
+  ]],
+  ["vi", [
+    "Độ phân giải toàn màn hình",
+    "Trong bản thử nghiệm 0.1.15, chế độ toàn màn hình dùng độ phân giải logic của màn hình nền macOS, chẳng hạn 1470×956. Retina/HiDPI bị tắt trong phiên bản này.",
+    "Để chọn kích thước khác, bỏ chọn “Fullscreen” (toàn màn hình) trong thiết lập khởi động, rồi chọn độ phân giải cửa sổ trong “Video mode” (chế độ video). Chọn bộ kết xuất đồ họa trong mục “Renderer” (bộ kết xuất) ở cửa sổ thiết lập khởi động.",
+    "Tùy chọn “16:9 4K UHD” trong menu video của trò chơi kết xuất cảnh nội bộ ở 3840×2160, sau đó điều chỉnh kích thước để hiển thị."
+  ]],
+  ["th", [
+    "ความละเอียดแบบเต็มหน้าจอ",
+    "ในรุ่นเบต้า 0.1.15 โหมดเต็มหน้าจอใช้ความละเอียดเชิงตรรกะของเดสก์ท็อป macOS เช่น 1470×956 รุ่นนี้ปิดใช้งาน Retina/HiDPI",
+    "หากต้องการเลือกขนาดอื่น ให้ยกเลิกการเลือก “Fullscreen” (เต็มหน้าจอ) ในการตั้งค่าเริ่มต้น แล้วเลือกความละเอียดของหน้าต่างใน “Video mode” (โหมดวิดีโอ) เลือกตัวเรนเดอร์กราฟิกที่ “Renderer” (ตัวเรนเดอร์) ในหน้าต่างตั้งค่าเริ่มต้น",
+    "ตัวเลือก “16:9 4K UHD” ในเมนูวิดีโอของเกมเรนเดอร์ฉากภายในที่ 3840×2160 แล้วปรับขนาดภาพเพื่อแสดงผล"
+  ]],
+  ["ca", [
+    "Resolució a pantalla completa",
+    "A la beta 0.1.15, la pantalla completa utilitza la resolució lògica de l’escriptori del macOS, per exemple 1470×956. Retina/HiDPI està desactivat en aquesta versió.",
+    "Per triar unes altres dimensions, desmarca «Fullscreen» (pantalla completa) a la configuració d’inici i tria la resolució de la finestra a «Video mode» (mode de vídeo). Tria el motor gràfic a «Renderer» (motor de renderització) a la configuració d’inici.",
+    "L’opció «16:9 4K UHD» del menú de vídeo del joc renderitza l’escena internament a 3840×2160 i en redimensiona la imatge per mostrar-la."
+  ]],
+  ["cs", [
+    "Rozlišení na celé obrazovce",
+    "V betaverzi 0.1.15 používá režim celé obrazovky logické rozlišení plochy macOS, například 1470×956. Režim Retina/HiDPI je v této verzi vypnutý.",
+    "Chcete-li zvolit jinou velikost, v nastavení při spuštění zrušte zaškrtnutí „Fullscreen“ (celá obrazovka) a v nabídce „Video mode“ (režim zobrazení) vyberte rozlišení okna. V nastavení při spuštění vyberte grafický vykreslovač v nabídce „Renderer“ (vykreslovač).",
+    "Volba „16:9 4K UHD“ v nabídce zobrazení hry vykresluje scénu interně v rozlišení 3840×2160 a následně obraz přizpůsobí velikosti výstupu."
+  ]],
+  ["da", [
+    "Opløsning i fuld skærm",
+    "I beta 0.1.15 bruger fuldskærmstilstand macOS-skrivebordets logiske opløsning, f.eks. 1470×956. Retina/HiDPI er slået fra i denne version.",
+    "Fjern markeringen ved »Fullscreen« (fuld skærm) i startindstillingerne, og vælg vinduets opløsning under »Video mode« (videotilstand), hvis du vil have en anden størrelse. Vælg grafikmotor under »Renderer« (grafikmotor) i startindstillingerne.",
+    "Valget »16:9 4K UHD« i spillets videomenu gengiver scenen internt i 3840×2160 og skalerer billedet til visningen."
+  ]],
+  ["el", [
+    "Ανάλυση πλήρους οθόνης",
+    "Στη δοκιμαστική έκδοση 0.1.15, η πλήρης οθόνη χρησιμοποιεί τη λογική ανάλυση της επιφάνειας εργασίας του macOS, π.χ. 1470×956. Το Retina/HiDPI είναι απενεργοποιημένο σε αυτή την έκδοση.",
+    "Για άλλο μέγεθος, καταργήστε την επιλογή «Fullscreen» (πλήρης οθόνη) στις ρυθμίσεις εκκίνησης και επιλέξτε ανάλυση παραθύρου στο «Video mode» (λειτουργία βίντεο). Στις ρυθμίσεις εκκίνησης επιλέξτε τη μηχανή γραφικών στο «Renderer» (μηχανή απόδοσης).",
+    "Η επιλογή «16:9 4K UHD» στο μενού βίντεο του παιχνιδιού αποδίδει τη σκηνή εσωτερικά σε 3840×2160 και προσαρμόζει το μέγεθος της εικόνας για προβολή."
+  ]],
+  ["fi", [
+    "Koko näytön resoluutio",
+    "Beetaversiossa 0.1.15 koko näytön tila käyttää macOS:n työpöydän loogista resoluutiota, esimerkiksi 1470×956. Retina/HiDPI on poistettu käytöstä tässä versiossa.",
+    "Jos haluat valita toisen koon, poista käynnistysasetuksissa valinta kohdasta ”Fullscreen” (koko näyttö) ja valitse ikkunan resoluutio kohdassa ”Video mode” (näyttötila). Valitse grafiikan piirtojärjestelmä käynnistysasetusten kohdasta ”Renderer” (piirtojärjestelmä).",
+    "Pelin videovalikon ”16:9 4K UHD” piirtää näkymän sisäisesti resoluutiolla 3840×2160 ja skaalaa kuvan näytettäväksi."
+  ]],
+  ["hr", [
+    "Razlučivost preko cijelog zaslona",
+    "U beta verziji 0.1.15 prikaz preko cijelog zaslona koristi logičku razlučivost radne površine sustava macOS, primjerice 1470×956. Retina/HiDPI je isključen u ovoj verziji.",
+    "Za drugu veličinu isključite opciju „Fullscreen” (cijeli zaslon) u postavkama pokretanja i odaberite razlučivost prozora u stavci „Video mode” (način prikaza). U postavkama pokretanja odaberite grafički iscrtavač u stavci „Renderer” (iscrtavač).",
+    "Opcija „16:9 4K UHD” u izborniku prikaza igre iscrtava scenu interno pri 3840×2160, a zatim prilagođava veličinu slike za prikaz."
+  ]],
+  ["hu", [
+    "Teljes képernyős felbontás",
+    "A 0.1.15-es bétában a teljes képernyős mód a macOS íróasztalának logikai felbontását használja, például 1470×956. A Retina/HiDPI ebben a verzióban ki van kapcsolva.",
+    "Más mérethez törölje a „Fullscreen” (teljes képernyő) jelölést az indítási beállításoknál, és válassza ki az ablak felbontását a „Video mode” (videómód) listában. Az indítási beállításoknál a „Renderer” (megjelenítő) mezőben válasszon grafikus megjelenítőt.",
+    "A játék videómenüjében a „16:9 4K UHD” beállítás belsőleg 3840×2160-as felbontásban rajzolja ki a jelenetet, majd átméretezi a képet a megjelenítéshez."
+  ]],
+  ["ms", [
+    "Resolusi skrin penuh",
+    "Dalam beta 0.1.15, skrin penuh menggunakan resolusi logik desktop macOS, contohnya 1470×956. Retina/HiDPI dinyahdayakan dalam versi ini.",
+    "Untuk memilih saiz lain, kosongkan tanda “Fullscreen” (skrin penuh) dalam persediaan permulaan dan pilih resolusi tetingkap dalam “Video mode” (mod video). Pilih perender grafik di “Renderer” (perender) dalam persediaan permulaan.",
+    "Pilihan “16:9 4K UHD” dalam menu video permainan merender adegan secara dalaman pada 3840×2160, kemudian melaraskan saiz imej untuk paparan."
+  ]],
+  ["nb", [
+    "Oppløsning i fullskjerm",
+    "I betaversjon 0.1.15 bruker fullskjermmodus den logiske oppløsningen til macOS-skrivebordet, for eksempel 1470×956. Retina/HiDPI er slått av i denne versjonen.",
+    "Hvis du vil ha en annen størrelse, fjerner du merket ved «Fullscreen» (fullskjerm) i oppstartsinnstillingene og velger vindusoppløsningen under «Video mode» (videomodus). Velg grafikkmotor under «Renderer» (grafikkmotor) i oppstartsinnstillingene.",
+    "Alternativet «16:9 4K UHD» i spillets videomeny gjengir scenen internt i 3840×2160 og skalerer deretter bildet for visning."
+  ]],
+  ["ro", [
+    "Rezoluția pe ecran complet",
+    "În versiunea beta 0.1.15, modul ecran complet folosește rezoluția logică a desktopului macOS, de exemplu 1470×956. Retina/HiDPI este dezactivat în această versiune.",
+    "Pentru a alege alte dimensiuni, debifează „Fullscreen” (ecran complet) în configurarea de pornire și alege rezoluția ferestrei din „Video mode” (mod video). Alege motorul grafic din „Renderer” (motor de randare) în configurarea de pornire.",
+    "Opțiunea „16:9 4K UHD” din meniul video al jocului randează scena intern la 3840×2160 și redimensionează imaginea pentru afișare."
+  ]],
+  ["sk", [
+    "Rozlíšenie na celej obrazovke",
+    "V betaverzii 0.1.15 používa režim celej obrazovky logické rozlíšenie plochy macOS, napríklad 1470×956. Retina/HiDPI je v tejto verzii vypnuté.",
+    "Ak chcete vybrať inú veľkosť, v nastaveniach pri spustení zrušte začiarknutie položky „Fullscreen“ (celá obrazovka) a v položke „Video mode“ (režim zobrazenia) vyberte rozlíšenie okna. V nastaveniach pri spustení vyberte grafický vykresľovač v položke „Renderer“ (vykresľovač).",
+    "Voľba „16:9 4K UHD“ v ponuke zobrazenia hry vykresľuje scénu interne v rozlíšení 3840×2160 a upraví veľkosť obrazu na zobrazenie."
+  ]],
+  ["sl", [
+    "Celozaslonska ločljivost",
+    "V različici beta 0.1.15 celozaslonski način uporablja logično ločljivost namizja macOS, na primer 1470×956. Retina/HiDPI je v tej različici izklopljen.",
+    "Za drugo velikost v zagonskih nastavitvah počistite možnost »Fullscreen« (celozaslonski način) in v razdelku »Video mode« (način prikaza) izberite ločljivost okna. Izberite grafični izrisovalnik v možnosti »Renderer« (izrisovalnik) v zagonskih nastavitvah.",
+    "Možnost »16:9 4K UHD« v meniju za prikaz v igri izriše prizor interno pri ločljivosti 3840×2160 in prilagodi velikost slike za prikaz."
+  ]],
+  ["pt-PT", [
+    "Resolução em ecrã completo",
+    "Na versão beta 0.1.15, o ecrã completo utiliza a resolução lógica da secretária do macOS, por exemplo, 1470×956. Retina/HiDPI está desativado nesta versão.",
+    "Para escolher outro tamanho, desmarque «Fullscreen» (ecrã completo) na configuração de arranque e escolha a resolução da janela em «Video mode» (modo de vídeo). Escolha o motor gráfico em «Renderer» (motor de renderização) na configuração de arranque.",
+    "A opção «16:9 4K UHD» no menu de vídeo do jogo renderiza internamente a cena a 3840×2160 e redimensiona a imagem para a apresentação."
+  ]],
+  ["zh-HK", [
+    "全螢幕解像度",
+    "在 0.1.15 測試版中，全螢幕使用 macOS 桌面的邏輯解像度，例如 1470×956。此版本已停用 Retina/HiDPI。",
+    "如需選擇其他尺寸，請在啟動設定中取消勾選「Fullscreen」（全螢幕），再於「Video mode」（視像模式）選擇視窗解像度。在啟動設定視窗的「Renderer」（渲染器）選擇圖像渲染器。",
+    "遊戲視像選單中的「16:9 4K UHD」以 3840×2160 在內部渲染場景，再縮放至顯示範圍。"
+  ]],
+  ["es-419", [
+    "Resolución en pantalla completa",
+    "En la beta 0.1.15, la pantalla completa usa la resolución lógica del escritorio de macOS, por ejemplo, 1470×956. Retina/HiDPI está desactivado en esta versión.",
+    "Para elegir otro tamaño, desmarca «Fullscreen» (pantalla completa) en la configuración de inicio y elige una resolución de ventana en «Video mode» (modo de video). Elige el motor gráfico en «Renderer» (renderizador) en la configuración de inicio.",
+    "La opción «16:9 4K UHD» del menú de video del juego renderiza la escena internamente a 3840×2160 y ajusta el tamaño de la imagen para mostrarla."
+  ]],
+]);
+
+const rendererTranslations = new Map([
+  ["zh-Hans", [
+    "选择渲染器",
+    "由 CPU 使用 256 色索引调色板绘制画面，保留原版的像素风格和色阶。想体验经典画面时请选择此项。",
+    "GPU 直接使用 Metal 和 MSL 绘制 ART 纹理与精灵。选择此项可使用原生 GPU 渲染，并保留游戏内置的美术素材。",
+    "GL4ES/ANGLE 将 Polymer 的图形指令转为 Metal。启用并正确设置后，动态灯光会改变场景的明暗，开销因场景而异。需要这些效果时请选择此项。",
+    "GL4ES 和 ANGLE 将 Polymost 的图形指令转为 Metal。替换素材包可以改变纹理外观或用 3D 模型替换精灵。使用这类模组时请选择此项。",
+    "在游戏中，按 U 可在 Classic、原生 Polymost 和 Polymer 间循环切换。请在“Renderer”（渲染器）中选择 Polymost ANGLE (Mods)。"
+  ]],
+  ["hi", [
+    "रेंडरर चुनना",
+    "CPU 256 रंगों की इंडेक्स वाली पैलेट से दृश्य बनाता है, जिससे मूल पिक्सेल शैली और रंगों के स्तर बने रहते हैं। क्लासिक रूप के लिए इसे चुनें।",
+    "GPU, Metal और MSL से ART टेक्सचर और स्प्राइट सीधे बनाता है। गेम की मूल कला के साथ सीधे GPU रेंडरिंग के लिए इसे चुनें।",
+    "GL4ES/ANGLE, Polymer के ग्राफ़िक्स निर्देशों को Metal में बदलता है। कॉन्फ़िगर होने पर गतिशील रोशनी दृश्य की रोशनी बदलती हैं। इन प्रभावों के लिए इसे चुनें। काम का भार दृश्य पर निर्भर करता है।",
+    "GL4ES और ANGLE, Polymost के ग्राफ़िक्स निर्देशों को Metal में बदलते हैं। मॉड टेक्सचर का रूप बदल सकते हैं या स्प्राइट की जगह 3D मॉडल दिखा सकते हैं। ऐसे मॉड के साथ इसे चुनें।",
+    "खेलते समय U दबाने से Classic, नेटिव Polymost और Polymer के बीच बदलाव होता है। Polymost ANGLE (Mods) को “Renderer” (रेंडरर) से चुनें।"
+  ]],
+  ["es", [
+    "Qué renderizador elegir",
+    "La CPU dibuja con una paleta indexada de 256 colores, que conserva los píxeles y el sombreado originales. Elígelo para recuperar el aspecto clásico.",
+    "La GPU dibuja directamente en Metal con MSL las texturas ART y los sprites. Elígelo para usar el renderizado nativo con los gráficos incluidos en el juego.",
+    "GL4ES/ANGLE traduce a Metal las instrucciones gráficas de Polymer. Las luces dinámicas cambian la iluminación cuando están configuradas. Elígelo si quieres esos efectos. La carga depende de la escena.",
+    "GL4ES y ANGLE traducen a Metal las instrucciones gráficas de Polymost. Los paquetes de sustitución pueden alterar el aspecto de las texturas o usar modelos 3D para sustituir sprites. Elígelo para esos mods.",
+    "Durante la partida, pulsa U para alternar entre Classic, Polymost nativo y Polymer. Selecciona Polymost ANGLE (Mods) en «Renderer» (renderizador)."
+  ]],
+  ["ar", [
+    "اختيار محرّك التصيير",
+    "ترسم وحدة المعالجة المركزية المشهد بلوحة ألوان مفهرسة تضم 256 لونًا، فتحافظ على مظهر البكسلات وتدرّج الظلال الأصلي. اختره للمظهر الكلاسيكي.",
+    "ترسم وحدة معالجة الرسوم خامات ART والعناصر ثنائية الأبعاد مباشرةً باستخدام Metal وMSL. اختره للاستفادة من التصيير الأصلي على وحدة الرسوم مع رسومات اللعبة المضمّنة.",
+    "يحوّل GL4ES/ANGLE أوامر Polymer الرسومية إلى Metal. تغيّر الإضاءة الديناميكية شكل المشهد في الخرائط التي تستخدمها. اختره لهذه المؤثرات، مع العلم أن عبء المعالجة يتفاوت حسب المشهد.",
+    "يحوّل GL4ES وANGLE أوامر Polymost الرسومية إلى Metal. قد تغيّر الحزم البديلة مظهر الخامات أو تستبدل العناصر ثنائية الأبعاد بنماذج ثلاثية الأبعاد. اختره عند استخدام هذه التعديلات.",
+    "أثناء اللعب، اضغط U للتبديل بين Classic وPolymost الأصلي وPolymer. اختر Polymost ANGLE (Mods) من «Renderer» (محرّك التصيير)."
+  ]],
+  ["fr", [
+    "Choisir un moteur de rendu",
+    "Le processeur dessine la scène avec une palette indexée de 256 couleurs, ce qui conserve les pixels et les niveaux d’ombrage d’origine. Choisissez-le pour retrouver l’aspect classique.",
+    "Le processeur graphique dessine les textures ART et les sprites directement avec Metal et MSL. Choisissez-le pour le rendu natif avec les graphismes fournis par le jeu.",
+    "GL4ES/ANGLE traduit les commandes graphiques de Polymer en Metal. Une fois configurées, les lumières dynamiques modifient l’éclairage. Choisissez-le pour ces effets. La charge varie selon la scène.",
+    "GL4ES et ANGLE traduisent les commandes graphiques de Polymost en Metal. Des packs de remplacement peuvent modifier l’aspect des textures ou remplacer des sprites par des modèles 3D. Choisissez-le pour ces extensions.",
+    "Pendant une partie, appuyez sur U pour alterner entre Classic, Polymost natif et Polymer. Sélectionnez Polymost ANGLE (Mods) dans « Renderer » (moteur de rendu)."
+  ]],
+  ["bn", [
+    "রেন্ডারার বেছে নেওয়া",
+    "CPU ২৫৬ রঙের ইনডেক্সযুক্ত প্যালেট দিয়ে দৃশ্য আঁকে। এতে আসল পিক্সেল ও ছায়ার স্তর বজায় থাকে। ক্লাসিক চেহারার জন্য এটি বেছে নিন।",
+    "GPU সরাসরি Metal ও MSL দিয়ে ART টেক্সচার ও স্প্রাইট আঁকে। গেমের সঙ্গে থাকা ছবিগুলো রেখে নেটিভ GPU রেন্ডারিং পেতে এটি বেছে নিন।",
+    "GL4ES/ANGLE, Polymer-এর গ্রাফিক্স নির্দেশ Metal-এ অনুবাদ করে। কনফিগার করা থাকলে গতিশীল আলোয় দৃশ্যের আলোকসজ্জা বদলায়। এই প্রভাবগুলোর জন্য এটি বেছে নিন। প্রক্রিয়াকরণের চাপ দৃশ্যভেদে বদলায়।",
+    "GL4ES ও ANGLE, Polymost-এর গ্রাফিক্স নির্দেশ Metal-এ অনুবাদ করে। প্রতিস্থাপন প্যাক টেক্সচারের চেহারা বদলাতে বা স্প্রাইটের জায়গায় 3D মডেল বসাতে পারে। এই ধরনের মড ব্যবহার করলে এটি বেছে নিন।",
+    "খেলার সময় Classic, নেটিভ Polymost ও Polymer-এর মধ্যে বদলাতে U চাপুন। “Renderer” (রেন্ডারার) থেকে Polymost ANGLE (Mods) বেছে নিন।"
+  ]],
+  ["pt-BR", [
+    "Como escolher o renderizador",
+    "A CPU desenha com uma paleta indexada de 256 cores, preservando o visual pixelado e o sombreamento originais. Escolha para ter o visual clássico.",
+    "A GPU desenha texturas ART e sprites diretamente em Metal usando MSL. Escolha para usar a renderização nativa com os gráficos que acompanham o jogo.",
+    "O GL4ES/ANGLE traduz os comandos gráficos do Polymer para Metal. Luzes dinâmicas, quando configuradas, mudam a iluminação da cena. Escolha para ter esses efeitos. A carga varia de acordo com a cena.",
+    "GL4ES e ANGLE traduzem os comandos gráficos do Polymost para Metal. Pacotes de substituição podem mudar o visual das texturas ou trocar sprites por modelos 3D. Escolha para usar esses mods.",
+    "Durante a partida, pressione U para alternar entre Classic, Polymost nativo e Polymer. Selecione Polymost ANGLE (Mods) em “Renderer” (renderizador)."
+  ]],
+  ["ru", [
+    "Как выбрать режим отрисовки",
+    "Процессор рисует сцену с индексированной палитрой из 256 цветов, сохраняя исходные пиксели и ступени затенения. Выберите этот режим для классической картинки.",
+    "Графический процессор рисует текстуры ART и спрайты напрямую через Metal и MSL. Выберите этот режим для нативной отрисовки со встроенной графикой игры.",
+    "GL4ES/ANGLE преобразует команды Polymer в команды Metal. Если настроены динамические источники света, они меняют освещение сцены. Выберите этот режим ради этих эффектов. Нагрузка зависит от сцены.",
+    "GL4ES и ANGLE преобразуют команды Polymost в команды Metal. Пакеты модификаций могут менять вид текстур или заменять спрайты 3D-моделями. Выберите этот режим для таких модификаций.",
+    "Во время игры нажимайте U для переключения между Classic, нативным Polymost и Polymer. Режим Polymost ANGLE (Mods) выбирайте в списке «Renderer» (отрисовка)."
+  ]],
+  ["ur", [
+    "رینڈرر کا انتخاب",
+    "سی پی یو 256 رنگوں کی انڈیکس والی پیلیٹ سے منظر بناتا ہے، جس سے اصل پکسل انداز اور سائے کے درجے برقرار رہتے ہیں۔ کلاسک شکل کے لیے اسے منتخب کریں۔",
+    "جی پی یو Metal اور MSL سے ART ٹیکسچر اور اسپرائٹ براہِ راست بناتا ہے۔ گیم کی اصل تصویروں کے ساتھ براہِ راست جی پی یو رینڈرنگ کے لیے اسے منتخب کریں۔",
+    "GL4ES/ANGLE، Polymer کے گرافکس احکام کو Metal میں بدلتا ہے۔ سیٹ کی گئی متحرک روشنیاں منظر کی روشنی بدلتی ہیں۔ ان اثرات کے لیے اسے منتخب کریں۔ کام کا بوجھ منظر کے ساتھ بدلتا ہے۔",
+    "GL4ES اور ANGLE، Polymost کے گرافکس احکام کو Metal میں بدلتے ہیں۔ متبادل پیک ٹیکسچر کی شکل بدل سکتے ہیں یا اسپرائٹ کی جگہ 3D ماڈل دکھا سکتے ہیں۔ ایسے موڈز کے ساتھ اسے منتخب کریں۔",
+    "کھیل کے دوران U سے Classic، براہِ راست Polymost اور Polymer کے درمیان بدلیں۔ «Renderer» (رینڈرر) میں Polymost ANGLE (Mods) منتخب کریں۔"
+  ]],
+  ["id", [
+    "Memilih perender",
+    "CPU menggambar adegan dengan palet terindeks 256 warna, sehingga tampilan piksel dan tingkat bayangan asli tetap terjaga. Pilih untuk tampilan klasik.",
+    "GPU menggambar tekstur ART dan sprite secara langsung dengan Metal dan MSL. Pilih untuk perenderan bawaan perangkat dengan grafis asli gim.",
+    "GL4ES/ANGLE menerjemahkan perintah grafis Polymer ke Metal. Pencahayaan dinamis mengubah pencahayaan jika dikonfigurasi. Pilih untuk efek tersebut. Beban pemrosesan bergantung pada adegan.",
+    "GL4ES dan ANGLE menerjemahkan perintah grafis Polymost ke Metal. Paket pengganti dapat mengubah tampilan tekstur atau mengganti sprite dengan model 3D. Pilih untuk mod semacam itu.",
+    "Saat bermain, tekan U untuk beralih antara Classic, Polymost bawaan, dan Polymer. Pilih Polymost ANGLE (Mods) di “Renderer” (perender)."
+  ]],
+  ["de", [
+    "Den Renderer auswählen",
+    "Die CPU zeichnet die Szene mit einer indizierten Palette aus 256 Farben. Pixeloptik und ursprüngliche Schattierungsstufen bleiben erhalten. Wähle diesen Modus für das klassische Bild.",
+    "Die GPU zeichnet ART-Texturen und Sprites direkt mit Metal und MSL. Wähle diesen Modus für natives Rendering mit der mitgelieferten Spielgrafik.",
+    "GL4ES/ANGLE übersetzt die Grafikbefehle von Polymer nach Metal. Eingerichtete dynamische Lichtquellen verändern die Beleuchtung. Wähle diesen Modus für diese Effekte. Die Rechenlast hängt von der Szene ab.",
+    "GL4ES und ANGLE übersetzen die Grafikbefehle von Polymost nach Metal. Austauschpakete können Texturen verändern oder Sprites durch 3D-Modelle ersetzen. Wähle diesen Modus für solche Mods.",
+    "Drücke im Spiel U, um zwischen Classic, nativem Polymost und Polymer zu wechseln. Wähle Polymost ANGLE (Mods) unter „Renderer“."
+  ]],
+  ["ja", [
+    "レンダラーの選び方",
+    "CPUが256色のインデックスカラーパレットで描画し、当時のピクセル表現と陰影の段階を再現します。クラシックな見た目で遊びたい場合に選びます。",
+    "GPUがMetalとMSLを使い、ARTテクスチャとスプライトを直接描画します。ゲーム付属のグラフィックをネイティブなGPU描画で表示したい場合に選びます。",
+    "GL4ES/ANGLEがPolymerの描画命令をMetalに変換します。動的な照明が設定されていると、シーンの明暗が変わります。これらの効果を使いたい場合に選びます。処理負荷はシーンによって変わります。",
+    "GL4ESとANGLEがPolymostの描画命令をMetalに変換します。置き換えパックでテクスチャの見た目を変えたり、スプライトを3Dモデルに置き換えたりできます。こうしたMODを使う場合に選びます。",
+    "プレイ中に U を押すと、Classic、ネイティブの Polymost、Polymer を順に切り替えます。Polymost ANGLE (Mods) は「Renderer」（レンダラー）で選びます。"
+  ]],
+  ["it", [
+    "Quale renderer scegliere",
+    "La CPU disegna ogni fotogramma con la tavolozza indicizzata originale di 256 colori. È la modalità più vicina all’aspetto del gioco DOS, anche quando guardi in alto o in basso.",
+    "La GPU disegna pareti, pavimenti e sprite direttamente in Metal con shader MSL, usando le texture ART del gioco. È la modalità nativa per giocare con la grafica originale.",
+    "GL4ES/ANGLE traduce in Metal i comandi grafici di Polymer. Nelle mappe predisposte, le luci dinamiche cambiano l’illuminazione degli ambienti. Usa Polymer per questi effetti, il cui costo di rendering varia con la scena.",
+    "GL4ES e ANGLE traducono in Metal i comandi grafici di Polymost. Questa modalità di compatibilità è pensata per le mod che cambiano le texture o sostituiscono gli sprite con modelli 3D.",
+    "Durante la partita, premi U per passare tra Classic, Polymost nativo e Polymer. Per usare Polymost ANGLE (Mods), selezionalo alla voce «Renderer»."
+  ]],
+  ["zh-Hant", [
+    "選擇渲染器",
+    "由 CPU 使用 256 色索引色盤繪製場景，保留原始的像素風格和明暗層次。想體驗經典畫面時請選擇此項。",
+    "GPU 直接使用 Metal 與 MSL 繪製 ART 紋理和精靈。若想使用原生 GPU 渲染並保留遊戲內建的美術素材，請選擇此項。",
+    "GL4ES/ANGLE 將 Polymer 的繪圖指令轉換為 Metal。設定動態光源後，場景的照明會隨之改變。需要這些效果時請選擇此項。處理負載視場景而定。",
+    "GL4ES 和 ANGLE 將 Polymost 的繪圖指令轉換為 Metal。替換素材套件可以改變紋理外觀或以 3D 模型取代精靈。使用這類模組時請選擇此項。",
+    "遊戲中按 U 可在 Classic、原生 Polymost 與 Polymer 之間循環切換。請在「Renderer」（渲染器）選擇 Polymost ANGLE (Mods)。"
+  ]],
+  ["ko", [
+    "렌더러 선택하기",
+    "CPU가 256색 인덱스 팔레트로 장면을 그려 원래의 픽셀과 음영 단계를 유지합니다. 고전적인 화면을 원할 때 선택하세요.",
+    "GPU가 Metal과 MSL로 ART 텍스처와 스프라이트를 직접 그립니다. 게임에 포함된 원본 그래픽을 네이티브 GPU 렌더링으로 표시하려면 선택하세요.",
+    "GL4ES/ANGLE이 Polymer의 그래픽 명령을 Metal로 변환합니다. 동적 조명을 사용하는 맵에서는 장면의 밝기가 달라집니다. 이러한 효과가 필요할 때 선택하세요. 처리 부하는 장면마다 다릅니다.",
+    "GL4ES와 ANGLE이 Polymost의 그래픽 명령을 Metal로 변환합니다. 교체 팩은 텍스처의 모습을 바꾸거나 스프라이트를 3D 모델로 바꿀 수 있습니다. 이러한 모드를 사용할 때 선택하세요.",
+    "게임 중 U를 누르면 Classic, 네이티브 Polymost, Polymer가 순서대로 전환됩니다. ‘Renderer’(렌더러)에서 Polymost ANGLE (Mods)를 선택하세요."
+  ]],
+  ["nl", [
+    "Een renderer kiezen",
+    "De CPU tekent de scène met een geïndexeerd palet van 256 kleuren. Zo blijven de oorspronkelijke pixels en schaduwniveaus behouden. Kies dit voor de klassieke weergave.",
+    "De GPU tekent ART-texturen en sprites rechtstreeks met Metal en MSL. Kies dit voor native GPU-rendering met de bij het spel geleverde grafische elementen.",
+    "GL4ES/ANGLE vertaalt de grafische opdrachten van Polymer naar Metal. Dynamische lichtbronnen veranderen de belichting in kaarten die ze gebruiken. Kies dit voor die effecten. De belasting verschilt per scène.",
+    "GL4ES en ANGLE vertalen de grafische opdrachten van Polymost naar Metal. Vervangingspakketten kunnen texturen aanpassen of sprites door 3D-modellen vervangen. Kies dit voor zulke mods.",
+    "Druk tijdens het spelen op U om te wisselen tussen Classic, native Polymost en Polymer. Kies Polymost ANGLE (Mods) onder ‘Renderer’."
+  ]],
+  ["tr", [
+    "Görüntü işleyicisi seçme",
+    "CPU, sahneyi 256 renkli dizinli paletle çizer. Orijinal piksel görünümü ve gölgelendirme kademeleri korunur. Klasik görünüm için bunu seçin.",
+    "GPU, ART dokularını ve hareketli görselleri Metal ve MSL ile doğrudan çizer. Oyunun kendi görsellerini yerel GPU işleme ile kullanmak için bunu seçin.",
+    "GL4ES/ANGLE, Polymer’in grafik komutlarını Metal’e çevirir. Yapılandırılmış dinamik ışıklar sahnenin aydınlatmasını değiştirir. Bu efektler için bunu seçin. İşlem yükü sahneye göre değişir.",
+    "GL4ES ve ANGLE, Polymost’un grafik komutlarını Metal’e çevirir. Değiştirme paketleri dokuların görünümünü değiştirebilir veya hareketli görsellerin yerine 3B model koyabilir. Böyle modlar için bunu seçin.",
+    "Oyun sırasında U tuşuyla Classic, yerel Polymost ve Polymer arasında geçiş yapın. Polymost ANGLE (Mods) seçeneğini “Renderer” (görüntü işleyici) altında bulabilirsiniz."
+  ]],
+  ["uk", [
+    "Як вибрати режим відтворення",
+    "Процесор малює сцену з індексованою палітрою з 256 кольорів, зберігаючи початкову піксельну графіку й рівні затінення. Виберіть цей режим для класичного вигляду.",
+    "Графічний процесор малює текстури ART і спрайти безпосередньо через Metal і MSL. Виберіть цей режим для нативного відтворення з графікою, що постачається з грою.",
+    "GL4ES/ANGLE перетворює графічні команди Polymer на команди Metal. Налаштовані динамічні джерела світла змінюють освітлення сцени. Виберіть цей режим для цих ефектів. Навантаження залежить від сцени.",
+    "GL4ES і ANGLE перетворюють графічні команди Polymost на команди Metal. Пакети замінників можуть змінювати вигляд текстур або замінювати спрайти 3D-моделями. Виберіть цей режим для таких модифікацій.",
+    "Під час гри натискайте U, щоб перемикатися між Classic, нативним Polymost і Polymer. Polymost ANGLE (Mods) вибирайте в полі «Renderer» (відтворення)."
+  ]],
+  ["pl", [
+    "Wybór renderera",
+    "Procesor rysuje scenę za pomocą indeksowanej palety 256 kolorów. Zachowuje oryginalną pikselową grafikę i stopnie cieniowania. Wybierz ten tryb, by uzyskać klasyczny wygląd.",
+    "GPU rysuje tekstury ART i sprite’y bezpośrednio za pomocą Metal i MSL. Wybierz ten tryb, by użyć natywnego renderowania z grafiką dołączoną do gry.",
+    "GL4ES/ANGLE tłumaczy polecenia graficzne Polymer na Metal. Skonfigurowane dynamiczne światła wpływają na oświetlenie sceny. Wybierz ten tryb, jeśli chcesz użyć tych efektów. Obciążenie zależy od sceny.",
+    "GL4ES i ANGLE tłumaczą polecenia graficzne Polymost na Metal. Pakiety zamienników mogą zmieniać wygląd tekstur albo zastępować sprite’y modelami 3D. Wybierz ten tryb do takich modyfikacji.",
+    "Podczas gry naciskaj U, aby przełączać tryby Classic, natywny Polymost i Polymer. Wybierz Polymost ANGLE (Mods) w polu „Renderer”."
+  ]],
+  ["he", [
+    "בחירת מנוע תצוגה",
+    "המעבד מצייר את הסצנה באמצעות פלטת צבעים ממופתחת בת 256 צבעים ושומר על הפיקסלים ודרגות ההצללה המקוריים. בחרו במצב זה למראה הקלאסי.",
+    "המעבד הגרפי מצייר ישירות את מרקמי ART והספרייטים באמצעות Metal ו-MSL. בחרו במצב זה להצגה ישירה במעבד הגרפי עם הגרפיקה המובנית של המשחק.",
+    "GL4ES/ANGLE מתרגם פקודות גרפיות של Polymer ל-Metal. תאורה דינמית משנה את מראה הסצנה במפות שתומכות בה. בחרו במצב זה עבור האפקטים האלו. עומס החישוב תלוי בסצנה.",
+    "GL4ES ו-ANGLE מתרגמים פקודות גרפיות של Polymost ל-Metal. חבילות חלופיות יכולות לשנות את מראה המרקמים או להחליף ספרייטים במודלים תלת־ממדיים. בחרו במצב זה אם אתם משתמשים במודים כאלה.",
+    "במהלך המשחק, לחצו על U כדי לעבור בין Classic, ‏Polymost מקורי ו-Polymer. בחרו את Polymost ANGLE (Mods) תחת ״Renderer״ (מנוע תצוגה)."
+  ]],
+  ["sv", [
+    "Välja grafikmotor",
+    "Processorn ritar scenen med en indexerad palett på 256 färger. Det ursprungliga pixelutseendet och skuggningsnivåerna bevaras. Välj det här läget för det klassiska utseendet.",
+    "Grafikprocessorn ritar ART-texturer och sprites direkt med Metal och MSL. Välj det här läget för direkt rendering på grafikprocessorn med spelets medföljande grafik.",
+    "GL4ES/ANGLE översätter Polymer-grafikkommandon till Metal. Dynamiska ljuskällor ändrar belysningen i banor som använder dem. Välj det här läget för de effekterna. Belastningen varierar med scenen.",
+    "GL4ES och ANGLE översätter Polymost-grafikkommandon till Metal. Ersättningspaket kan ändra texturernas utseende eller ersätta sprites med 3D-modeller. Välj det här läget för sådana moddar.",
+    "Tryck på U under spelets gång för att växla mellan Classic, direkt Polymost och Polymer. Välj Polymost ANGLE (Mods) under ”Renderer” (grafikmotor)."
+  ]],
+  ["vi", [
+    "Chọn bộ kết xuất",
+    "CPU vẽ cảnh bằng bảng màu chỉ mục 256 màu, giữ nguyên điểm ảnh và các mức đổ bóng ban đầu. Chọn chế độ này để có hình ảnh cổ điển.",
+    "GPU vẽ trực tiếp họa tiết ART và đối tượng đồ họa 2D bằng Metal và MSL. Chọn chế độ này để kết xuất trực tiếp trên GPU với đồ họa có sẵn của trò chơi.",
+    "GL4ES/ANGLE chuyển các lệnh đồ họa của Polymer sang Metal. Ánh sáng động thay đổi cách chiếu sáng cảnh khi được cấu hình. Chọn chế độ này để dùng các hiệu ứng đó. Khối lượng xử lý tùy theo cảnh.",
+    "GL4ES và ANGLE chuyển các lệnh đồ họa của Polymost sang Metal. Gói thay thế có thể đổi diện mạo họa tiết hoặc thay đối tượng 2D bằng mô hình 3D. Chọn chế độ này khi dùng các bản mod như vậy.",
+    "Trong khi chơi, nhấn U để chuyển lần lượt giữa Classic, Polymost gốc và Polymer. Chọn Polymost ANGLE (Mods) trong mục “Renderer” (bộ kết xuất)."
+  ]],
+  ["th", [
+    "การเลือกตัวเรนเดอร์",
+    "CPU วาดฉากด้วยจานสีแบบดัชนี 256 สี จึงคงรูปลักษณ์แบบพิกเซลและระดับเงาของเกมต้นฉบับ เลือกโหมดนี้เพื่อภาพแบบคลาสสิก",
+    "GPU ใช้ Metal และ MSL วาดพื้นผิว ART และสไปรต์โดยตรง เลือกโหมดนี้เพื่อเรนเดอร์ด้วย GPU โดยใช้กราฟิกที่มากับเกม",
+    "GL4ES/ANGLE แปลคำสั่งกราฟิกของ Polymer เป็น Metal แสงแบบไดนามิกจะเปลี่ยนแสงในฉากเมื่อตั้งค่าไว้ เลือกโหมดนี้เมื่อต้องการเอฟเฟ็กต์เหล่านี้ ภาระการประมวลผลขึ้นอยู่กับฉาก",
+    "GL4ES และ ANGLE แปลคำสั่งกราฟิกของ Polymost เป็น Metal แพ็กทดแทนสามารถเปลี่ยนรูปลักษณ์ของพื้นผิวหรือแทนสไปรต์ด้วยโมเดล 3 มิติ เลือกโหมดนี้เมื่อใช้ม็อดประเภทนี้",
+    "ระหว่างเล่น กด U เพื่อสลับระหว่าง Classic, Polymost แบบเนทีฟ และ Polymer เลือก Polymost ANGLE (Mods) ที่ “Renderer” (ตัวเรนเดอร์)"
+  ]],
+  ["ca", [
+    "Triar el motor de renderització",
+    "La CPU dibuixa l’escena amb una paleta indexada de 256 colors i conserva l’aspecte pixelat i els nivells d’ombra originals. Tria’l per obtenir l’aspecte clàssic.",
+    "La GPU dibuixa textures ART i sprites directament amb Metal i MSL. Tria’l per fer servir la renderització nativa amb els gràfics inclosos al joc.",
+    "GL4ES/ANGLE tradueix a Metal les ordres gràfiques de Polymer. Els llums dinàmics, quan estan configurats, canvien la il·luminació. Tria’l per a aquests efectes. La càrrega varia segons l’escena.",
+    "GL4ES i ANGLE tradueixen a Metal les ordres gràfiques de Polymost. Els paquets de substitució poden canviar les textures o substituir sprites per models 3D. Tria’l per a aquestes modificacions.",
+    "Durant la partida, prem U per alternar entre Classic, Polymost natiu i Polymer. Tria Polymost ANGLE (Mods) a «Renderer» (motor de renderització)."
+  ]],
+  ["cs", [
+    "Výběr vykreslovače",
+    "Procesor kreslí scénu s indexovanou paletou 256 barev a zachovává původní pixely i stupně stínování. Zvolte tento režim pro klasický vzhled.",
+    "Grafický procesor kreslí textury ART a sprity přímo pomocí Metal a MSL. Zvolte tento režim pro nativní vykreslování grafiky dodávané se hrou.",
+    "GL4ES/ANGLE převádí grafické příkazy Polymeru do Metal. Nastavená dynamická světla mění osvětlení scény. Zvolte tento režim pro tyto efekty. Zátěž se mění podle scény.",
+    "GL4ES a ANGLE převádějí příkazy Polymostu do Metal. Náhradní balíčky mohou měnit vzhled textur nebo nahrazovat sprity 3D modely. Zvolte tento režim pro takové úpravy.",
+    "Při hraní přepínejte klávesou U mezi režimy Classic, nativní Polymost a Polymer. Polymost ANGLE (Mods) vyberte v nabídce „Renderer“ (vykreslovač)."
+  ]],
+  ["da", [
+    "Vælg en grafikmotor",
+    "CPU’en tegner scenen med en indekseret palet på 256 farver, så det oprindelige pixeludtryk og skyggetrin bevares. Vælg denne til det klassiske udseende.",
+    "GPU’en tegner ART-teksturer og sprites direkte med Metal og MSL. Vælg denne til direkte GPU-gengivelse med spillets medfølgende grafik.",
+    "GL4ES/ANGLE oversætter Polymers grafikkommandoer til Metal. Dynamisk lys ændrer belysningen på baner, der bruger det. Vælg denne til de effekter. Belastningen afhænger af scenen.",
+    "GL4ES og ANGLE oversætter Polymosts grafikkommandoer til Metal. Udskiftningspakker kan ændre teksturers udseende eller erstatte sprites med 3D-modeller. Vælg denne til sådanne modifikationer.",
+    "Tryk på U under spillet for at skifte mellem Classic, direkte Polymost og Polymer. Vælg Polymost ANGLE (Mods) under »Renderer« (grafikmotor)."
+  ]],
+  ["el", [
+    "Επιλογή μηχανής γραφικών",
+    "Η CPU σχεδιάζει με χρωματική παλέτα 256 χρωμάτων με ευρετήριο, διατηρώντας την αρχική όψη των εικονοστοιχείων και τα επίπεδα σκίασης. Επιλέξτε αυτή τη λειτουργία για την κλασική εικόνα.",
+    "Η GPU σχεδιάζει τις υφές ART και τα δισδιάστατα αντικείμενα απευθείας με Metal και MSL. Επιλέξτε αυτή τη λειτουργία για εγγενή απόδοση με τα γραφικά που περιλαμβάνονται στο παιχνίδι.",
+    "Το GL4ES/ANGLE μεταφράζει τις εντολές γραφικών του Polymer σε Metal. Όταν έχουν διαμορφωθεί, τα δυναμικά φώτα αλλάζουν τον φωτισμό. Επιλέξτε τη λειτουργία για αυτά τα εφέ. Το υπολογιστικό φορτίο εξαρτάται από τη σκηνή.",
+    "Τα GL4ES και ANGLE μεταφράζουν τις εντολές του Polymost σε Metal. Πακέτα αντικατάστασης μπορούν να αλλάξουν την όψη των υφών ή να αντικαταστήσουν δισδιάστατα αντικείμενα με τρισδιάστατα μοντέλα. Επιλέξτε τη λειτουργία για αυτές τις τροποποιήσεις.",
+    "Κατά τη διάρκεια του παιχνιδιού, πατήστε U για εναλλαγή μεταξύ Classic, εγγενούς Polymost και Polymer. Επιλέξτε Polymost ANGLE (Mods) από το «Renderer» (μηχανή απόδοσης)."
+  ]],
+  ["fi", [
+    "Grafiikan piirtojärjestelmän valinta",
+    "Suoritin piirtää näkymän indeksoidulla 256 värin paletilla ja säilyttää alkuperäisen pikseligrafiikan ja varjostustasot. Valitse tämä, jos haluat klassisen ulkoasun.",
+    "Näytönohjain piirtää ART-tekstuurit ja spritet suoraan Metalilla ja MSL:llä. Valitse tämä, jos haluat käyttää suoraa GPU-piirtoa pelin mukana toimitetulla grafiikalla.",
+    "GL4ES/ANGLE kääntää Polymerin grafiikkakomennot Metalille. Määritetyt dynaamiset valot muuttavat näkymän valaistusta. Valitse tämä näitä tehosteita varten. Kuormitus riippuu näkymästä.",
+    "GL4ES ja ANGLE kääntävät Polymostin grafiikkakomennot Metalille. Korvaavat paketit voivat muuttaa tekstuureja tai vaihtaa spritet 3D-malleihin. Valitse tämä tällaisia pelimuokkauksia varten.",
+    "Paina pelin aikana U-näppäintä vaihtaaksesi Classicin, natiivin Polymostin ja Polymerin välillä. Valitse Polymost ANGLE (Mods) kohdasta ”Renderer” (piirtojärjestelmä)."
+  ]],
+  ["hr", [
+    "Odabir grafičkog iscrtavača",
+    "Procesor iscrtava scenu indeksiranom paletom od 256 boja i zadržava izvorne piksele i stupnjeve sjenčanja. Odaberite ovaj način za klasičan izgled.",
+    "Grafički procesor iscrtava ART teksture i dvodimenzionalne objekte izravno s Metalom i MSL-om. Odaberite ovaj način za izravno iscrtavanje grafike iz igre.",
+    "GL4ES/ANGLE prevodi Polymerove grafičke naredbe u Metal. Dinamička svjetla, kad su konfigurirana, mijenjaju osvjetljenje scene. Odaberite ovaj način za te efekte. Opterećenje se razlikuje ovisno o sceni.",
+    "GL4ES i ANGLE prevode Polymostove grafičke naredbe u Metal. Zamjenski paketi mogu promijeniti teksture ili zamijeniti dvodimenzionalne objekte 3D modelima. Odaberite ovaj način za takve modifikacije.",
+    "Tijekom igre pritisnite U za prebacivanje između načina Classic, nativnog Polymosta i Polymera. Polymost ANGLE (Mods) odaberite u stavci „Renderer” (iscrtavač)."
+  ]],
+  ["hu", [
+    "A grafikus megjelenítő kiválasztása",
+    "A processzor 256 színű, indexelt palettával rajzolja ki a jelenetet, megőrizve az eredeti képpontos megjelenést és árnyalási szinteket. A klasszikus látványhoz ezt válassza.",
+    "A grafikus processzor közvetlenül Metalt és MSL-t használ az ART textúrák és kétdimenziós objektumok megjelenítéséhez. Ezt válassza a játék beépített grafikájának közvetlen GPU-s megjelenítéséhez.",
+    "A GL4ES/ANGLE Metalra fordítja a Polymer grafikai parancsait. A dinamikus fények beállításukkor megváltoztatják a jelenet megvilágítását. Ezekhez a hatásokhoz ezt válassza. A terhelés a jelenettől függ.",
+    "A GL4ES és az ANGLE Metalra fordítja a Polymost grafikai parancsait. A cserecsomagok megváltoztathatják a textúrákat, vagy 3D modellekkel helyettesíthetik a kétdimenziós objektumokat. Ilyen módosításokhoz ezt válassza.",
+    "Játék közben az U billentyűvel válthat a Classic, a natív Polymost és a Polymer között. A Polymost ANGLE (Mods) módot a „Renderer” (megjelenítő) mezőben válassza ki."
+  ]],
+  ["ms", [
+    "Memilih perender",
+    "CPU melukis adegan dengan palet berindeks 256 warna dan mengekalkan rupa piksel serta aras teduhan asal. Pilih untuk rupa klasik.",
+    "GPU melukis tekstur ART dan sprite secara terus dengan Metal dan MSL. Pilih untuk perenderan terus pada GPU dengan grafik yang disertakan dalam permainan.",
+    "GL4ES/ANGLE menterjemahkan arahan grafik Polymer kepada Metal. Cahaya dinamik mengubah pencahayaan apabila dikonfigurasikan. Pilih untuk kesan ini. Beban pemprosesan berbeza mengikut adegan.",
+    "GL4ES dan ANGLE menterjemahkan arahan grafik Polymost kepada Metal. Pek gantian boleh mengubah rupa tekstur atau menggantikan sprite dengan model 3D. Pilih untuk mod seperti ini.",
+    "Semasa bermain, tekan U untuk beralih antara Classic, Polymost natif dan Polymer. Pilih Polymost ANGLE (Mods) dalam “Renderer” (perender)."
+  ]],
+  ["nb", [
+    "Velg en grafikkmotor",
+    "Prosessoren tegner scenen med en indeksert palett på 256 farger. De opprinnelige pikslene og skyggetrinnene bevares. Velg dette for det klassiske utseendet.",
+    "Grafikkprosessoren tegner ART-teksturer og sprites direkte med Metal og MSL. Velg dette for direkte gjengivelse med grafikken som følger med spillet.",
+    "GL4ES/ANGLE oversetter Polymers grafikkkommandoer til Metal. Dynamisk lys endrer belysningen i baner som bruker det. Velg dette for disse effektene. Belastningen varierer med scenen.",
+    "GL4ES og ANGLE oversetter Polymosts grafikkkommandoer til Metal. Erstatningspakker kan endre teksturer eller erstatte sprites med 3D-modeller. Velg dette for slike modifikasjoner.",
+    "Trykk på U mens du spiller for å veksle mellom Classic, direkte Polymost og Polymer. Velg Polymost ANGLE (Mods) under «Renderer» (grafikkmotor)."
+  ]],
+  ["ro", [
+    "Alegerea motorului grafic",
+    "Procesorul desenează scena folosind o paletă indexată de 256 de culori și păstrează pixelii și nivelurile de umbrire originale. Alege acest mod pentru aspectul clasic.",
+    "Procesorul grafic desenează texturile ART și elementele 2D direct prin Metal și MSL. Alege acest mod pentru randare nativă cu grafica inclusă în joc.",
+    "GL4ES/ANGLE traduce comenzile grafice Polymer în Metal. Luminile dinamice modifică iluminarea scenei atunci când sunt configurate. Alege acest mod pentru aceste efecte. Sarcina variază în funcție de scenă.",
+    "GL4ES și ANGLE traduc comenzile grafice Polymost în Metal. Pachetele de înlocuire pot schimba aspectul texturilor sau pot înlocui elementele 2D cu modele 3D. Alege acest mod pentru astfel de modificări.",
+    "În timpul jocului, apasă U pentru a comuta între Classic, Polymost nativ și Polymer. Alege Polymost ANGLE (Mods) din „Renderer” (motor de randare)."
+  ]],
+  ["sk", [
+    "Výber vykresľovača",
+    "Procesor kreslí scénu s indexovanou paletou 256 farieb a zachováva pôvodné pixely aj stupne tieňovania. Tento režim vyberte pre klasický vzhľad.",
+    "Grafický procesor kreslí textúry ART a dvojrozmerné objekty priamo cez Metal a MSL. Tento režim vyberte pre natívne vykresľovanie grafiky dodanej s hrou.",
+    "GL4ES/ANGLE prekladá grafické príkazy Polymeru do Metal. Nastavené dynamické svetlá menia osvetlenie scény. Tento režim vyberte pre tieto efekty. Zaťaženie závisí od scény.",
+    "GL4ES a ANGLE prekladajú grafické príkazy Polymostu do Metal. Náhradné balíky môžu zmeniť textúry alebo nahradiť dvojrozmerné objekty modelmi 3D. Tento režim vyberte pre takéto úpravy.",
+    "Pri hraní prepínajte klávesom U medzi režimami Classic, natívny Polymost a Polymer. Polymost ANGLE (Mods) vyberte v položke „Renderer“ (vykresľovač)."
+  ]],
+  ["sl", [
+    "Izbira grafičnega izrisovalnika",
+    "Procesor izriše prizor z indeksirano paleto 256 barv in ohrani prvotne slikovne točke in stopnje senčenja. Izberite ga za klasičen videz.",
+    "Grafični procesor izriše teksture ART in dvodimenzionalne objekte neposredno z Metalom in MSL. Izberite ga za neposreden izris z grafiko, priloženo igri.",
+    "GL4ES/ANGLE prevede grafične ukaze Polymerja v Metal. Nastavljene dinamične luči spremenijo osvetlitev prizora. Izberite ga za te učinke. Obremenitev je odvisna od prizora.",
+    "GL4ES in ANGLE prevedeta grafične ukaze Polymosta v Metal. Nadomestni paketi lahko spremenijo teksture ali dvodimenzionalne objekte zamenjajo z modeli 3D. Izberite ga za takšne predelave.",
+    "Med igranjem pritisnite U za preklop med Classic, izvornim Polymostom in Polymerjem. Polymost ANGLE (Mods) izberite v možnosti »Renderer« (izrisovalnik)."
+  ]],
+  ["pt-PT", [
+    "Escolher o motor gráfico",
+    "O processador desenha o cenário com uma paleta indexada de 256 cores, mantendo o aspeto pixelizado e os níveis de sombreado originais. Escolha para obter o aspeto clássico.",
+    "A GPU desenha as texturas ART e os sprites diretamente através de Metal e MSL. Escolha para usar renderização nativa com os gráficos incluídos no jogo.",
+    "O GL4ES/ANGLE traduz os comandos gráficos do Polymer para Metal. As luzes dinâmicas, quando configuradas, alteram a iluminação do cenário. Escolha para estes efeitos. A carga varia consoante o cenário.",
+    "GL4ES e ANGLE traduzem os comandos gráficos do Polymost para Metal. Os pacotes de substituição podem alterar as texturas ou trocar sprites por modelos 3D. Escolha para usar essas modificações.",
+    "Durante o jogo, prima U para alternar entre Classic, Polymost nativo e Polymer. Selecione Polymost ANGLE (Mods) em «Renderer» (motor de renderização)."
+  ]],
+  ["zh-HK", [
+    "選擇渲染器",
+    "CPU 使用 256 色索引色盤繪製場景，保留原本的像素風格和明暗層次。想體驗經典畫面時請選擇此項。",
+    "GPU 直接使用 Metal 和 MSL 繪製 ART 紋理和精靈。若想使用原生 GPU 渲染並保留遊戲附帶的圖像素材，請選擇此項。",
+    "GL4ES/ANGLE 將 Polymer 的繪圖指令轉換為 Metal。設定動態光源後，場景的照明會隨之改變。需要這些效果時請選擇此項。處理負載視場景而定。",
+    "GL4ES 和 ANGLE 將 Polymost 的繪圖指令轉換為 Metal。替換素材套件可以改變紋理外觀或以 3D 模型取代精靈。使用這類模組時請選擇此項。",
+    "遊戲中按 U 可在 Classic、原生 Polymost 和 Polymer 之間循環切換。請在「Renderer」（渲染器）選擇 Polymost ANGLE (Mods)。"
+  ]],
+  ["es-419", [
+    "Cómo elegir un renderizador",
+    "La CPU dibuja con una paleta indexada de 256 colores, que conserva los píxeles y el sombreado originales. Elígelo para obtener el aspecto clásico.",
+    "La GPU dibuja directamente en Metal con MSL las texturas ART y los sprites. Elígelo para usar el renderizado nativo con los gráficos incluidos en el juego.",
+    "GL4ES/ANGLE traduce a Metal las instrucciones gráficas de Polymer. Las luces dinámicas cambian la iluminación cuando se configuran. Elígelo para estos efectos. La carga varía con la escena.",
+    "GL4ES y ANGLE traducen a Metal las instrucciones gráficas de Polymost. Los paquetes de reemplazo pueden cambiar las texturas o usar modelos 3D para sustituir sprites. Elígelo si usas estos mods.",
+    "Durante la partida, presiona U para alternar entre Classic, Polymost nativo y Polymer. Selecciona Polymost ANGLE (Mods) en «Renderer» (renderizador)."
+  ]],
+]);
+
+const chooseGameTips = new Map([
+  ["zh-Hans", "在启动设置中点按“Choose Game…”（选择游戏），即可切换到已登记的游戏，或添加新文件夹或 GRP 文件。"],
+  ["hi", "सेटअप में “Choose Game…” (गेम चुनें) पर क्लिक करके पंजीकृत गेम बदलें, या नया फ़ोल्डर अथवा GRP फ़ाइल जोड़ें।"],
+  ["es", "En la configuración inicial, haz clic en «Choose Game…» (elegir juego) para cambiar a un juego registrado o añadir una carpeta o archivo GRP."],
+  ["ar", "في نافذة الإعداد، انقر على «Choose Game…» (اختيار لعبة) للتبديل إلى لعبة مسجّلة أو إضافة مجلد أو ملف GRP."],
+  ["fr", "Dans la configuration de démarrage, cliquez sur « Choose Game… » (choisir un jeu) pour passer à un jeu enregistré ou ajouter un dossier ou fichier GRP."],
+  ["bn", "শুরুর সেটআপে “Choose Game…” (গেম বেছে নিন) ক্লিক করে নিবন্ধিত গেমে যান, অথবা নতুন ফোল্ডার বা GRP ফাইল যোগ করুন।"],
+  ["pt-BR", "Na configuração inicial, clique em “Choose Game…” (escolher jogo) para mudar para um jogo cadastrado ou adicionar uma pasta ou arquivo GRP."],
+  ["ru", "В окне запуска нажмите «Choose Game…» (выбор игры), чтобы переключиться на зарегистрированную игру или добавить папку или файл GRP."],
+  ["ur", "ابتدائی سیٹ اپ میں «Choose Game…» (گیم کا انتخاب) پر کلک کر کے رجسٹرڈ گیم منتخب کریں، یا نیا فولڈر یا GRP فائل شامل کریں۔"],
+  ["id", "Pada pengaturan awal, klik “Choose Game…” (pilih gim) untuk beralih ke gim terdaftar atau menambahkan folder atau berkas GRP baru."],
+  ["de", "Klicke im Startdialog auf „Choose Game…“ (Spiel auswählen), um zu einem registrierten Spiel zu wechseln oder einen Ordner oder eine GRP-Datei hinzuzufügen."],
+  ["ja", "起動時の設定で「Choose Game…」（ゲームの選択）をクリックすると、登録済みのゲームに切り替えたり、フォルダや GRP ファイルを追加したりできます。"],
+  ["it", "Nel Setup, fai clic su «Choose Game…» per passare a un gioco già registrato o aggiungere una cartella o un file GRP."],
+  ["zh-Hant", "在啟動設定中按一下「Choose Game…」（選擇遊戲），可切換至已登錄的遊戲，或加入新資料夾或 GRP 檔案。"],
+  ["ko", "시작 설정에서 ‘Choose Game…’(게임 선택)을 클릭하여 등록된 게임으로 전환하거나 새 폴더 또는 GRP 파일을 추가하세요."],
+  ["nl", "Klik in de opstartconfiguratie op ‘Choose Game…’ (spel kiezen) om naar een geregistreerd spel te gaan of een map of GRP-bestand toe te voegen."],
+  ["tr", "Başlangıç ayarlarında kayıtlı bir oyuna geçmek ya da bir klasör veya GRP dosyası eklemek için “Choose Game…” (oyun seç) seçeneğine tıklayın."],
+  ["uk", "У вікні початкових налаштувань натисніть «Choose Game…» (вибрати гру), щоб перейти до зареєстрованої гри або додати папку чи файл GRP."],
+  ["pl", "W ustawieniach startowych kliknij „Choose Game…” (wybierz grę), aby przejść do zarejestrowanej gry albo dodać folder lub plik GRP."],
+  ["he", "בחלון ההגדרות בעת ההפעלה, לחצו על ״Choose Game…״ (בחירת משחק) כדי לעבור למשחק רשום או להוסיף תיקייה או קובץ GRP."],
+  ["sv", "Klicka på ”Choose Game…” (välj spel) i startinställningarna för att byta till ett registrerat spel eller lägga till en mapp eller GRP-fil."],
+  ["vi", "Trong cửa sổ thiết lập khởi động, nhấn “Choose Game…” (chọn trò chơi) để chuyển sang trò chơi đã đăng ký hoặc thêm thư mục hay tệp GRP."],
+  ["th", "ในหน้าต่างตั้งค่าเริ่มต้น ให้คลิก “Choose Game…” (เลือกเกม) เพื่อสลับไปยังเกมที่ลงทะเบียนไว้ หรือเพิ่มโฟลเดอร์หรือไฟล์ GRP ใหม่"],
+  ["ca", "A la configuració d’inici, fes clic a «Choose Game…» (tria un joc) per passar a un joc registrat o afegir una carpeta o un fitxer GRP."],
+  ["cs", "V nastavení při spuštění klikněte na „Choose Game…“ (vybrat hru) a přepněte na zaregistrovanou hru nebo přidejte složku či soubor GRP."],
+  ["da", "Klik på »Choose Game« (vælg spil) i startindstillingerne for at skifte til et registreret spil eller tilføje en mappe eller GRP-fil."],
+  ["el", "Στις ρυθμίσεις εκκίνησης, κάντε κλικ στο «Choose Game…» (επιλογή παιχνιδιού) για να μεταβείτε σε εγγεγραμμένο παιχνίδι ή να προσθέσετε φάκελο ή αρχείο GRP."],
+  ["fi", "Napsauta käynnistysasetuksissa kohtaa ”Choose Game…” (valitse peli), jos haluat vaihtaa rekisteröityyn peliin tai lisätä kansion tai GRP-tiedoston."],
+  ["hr", "U postavkama pokretanja kliknite „Choose Game…” (odaberi igru) da biste prešli na registriranu igru ili dodali mapu ili GRP datoteku."],
+  ["hu", "Az indítási beállításoknál kattintson a „Choose Game…” (játék kiválasztása) gombra, ha regisztrált játékra váltana, vagy mappát, illetve GRP-fájlt adna hozzá."],
+  ["ms", "Dalam persediaan permulaan, klik “Choose Game…” (pilih permainan) untuk beralih kepada permainan yang didaftarkan atau menambahkan folder atau fail GRP."],
+  ["nb", "Klikk på «Choose Game…» (velg spill) i oppstartsinnstillingene for å bytte til et registrert spill eller legge til en mappe eller GRP-fil."],
+  ["ro", "În configurarea de pornire, fă clic pe „Choose Game…” (alege jocul) pentru a trece la un joc înregistrat sau a adăuga un dosar ori un fișier GRP."],
+  ["sk", "V nastaveniach pri spustení kliknite na „Choose Game…“ (vybrať hru), ak chcete prejsť na zaregistrovanú hru alebo pridať priečinok či súbor GRP."],
+  ["sl", "V zagonskih nastavitvah kliknite »Choose Game…« (izberi igro), da preklopite na registrirano igro ali dodate mapo oziroma datoteko GRP."],
+  ["pt-PT", "Na configuração de arranque, clique em «Choose Game…» (escolher jogo) para mudar para um jogo registado ou adicionar uma pasta ou ficheiro GRP."],
+  ["zh-HK", "在啟動設定中按一下「Choose Game…」（選擇遊戲），可切換至已登記的遊戲，或新增資料夾或 GRP 檔案。"],
+  ["es-419", "En la configuración de inicio, haz clic en «Choose Game…» (elegir juego) para cambiar a un juego registrado o agregar una carpeta o un archivo GRP."],
+]);
+
+const rtl = new Set(["ar", "he", "ur"]);
+const picker = document.getElementById("language");
+const content = fields.map(id => document.getElementById(id));
+const english = content.map(element => element.textContent);
+const videoContent = ["video-heading", "video-desktop", "video-window", "video-uhd"]
+  .map(id => document.getElementById(id));
+const englishVideo = videoContent.map(element => element.textContent);
+const videoLink = document.getElementById("video-link");
+const startupLink = document.getElementById("startup-link");
+const chooseGameTip = document.getElementById("choose-game-tip");
+const englishChooseGameTip = chooseGameTip.textContent;
+const rendererLink = document.getElementById("renderers-link");
+const rendererContent = [
+  "renderers-heading", "classic-description", "native-description", "polymer-description", "mods-description", "renderer-keys"
+].map(id => document.getElementById(id));
+const englishRenderers = rendererContent.map(element => element.textContent);
+const videoLtrTerms = /(1470×956|3840×2160|16:9 4K UHD)/;
+
+function setVideoText(element, text) {
+  // Keep width × height and the menu’s aspect ratio in source order in RTL.
+  element.replaceChildren(...text.split(videoLtrTerms).map((part, index) => {
+    if (index % 2 === 0)
+      return part;
+    const term = document.createElement("bdi");
+    term.dir = "ltr";
+    term.textContent = part;
+    return term;
+  }));
+}
+const translations = new Map(languages.map(([code, , strings]) => [code, strings || english]));
+
+for (const [code, name] of languages) {
+  const option = new Option(name, code);
+  option.lang = code;
+  option.dir = rtl.has(code) ? "rtl" : "ltr";
+  picker.add(option);
+}
+
+function showLanguage(code) {
+  document.documentElement.lang = code;
+  document.documentElement.dir = rtl.has(code) ? "rtl" : "ltr";
+  picker.value = code;
+  const strings = translations.get(code);
+  content.forEach((element, index) => {
+    element.textContent = strings[index];
+  });
+  const videoStrings = videoTranslations.get(code) || englishVideo;
+  videoContent.forEach((element, index) => {
+    setVideoText(element, videoStrings[index]);
+  });
+  videoLink.textContent = videoStrings[0];
+  startupLink.textContent = document.getElementById("startup-heading").textContent;
+  chooseGameTip.textContent = chooseGameTips.get(code) || englishChooseGameTip;
+  const rendererStrings = rendererTranslations.get(code) || englishRenderers;
+  rendererContent.forEach((element, index) => {
+    element.textContent = rendererStrings[index];
+  });
+  rendererLink.textContent = rendererStrings[0];
+}
+
+picker.addEventListener("change", () => showLanguage(picker.value));
+window.addEventListener("pageshow", () => showLanguage("en"));
+showLanguage("en");
+document.getElementById("language-picker").hidden = false;
+</script>
+</body>
+</html>

@@ -1,0 +1,61 @@
+# Build and package from source
+
+This beta is based on EDuke32 r10673-0baaeaab4. The release source archive includes the beta's changes and the pinned dependency sources needed to build it. [Upstream EDuke32 repository](https://voidpoint.io/terminx/eduke32)
+
+On an Apple silicon Mac, install Xcode or the Command Line Tools, CMake, pkg-config, GNU make, and Python 3. The build downloads ANGLE from the Electron release over HTTPS. The local build was tested with Xcode 27.2. Use a source checkout path without spaces for GNU make. You can move the finished app to a path with spaces.
+
+```sh
+shasum -c vendor/source-sha256.txt
+./build-metal.sh
+./package-metal-beta.sh
+```
+
+To build the C and C++ dependencies separately, run `./scripts/build-dependencies.sh` before building the engine. `./scripts/fetch-angle.sh` downloads the official Electron v43.8.13 macOS arm64 archive, verifies its SHA-256 checksum, and extracts the two ANGLE libraries and their notices. The build compiles SDL 2.30.3, FLAC 1.5.0, libogg 1.3.6, and libvpx 1.16.0 from the included source archives. `metal-deps/gl4es-src` contains the complete GL4ES source used by the port, including the Darwin adaptation.
+
+| Component | Source or version |
+| --- | --- |
+| EDuke32 / BUILD | r10673-0baaeaab4, with this port's changes |
+| SDL | `https://www.libsdl.org/release/`, tag release-2.30.3 |
+| FLAC and libogg | `https://downloads.xiph.org/releases/`, FLAC 1.5.0 and libogg 1.3.6 |
+| libvpx | `https://chromium.googlesource.com/webm/libvpx/`, tag v1.16.0 |
+| ANGLE runtime | Electron v43.8.13 arm64, SHA-256 `82ed76b2e3e1c8c670e135e081aa6e3b72015e72b3829cc88427c272e5489d5e` |
+| ANGLE source | Chromium 150.0.7871.250, ANGLE c5bf49e78850a5335a8fa2a7bfb53b559fbfc927, and the patches in `patches/angle/` in the included Electron v43.8.13 source archive |
+| GL4ES | Complete source, including Darwin changes, under the MIT license |
+
+The packaged ANGLE runtime reports downstream revision `014b624a1886`. The Electron source and its `DEPS` files identify the base revisions and patch order. This procedure uses the two verified libraries from the Electron release. Reproducing the Electron and Chromium build bit for bit is outside its scope. The app bundles third-party notices under `Contents/Resources/Licenses`. The source kit excludes the compiled Electron app and game data.
+
+## Package the app as a ZIP
+
+After verifying the signature, create a ZIP with the app and the multilingual offline guide side by side. The guide covers first launch, renderer choices, and video resolution.
+
+```sh
+./package-transfer.sh --public "./dist/EDuke32 Metal Beta.app" "./dist/EDuke32-Metal-Beta-Finder.zip"
+shasum -a 256 "./dist/EDuke32-Metal-Beta-Finder.zip"
+```
+
+With `--public`, the ZIP also includes a `Licenses` folder with supplementary notices. The HTML guide can open the relevant System Settings pane from your browser. The script preserves the signed app bundle and requires a new output filename.
+
+## Developer ID signing and notarization
+
+The standard packaging command signs the app ad hoc and checks it with `codesign --verify --deep --strict`. To sign and notarize your own build for distribution, you need a Developer ID Application certificate and a configured `notarytool` profile. The following commands submit the package to Apple's notarization service.
+
+```sh
+security find-identity -v -p codesigning
+EDUKE32_CODESIGN_IDENTITY="Developer ID Application: NAME (TEAMID)" \
+  ./package-metal-beta.sh "./dist/EDuke32 Metal Beta Signed.app"
+./package-transfer.sh "./dist/EDuke32 Metal Beta Signed.app" "./dist/EDuke32-Metal-Beta-Signed.zip"
+xcrun notarytool submit "./dist/EDuke32-Metal-Beta-Signed.zip" --keychain-profile "NOTARY-PROFILE" --wait
+xcrun stapler staple "./dist/EDuke32 Metal Beta Signed.app"
+xcrun stapler validate "./dist/EDuke32 Metal Beta Signed.app"
+spctl --assess --type execute --verbose=4 "./dist/EDuke32 Metal Beta Signed.app"
+```
+
+After stapling the notarization ticket, create the final ZIP under a new filename and generate its checksum.
+
+## Runtime dependency checks
+
+During packaging, the script verifies that the bundled dependencies contain an arm64 slice, signs the components, and generates the launcher's SHA-256 manifest. It also copies those files into an offline recovery archive. The launcher checks the archive's hash before extracting it. The universal launcher uses macOS system frameworks. The engine and game libraries require Apple silicon. The dependency check and repair work without build tools.
+
+## Audio output
+
+The launcher uses Core Audio to find audio outputs and remember your selection. When started through the app bundle, the engine uses the HAL callback for compatible output-only devices and `AudioQueueNewOutput` for playback on other outputs. The launcher uses the hardened runtime and has no audio input entitlement. **Play Without Audio** uses the SDL software clock.

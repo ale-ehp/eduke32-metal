@@ -19,6 +19,7 @@ struct PolymostMetalSurface
     float r, g, b, a, alphaCut;
     bool depthTest, depthWrite, blend, colorWrite;
     bool clampFarDepth = false;
+    bool depthAlways = false;
 };
 
 struct SDL_Window;

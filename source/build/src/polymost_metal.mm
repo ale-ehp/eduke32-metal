@@ -64,6 +64,7 @@ struct Draw
     bool depthTest, depthWrite, blend, colorWrite;
     BlendFactors blendFactors;
     PolymostMetalMirror mirror = PolymostMetalMirror::None;
+    bool depthAlways = false;
 };
 
 struct Tile
@@ -138,9 +139,9 @@ id<MTLLibrary> roomLibrary;
 id<MTLRenderPipelineState> saveThumbnailPipeline;
 id<MTLArgumentEncoder> batchArguments;
 bool batchingAvailable;
-id<MTLDepthStencilState> depthState, depthReadState, overlayState;
+id<MTLDepthStencilState> depthState, depthReadState, depthWriteAlways, overlayState;
 id<MTLTexture> visibleDepth, depth, uhdColor, mirrorStencil;
-id<MTLDepthStencilState> stencilMask, stencilReflection[3];
+id<MTLDepthStencilState> stencilMask, stencilReflection[4];
 id<MTLRenderPipelineState> mirrorPipelines[2][2][3][NUMBLENDFACTORS][NUMBLENDFACTORS];
 bool presented, evidenceWritten;
 unsigned rooms, frames;
@@ -531,6 +532,9 @@ bool initializePipeline()
     depthDescriptor.depthCompareFunction = MTLCompareFunctionLessEqual;
     depthDescriptor.depthWriteEnabled = YES;
     depthState = [device newDepthStencilStateWithDescriptor:depthDescriptor];
+    depthDescriptor.depthCompareFunction = MTLCompareFunctionAlways;
+    depthWriteAlways = [device newDepthStencilStateWithDescriptor:depthDescriptor];
+    depthDescriptor.depthCompareFunction = MTLCompareFunctionLessEqual;
     depthDescriptor.depthWriteEnabled = NO;
     depthReadState = [device newDepthStencilStateWithDescriptor:depthDescriptor];
     depthDescriptor.depthCompareFunction = MTLCompareFunctionAlways;
@@ -550,8 +554,10 @@ bool initializePipeline()
     stencilReflection[1] = [device newDepthStencilStateWithDescriptor:depthDescriptor];
     depthDescriptor.depthWriteEnabled = YES;
     stencilReflection[2] = [device newDepthStencilStateWithDescriptor:depthDescriptor];
+    depthDescriptor.depthCompareFunction = MTLCompareFunctionAlways;
+    stencilReflection[3] = [device newDepthStencilStateWithDescriptor:depthDescriptor];
     queue = [device newCommandQueue];
-    return depthState && depthReadState && overlayState && queue;
+    return depthState && depthReadState && depthWriteAlways && overlayState && queue;
 }
 
 bool prepareTextures(const PolymostMetalSurface &surface)
@@ -730,7 +736,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
                                 MTLTextureUsageRenderTarget, MTLStorageModePrivate);
 
     if (usesMirror && (!mirrorStencil || !stencilMask || !stencilReflection[0] ||
-                       !stencilReflection[1] || !stencilReflection[2]))
+                       !stencilReflection[1] || !stencilReflection[2] || !stencilReflection[3]))
     {
         static bool logged = false;
         if (!logged)
@@ -829,9 +835,16 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
             ++i;
             continue;
         }
-        const auto requiredDepth = inMirrorEncoder && draw.mirror == PolymostMetalMirror::Mask ? stencilMask :
-            inMirrorEncoder && draw.mirror == PolymostMetalMirror::Reflection ? stencilReflection[!draw.depthTest ? 0 : draw.depthWrite ? 2 : 1] :
-            !draw.depthTest ? overlayState : draw.depthWrite ? depthState : depthReadState;
+        // Polymost draws the room in visibility order with GL_ALWAYS and then
+        // depth-tests masked walls and sprites against the recorded room depth.
+        const bool compareDepth = draw.depthTest && !draw.depthAlways;
+        const bool writeDepth = draw.depthTest && draw.depthWrite;
+        auto requiredDepth = compareDepth ? (writeDepth ? depthState : depthReadState) :
+                                            (writeDepth ? depthWriteAlways : overlayState);
+        if (inMirrorEncoder && draw.mirror == PolymostMetalMirror::Mask)
+            requiredDepth = stencilMask;
+        else if (inMirrorEncoder && draw.mirror == PolymostMetalMirror::Reflection)
+            requiredDepth = stencilReflection[compareDepth ? (writeDepth ? 2 : 1) : (writeDepth ? 3 : 0)];
         size_t end = i + 1;
         size_t verticesInGroup = draw.count;
         if (batch)
@@ -842,6 +855,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
                     draw.mirror != next.mirror ||
                     draw.blend != next.blend || (draw.blend && !(draw.blendFactors == next.blendFactors)) ||
                     draw.depthTest != next.depthTest || draw.depthWrite != next.depthWrite ||
+                    draw.depthAlways != next.depthAlways ||
                     std::memcmp(&next.viewport, &draw.viewport, sizeof(draw.viewport)) != 0)
                     break;
                 verticesInGroup += next.count;
@@ -1266,7 +1280,8 @@ void polymostMetalSubmitFan(const float *xyzuv, int count, const float *modelVie
                              material, metalViewport,
                              capture.phase == PolymostMetalPass::Sprites && !surface.depthTest ?
                                  PolymostMetalPass::Overlay : capture.phase,
-                             surface.depthTest, surface.depthWrite, surface.blend, colorWrite, currentBlend, capture.mirror});
+                             surface.depthTest, surface.depthWrite, surface.blend, colorWrite, currentBlend, capture.mirror,
+                             surface.depthAlways});
 }
 
 void polymostMetalSetBlendFactors(unsigned source, unsigned destination)

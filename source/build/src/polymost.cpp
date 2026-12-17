@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-10.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-10, 2026-12-17.
 
 /**************************************************************************************************
 "POLYMOST" code originally written by Ken Silverman
@@ -928,7 +928,11 @@ void polymost_initdrawpoly(void)
 
 #if defined(__APPLE__) && defined(__aarch64__)
     appleStreamUpload = AppleStreamUpload::Default;
-    if (const char *upload = metalBackendActive() ? "client" : Bgetenv("ION_GL_STREAM"); !persistentStreamBuffer && upload &&
+    // GL4ES may defer the draw while Polymost is already reusing its CPU vertices.
+    // Upload each draw on ANGLE. Native Metal reads the CPU vertices synchronously.
+    const char *upload = g_metalBackend == MetalBackendMode::Full ? "replace" :
+                         metalBackendActive() ? "client" : Bgetenv("ION_GL_STREAM");
+    if (!persistentStreamBuffer && upload &&
         glinfo.version && !Bstrncmp(glinfo.version, "2.1", 3))
     {
         if (!Bstrcmp(upload, "replace"))
@@ -957,10 +961,6 @@ void polymost_initdrawpoly(void)
     if (metalBackendActive() && appleStreamUpload == AppleStreamUpload::Client)
     {
         drawpolyVerts = defaultDrawpolyVertsArray;
-        // Initialize the VBO used by ANGLE overlays before GL4ES captures
-        // vertex pointers. The 3D client stream does not use this storage.
-        buildgl_bindBuffer(GL_ARRAY_BUFFER, drawpolyVertsID);
-        glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 5 * 8, nullptr, GL_STREAM_DRAW);
         buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
         return;
     }
@@ -3611,6 +3611,7 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
                     pc[0], pc[1], pc[2], pc[3], alphaCut,
                     bool(glIsEnabled(GL_DEPTH_TEST)), bool(writeDepth), bool(glIsEnabled(GL_BLEND)), !depthOnly,
                     skyzbufferhack && !skyzbufferhack_pass && bool(glIsEnabled(GL_DEPTH_CLAMP)),
+                    inthash_find(&gl.state[0], GL_DEPTH_FUNC) == GL_ALWAYS,
                 };
                 polymostMetalSubmitFan(drawpolyVerts, drawpolyVertsCnt, modelView, projection,
                                        polymost1RotMatrix, viewport, surface);
@@ -9309,18 +9310,6 @@ void polymost_dorotatesprite(int32_t sx, int32_t sy, int32_t z, int16_t a, int16
     buildgl_outputDebugMessage(3, "polymost_dorotatesprite(sx:%d, sy:%d, z:%d, a:%hd, picnum:%hd, dashade:%hhd, dapalnum:%hhu, dastat:%d, daalpha:%hhu, dablend:%hhu, cx1:%d, cy1:%d, cx2:%d, cy2:%d, uniqid:%d)",
                                   sx, sy, z, a, picnum, dashade, dapalnum, dastat, daalpha, dablend, cx1, cy1, cx2, cy2, uniqid);
 
-#if defined(EDUKE32_METAL_BACKEND) && defined(__APPLE__) && defined(__aarch64__)
-    // GL4ES can defer client-array draws past the next reuse of this scratch
-    // vertex array. Give each ANGLE-backed 2D draw its own uploaded data.
-    const bool uploadOverlayVertices = g_metalBackend == MetalBackendMode::Full &&
-                                       appleStreamUpload == AppleStreamUpload::Client;
-    if (uploadOverlayVertices)
-    {
-        appleStreamUpload = AppleStreamUpload::Replace;
-        polymost_resetVertexPointers();
-    }
-#endif
-
     buildgl_setViewport(0,0,xdim,ydim);
     glMatrixMode(GL_PROJECTION);
     glPushMatrix();
@@ -9592,13 +9581,6 @@ void polymost_dorotatesprite(int32_t sx, int32_t sy, int32_t z, int16_t a, int16
 
     polymost_identityrotmat();
 
-#if defined(EDUKE32_METAL_BACKEND) && defined(__APPLE__) && defined(__aarch64__)
-    if (uploadOverlayVertices)
-    {
-        appleStreamUpload = AppleStreamUpload::Client;
-        polymost_resetVertexPointers();
-    }
-#endif
 }
 
 static float trapextx[2];

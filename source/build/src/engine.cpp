@@ -9960,6 +9960,15 @@ static inline int comparetsprites(int const k, int const l)
     return 0;
 }
 
+#ifdef USE_OPENGL
+static uint8_t wallSpriteLayers[MAXSPRITESONSCREEN];
+
+int renderWallSpriteLayer(int index)
+{
+    return (unsigned) index < MAXSPRITESONSCREEN ? wallSpriteLayers[index] : 0;
+}
+#endif
+
 static void sortsprites(int const start, int const end)
 {
     if (start >= end)
@@ -10028,6 +10037,29 @@ static void sortsprites(int const start, int const end)
                         spritesxyz[k] = spritesxyz[l];
                         spritesxyz[l] = tv3;
                     }
+#ifdef USE_OPENGL
+            // Render coincident wall decorations in the same back-to-front order as Classic.
+            if (videoGetRenderMode() != REND_CLASSIC)
+            {
+                for (int k = i; k + 1 < j; ++k)
+                {
+                    const auto *const ornament = tspriteptr[k];
+                    if ((ornament->cstat & CSTAT_SPRITE_ALIGNMENT) != CSTAT_SPRITE_ALIGNMENT_WALL)
+                        continue;
+
+                    int layer = 0;
+                    for (int l = k + 1; l < j; ++l)
+                    {
+                        const auto *const behind = tspriteptr[l];
+                        layer += (behind->cstat & CSTAT_SPRITE_ALIGNMENT) == CSTAT_SPRITE_ALIGNMENT_WALL &&
+                                 behind->sectnum == ornament->sectnum && behind->ang == ornament->ang &&
+                                 behind->x == ornament->x && behind->y == ornament->y;
+                    }
+                    // Limit the depth separation to a few map units even for large stacks.
+                    wallSpriteLayers[k] = min(layer, 8);
+                }
+            }
+#endif
         }
 
         i = j;
@@ -10307,6 +10339,10 @@ killsprite:
         spritesxyz[i].y = yp;
     }
 
+#ifdef USE_OPENGL
+    if (videoGetRenderMode() != REND_CLASSIC)
+        Bmemset(wallSpriteLayers, 0, numSprites * sizeof(wallSpriteLayers[0]));
+#endif
     sortsprites(0, spritesortcnt);
     sortsprites(spritesortcnt, numSprites);
 

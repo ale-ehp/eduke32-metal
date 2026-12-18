@@ -6,6 +6,10 @@ The engine and bundled port checks used **0.1.15**, based on EDuke32 r10673-0baa
 
 Each of the 12 entries in the gameplay and DOSBox tables had one completed movement pass of roughly 63–88 seconds after level entry. The recorded passes include walking, turns, and a return to the menu where available. Measurements were visual and windowed. Some isolated runs used invulnerability or no enemies to avoid respawns. The coverage is limited to the routes shown.
 
+### 0.1.17 Aftershock wall sprites
+
+The layered billboard in *Five Finger Discount* was checked from two camera positions in native Metal Polymost and Polymer (ANGLE Metal). Both renderers kept the artwork visible over its backing without flicker. The indexed voxel freight-lift switch in *Cultural Divide* was also rechecked in native Metal Polymost.
+
 ### 0.1.16 Ion Fury and Aftershock
 
 | Campaign | Levels | Coverage |

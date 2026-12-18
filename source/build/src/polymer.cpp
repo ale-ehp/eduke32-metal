@@ -4454,9 +4454,10 @@ void                polymer_updatesprite(int32_t snum)
         }
     }
 
+    const int wallLayer = alignmask == CSTAT_SPRITE_ALIGNMENT_WALL ? renderWallSpriteLayer(snum) : 0;
     if ((tspr->cstat & CSTAT_SPRITE_ALIGNMENT) && searchit != 2)
     {
-        uint32_t const changed = XXH3_64bits((uint8_t *) tspr, offsetof(spritetype, owner));
+        uint32_t const changed = XXH3_64bits_withSeed(tspr, offsetof(spritetype, owner), wallLayer);
 
         if (changed == s->hash)
             return;
@@ -4592,14 +4593,15 @@ void                polymer_updatesprite(int32_t snum)
 
                     ang = fix16_to_float(((ang16 + F16(1024)) & 0x7FFFFFF)) * (360.f / 2048.f);
 
-                    // Give coplanar wall sprites a one-unit gap from their wall on ANGLE.
+                    // Separate coplanar layers from the wall and from each other on ANGLE.
                     if (metalBackendActive())
                     {
                         const float length = hypotf(float(dx), float(dy));
                         if (length > 0.f)
                         {
-                            spos[0] += float(dx) / length;
-                            spos[2] += float(dy) / length;
+                            const float gap = 1.f + wallLayer;
+                            spos[0] += float(dx) * gap / length;
+                            spos[2] += float(dy) * gap / length;
                         }
                     }
                 }

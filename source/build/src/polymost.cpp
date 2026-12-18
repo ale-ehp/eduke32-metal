@@ -8623,6 +8623,9 @@ void polymost_drawsprite(int32_t snum)
 
                     vec0 = { (float)((pos.x - globalposx) - (extent.x * f)) * TSPR_OFFSET_FACTOR2 - fsin.x,
                              (float)((pos.y - globalposy) - (extent.y * f)) * TSPR_OFFSET_FACTOR2 - fsin.y };
+                    const float layer = renderWallSpriteLayer(snum);
+                    vec0.x -= fsin.y * layer;
+                    vec0.y += fsin.x * layer;
                 }
             }
 

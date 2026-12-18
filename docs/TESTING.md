@@ -6,6 +6,10 @@ The engine and bundled port checks used **0.1.15**, based on EDuke32 r10673-0baa
 
 Each of the 12 entries in the gameplay and DOSBox tables had one completed movement pass of roughly 63–88 seconds after level entry. The recorded passes include walking, turns, and a return to the menu where available. Measurements were visual and windowed. Some isolated runs used invulnerability or no enemies to avoid respawns. The coverage is limited to the routes shown.
 
+### 0.1.18 Shadow Warrior Polymer
+
+Repeated in-game switches between Polymost, Polymer, and Classic in *Seppuku Station*. Enabled Polymer from the Screen Menu in *Zilla Construction* and started *Master Leep's Temple* using a profile with Polymer enabled. Checked mouse look and firing from a new profile with the mouse sensitivity setting omitted. These tests used Shadow Warrior Shareware 1.2 on an M4 Pro.
+
 ### 0.1.17 Aftershock wall sprites
 
 The layered billboard in *Five Finger Discount* was checked from two camera positions in native Metal Polymost and Polymer (ANGLE Metal). Both renderers kept the artwork visible over its backing without flicker. The indexed voxel freight-lift switch in *Cultural Divide* was also rechecked in native Metal Polymost.

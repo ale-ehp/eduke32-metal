@@ -214,6 +214,7 @@ typedef enum
     btn_darts,
     btn_autoswitch,
     btn_interpolate_so,
+    btn_videopolymer,
     btn_max
 } BTNType;
 

@@ -26,6 +26,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "build.h"
 #include "baselayer.h"
 #include "osd.h"
+#include "metal_backend.h"
 
 #include "settings.h"
 #include "mytypes.h"
@@ -558,7 +559,7 @@ void CONFIG_SetupMouse(void)
     int32_t i;
     char str[80];
     char temp[80];
-    int32_t function, scale;
+    int32_t sensitivity, scale;
 
     if (scripthandle < 0) return;
 
@@ -582,9 +583,8 @@ void CONFIG_SetupMouse(void)
         MouseAnalogScale[i] = scale;
     }
 
-    // 0 to 65536
-    SCRIPT_GetNumber(scripthandle, "Controls","MouseSensitivity",&function);
-    gs.MouseSpeed = function;
+    if (SCRIPT_GetNumber(scripthandle, "Controls", "MouseSensitivity", &sensitivity) == 0 && sensitivity >= 0)
+        gs.MouseSpeed = sensitivity;
 
     for (i=0; i<MAXMOUSEBUTTONS; i++)
     {
@@ -702,6 +702,14 @@ int32_t CONFIG_ReadSetup(void)
     SCRIPT_GetNumber(scripthandle, "Screen Setup", "ScreenHeight",&ud_setup.ScreenHeight);
     SCRIPT_GetNumber(scripthandle, "Screen Setup", "ScreenBPP", &ud_setup.ScreenBPP);
     if (ud_setup.ScreenBPP < 8) ud_setup.ScreenBPP = 8;
+#if defined(EDUKE32_METAL_BACKEND) && defined(POLYMER)
+    if (metalBackendActive())
+    {
+        int32_t polymer = 0;
+        SCRIPT_GetNumber(scripthandle, "Screen Setup", "Polymer", &polymer);
+        glrendmode = polymer == 1 ? REND_POLYMER : REND_POLYMOST;
+    }
+#endif
 
     SCRIPT_GetNumber(scripthandle, "Screen Setup", "MaxRefreshFreq", (int32_t *)&maxrefreshfreq);
 
@@ -799,6 +807,10 @@ void CONFIG_WriteSetup(void)
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenHeight",ud_setup.ScreenHeight,FALSE,FALSE);
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenMode",ud_setup.ScreenMode,FALSE,FALSE);
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenBPP",ud_setup.ScreenBPP,FALSE,FALSE);
+#if defined(EDUKE32_METAL_BACKEND) && defined(POLYMER)
+    if (metalBackendActive())
+        SCRIPT_PutNumber(scripthandle, "Screen Setup", "Polymer", glrendmode == REND_POLYMER, FALSE, FALSE);
+#endif
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "MaxRefreshFreq",maxrefreshfreq,FALSE,FALSE);
 
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "GLTextureMode",gltexfiltermode,FALSE,FALSE);

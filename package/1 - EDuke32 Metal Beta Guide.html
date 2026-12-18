@@ -47,7 +47,7 @@ select { font: inherit; max-inline-size: 100%; }
 <section id="renderers" aria-labelledby="renderers-heading">
 <h2 id="renderers-heading">Choosing a renderer</h2>
 <p dir="ltr"><strong>Shadow Warrior</strong> · <kbd>⌥ Option</kbd> → <strong>Choose Game</strong> → <code>SW.GRP</code><br>
-<strong>VoidSW</strong> · <strong>Options → Screen Menu → Colour</strong> · Classic (8-bit) / Polymost (ANGLE Metal)</p>
+<strong>VoidSW</strong> · <strong>Options → Screen Menu</strong> · Set <strong>Colour</strong> to 32-bit, enable <strong>Polymer</strong>, and choose <strong>Apply Settings</strong>.</p>
 <p dir="ltr"><strong>EDuke32</strong> · <strong>Setup</strong> / <strong>Renderer</strong> · <kbd>U</kbd></p>
 <div class="renderer-list">
   <article aria-labelledby="classic-label">
@@ -71,7 +71,7 @@ select { font: inherit; max-inline-size: 100%; }
 </section>
 <section id="video" aria-labelledby="video-heading">
 <h2 id="video-heading">Fullscreen resolution</h2>
-<p id="video-desktop">In beta 0.1.17, fullscreen uses the macOS desktop’s logical resolution, for example 1470×956. Retina/HiDPI is disabled in this version.</p>
+<p id="video-desktop">In beta 0.1.18, fullscreen uses the macOS desktop’s logical resolution, for example 1470×956. Retina/HiDPI is disabled in this version.</p>
 <p id="video-window">To choose another size, turn off “Fullscreen” in the startup Setup window and select the window resolution under “Video mode”. Choose the graphics renderer under “Renderer” in the startup Setup window.</p>
 <p id="video-uhd">“16:9 4K UHD” in the game’s video menu renders the scene internally at 3840×2160 and resizes it for display.</p>
 </section>
@@ -354,229 +354,229 @@ const languages = [
 const videoTranslations = new Map([
   ["zh-Hans", [
     "全屏分辨率",
-    "在 0.1.17 测试版中，全屏使用 macOS 桌面的逻辑分辨率，例如 1470×956。此版本已停用 Retina/HiDPI。",
+    "在 0.1.18 测试版中，全屏使用 macOS 桌面的逻辑分辨率，例如 1470×956。此版本已停用 Retina/HiDPI。",
     "如需选择其他尺寸，请在启动设置中取消勾选“Fullscreen”（全屏），再在“Video mode”（视频模式）中选择窗口分辨率。在启动设置窗口的“Renderer”（渲染器）中选择图形渲染器。",
     "游戏视频菜单中的“16:9 4K UHD”以 3840×2160 在内部渲染场景，再缩放到显示区域。"
   ]],
   ["hi", [
     "पूर्ण स्क्रीन का रिज़ॉल्यूशन",
-    "बीटा 0.1.17 में पूर्ण स्क्रीन macOS डेस्कटॉप का लॉजिकल रिज़ॉल्यूशन इस्तेमाल करती है, जैसे 1470×956। इस संस्करण में Retina/HiDPI बंद है।",
+    "बीटा 0.1.18 में पूर्ण स्क्रीन macOS डेस्कटॉप का लॉजिकल रिज़ॉल्यूशन इस्तेमाल करती है, जैसे 1470×956। इस संस्करण में Retina/HiDPI बंद है।",
     "दूसरा आकार चुनने के लिए स्टार्टअप सेटअप में “Fullscreen” (पूर्ण स्क्रीन) हटाएँ और “Video mode” (वीडियो मोड) में विंडो का रिज़ॉल्यूशन चुनें। स्टार्टअप सेटअप में “Renderer” (रेंडरर) से ग्राफ़िक्स रेंडरर चुनें।",
     "गेम के वीडियो मेनू का “16:9 4K UHD” विकल्प दृश्य को अंदरूनी तौर पर 3840×2160 में रेंडर करता है और फिर उसे प्रदर्शन क्षेत्र के आकार में ढालता है।"
   ]],
   ["es", [
     "Resolución a pantalla completa",
-    "En la beta 0.1.17, la pantalla completa usa la resolución lógica del escritorio de macOS, por ejemplo, 1470×956. Retina/HiDPI está desactivado en esta versión.",
+    "En la beta 0.1.18, la pantalla completa usa la resolución lógica del escritorio de macOS, por ejemplo, 1470×956. Retina/HiDPI está desactivado en esta versión.",
     "Para elegir otro tamaño, desmarca «Fullscreen» (pantalla completa) en la configuración de inicio y elige una resolución de ventana en «Video mode» (modo de vídeo). Elige el motor gráfico en «Renderer» (renderizador) en la configuración de inicio.",
     "La opción «16:9 4K UHD» del menú de vídeo del juego renderiza la escena internamente a 3840×2160 y la escala para mostrarla."
   ]],
   ["ar", [
     "دقة ملء الشاشة",
-    "في الإصدار التجريبي 0.1.17، يستخدم ملء الشاشة الدقة المنطقية لسطح مكتب macOS، مثل 1470×956. وضع Retina/HiDPI معطّل في هذا الإصدار.",
+    "في الإصدار التجريبي 0.1.18، يستخدم ملء الشاشة الدقة المنطقية لسطح مكتب macOS، مثل 1470×956. وضع Retina/HiDPI معطّل في هذا الإصدار.",
     "لاختيار حجم آخر، ألغِ تحديد «Fullscreen» (ملء الشاشة) في نافذة الإعداد عند بدء التشغيل، ثم اختر دقة النافذة من «Video mode» (وضع الفيديو). اختر محرّك الرسوم من «Renderer» (محرّك التصيير) في نافذة الإعداد عند بدء التشغيل.",
     "يعرض خيار «16:9 4K UHD» في قائمة الفيديو داخل اللعبة المشهد داخليًا بدقة 3840×2160، ثم يغيّر حجمه ليناسب مساحة العرض."
   ]],
   ["fr", [
     "Résolution en plein écran",
-    "Dans la bêta 0.1.17, le plein écran utilise la résolution logique du bureau de macOS, par exemple 1470×956. Retina/HiDPI est désactivé dans cette version.",
+    "Dans la bêta 0.1.18, le plein écran utilise la résolution logique du bureau de macOS, par exemple 1470×956. Retina/HiDPI est désactivé dans cette version.",
     "Pour choisir d’autres dimensions, décochez « Fullscreen » (plein écran) dans la configuration de démarrage, puis choisissez la résolution de la fenêtre dans « Video mode » (mode vidéo). Choisissez le moteur de rendu dans « Renderer » (moteur de rendu) dans la configuration de démarrage.",
     "L’option « 16:9 4K UHD » du menu vidéo du jeu calcule l’image à 3840×2160 en interne et la redimensionne pour l’affichage."
   ]],
   ["bn", [
     "পূর্ণস্ক্রিনের রেজোলিউশন",
-    "বিটা 0.1.17-এ পূর্ণস্ক্রিন macOS ডেস্কটপের লজিক্যাল রেজোলিউশন ব্যবহার করে, যেমন 1470×956। এই সংস্করণে Retina/HiDPI বন্ধ।",
+    "বিটা 0.1.18-এ পূর্ণস্ক্রিন macOS ডেস্কটপের লজিক্যাল রেজোলিউশন ব্যবহার করে, যেমন 1470×956। এই সংস্করণে Retina/HiDPI বন্ধ।",
     "অন্য মাপ বেছে নিতে শুরুর সেটআপে “Fullscreen” (পূর্ণস্ক্রিন) থেকে টিক সরিয়ে “Video mode” (ভিডিও মোড) থেকে উইন্ডোর রেজোলিউশন বেছে নিন। শুরুর সেটআপে “Renderer” (রেন্ডারার) থেকে গ্রাফিক্স রেন্ডারার বেছে নিন।",
     "গেমের ভিডিও মেনুতে “16:9 4K UHD” দৃশ্যটি অভ্যন্তরীণভাবে 3840×2160-এ রেন্ডার করে, তারপর দেখানোর এলাকার মাপে এনে প্রদর্শন করে।"
   ]],
   ["pt-BR", [
     "Resolução em tela cheia",
-    "Na versão beta 0.1.17, a tela cheia usa a resolução lógica da área de trabalho do macOS, por exemplo, 1470×956. Retina/HiDPI está desativado nesta versão.",
+    "Na versão beta 0.1.18, a tela cheia usa a resolução lógica da área de trabalho do macOS, por exemplo, 1470×956. Retina/HiDPI está desativado nesta versão.",
     "Para escolher outro tamanho, desmarque “Fullscreen” (tela cheia) na configuração inicial e escolha a resolução da janela em “Video mode” (modo de vídeo). Escolha o renderizador gráfico em “Renderer” (renderizador) na configuração inicial.",
     "A opção “16:9 4K UHD” do menu de vídeo do jogo renderiza a cena internamente a 3840×2160 e a redimensiona para a exibição."
   ]],
   ["ru", [
     "Разрешение в полноэкранном режиме",
-    "В бета-версии 0.1.17 полноэкранный режим использует логическое разрешение рабочего стола macOS, например 1470×956. Режим Retina/HiDPI в этой версии отключён.",
+    "В бета-версии 0.1.18 полноэкранный режим использует логическое разрешение рабочего стола macOS, например 1470×956. Режим Retina/HiDPI в этой версии отключён.",
     "Чтобы выбрать другой размер, снимите флажок «Fullscreen» (полноэкранный режим) в окне запуска и выберите разрешение окна в списке «Video mode» (видеорежим). Выберите графический движок в списке «Renderer» (отрисовка) в окне запуска.",
     "Режим «16:9 4K UHD» в меню видео игры отрисовывает сцену во внутреннем разрешении 3840×2160 и масштабирует изображение для вывода на экран."
   ]],
   ["ur", [
     "فل اسکرین ریزولوشن",
-    "بیٹا 0.1.17 میں فل اسکرین macOS ڈیسک ٹاپ کی منطقی ریزولوشن استعمال کرتی ہے، مثلاً 1470×956۔ اس ورژن میں Retina/HiDPI بند ہے۔",
+    "بیٹا 0.1.18 میں فل اسکرین macOS ڈیسک ٹاپ کی منطقی ریزولوشن استعمال کرتی ہے، مثلاً 1470×956۔ اس ورژن میں Retina/HiDPI بند ہے۔",
     "دوسرا سائز منتخب کرنے کے لیے ابتدائی سیٹ اپ میں «Fullscreen» (فل اسکرین) کو غیر منتخب کریں اور «Video mode» (ویڈیو موڈ) سے ونڈو کی ریزولوشن چنیں۔ ابتدائی سیٹ اپ میں «Renderer» (رینڈرر) سے گرافکس رینڈرر منتخب کریں۔",
     "گیم کے ویڈیو مینو میں «16:9 4K UHD» منظر کو اندرونی طور پر 3840×2160 میں رینڈر کرتا ہے اور پھر دکھانے کی جگہ کے مطابق اس کا سائز بدلتا ہے۔"
   ]],
   ["id", [
     "Resolusi layar penuh",
-    "Pada versi beta 0.1.17, layar penuh menggunakan resolusi logis desktop macOS, misalnya 1470×956. Retina/HiDPI dinonaktifkan pada versi ini.",
+    "Pada versi beta 0.1.18, layar penuh menggunakan resolusi logis desktop macOS, misalnya 1470×956. Retina/HiDPI dinonaktifkan pada versi ini.",
     "Untuk memilih ukuran lain, hapus centang “Fullscreen” (layar penuh) pada pengaturan awal, lalu pilih resolusi jendela di “Video mode” (mode video). Pilih perender grafis di “Renderer” (perender) pada pengaturan awal.",
     "Opsi “16:9 4K UHD” di menu video gim merender adegan secara internal pada 3840×2160, lalu menyesuaikan ukurannya untuk ditampilkan."
   ]],
   ["de", [
     "Vollbildauflösung",
-    "In Beta 0.1.17 verwendet der Vollbildmodus die logische Auflösung des macOS-Schreibtischs, beispielsweise 1470×956. Retina/HiDPI ist in dieser Version deaktiviert.",
+    "In Beta 0.1.18 verwendet der Vollbildmodus die logische Auflösung des macOS-Schreibtischs, beispielsweise 1470×956. Retina/HiDPI ist in dieser Version deaktiviert.",
     "Entferne für eine andere Größe im Startdialog das Häkchen bei „Fullscreen“ (Vollbild) und wähle unter „Video mode“ (Videomodus) eine Fensterauflösung. Wähle den Grafikrenderer im Startdialog unter „Renderer“.",
     "Die Option „16:9 4K UHD“ im Videomenü des Spiels rendert die Szene intern mit 3840×2160 und skaliert das Bild anschließend für die Ausgabe."
   ]],
   ["ja", [
     "フルスクリーンの解像度",
-    "ベータ 0.1.17 のフルスクリーン表示では、1470×956 など、macOS のデスクトップの論理解像度を使用します。このバージョンでは Retina/HiDPI は無効です。",
+    "ベータ 0.1.18 のフルスクリーン表示では、1470×956 など、macOS のデスクトップの論理解像度を使用します。このバージョンでは Retina/HiDPI は無効です。",
     "別のサイズを選ぶには、起動時の設定で「Fullscreen」（フルスクリーン）のチェックを外して、「Video mode」（ビデオモード）でウインドウの解像度を選びます。起動時の設定画面の「Renderer」（レンダラー）で描画方式を選びます。",
     "ゲーム内のビデオメニューで「16:9 4K UHD」を選ぶと、シーンを内部で 3840×2160 で描画し、表示領域に合わせて拡大・縮小します。"
   ]],
   ["it", [
     "Risoluzione a schermo intero",
-    "Nella beta 0.1.17 lo schermo intero usa la risoluzione logica del desktop macOS, per esempio 1470×956. Retina/HiDPI è disattivata in questa versione.",
+    "Nella beta 0.1.18 lo schermo intero usa la risoluzione logica del desktop macOS, per esempio 1470×956. Retina/HiDPI è disattivata in questa versione.",
     "Per scegliere altre dimensioni, togli la spunta a «Fullscreen» (schermo intero) nella finestra di Setup e scegli la risoluzione della finestra in «Video mode» (modalità video). Scegli il renderer grafico alla voce «Renderer» nella finestra di Setup.",
     "L’opzione «16:9 4K UHD» nel menu video del gioco disegna la scena internamente a 3840×2160 e la ridimensiona per visualizzarla."
   ]],
   ["zh-Hant", [
     "全螢幕解析度",
-    "在 0.1.17 測試版中，全螢幕使用 macOS 桌面的邏輯解析度，例如 1470×956。此版本已停用 Retina/HiDPI。",
+    "在 0.1.18 測試版中，全螢幕使用 macOS 桌面的邏輯解析度，例如 1470×956。此版本已停用 Retina/HiDPI。",
     "若要選擇其他尺寸，請在啟動設定中取消勾選「Fullscreen」（全螢幕），再於「Video mode」（視訊模式）選擇視窗解析度。在啟動設定視窗的「Renderer」（渲染器）中選擇圖形渲染器。",
     "遊戲視訊選單中的「16:9 4K UHD」會以 3840×2160 在內部渲染場景，再縮放到顯示區域。"
   ]],
   ["ko", [
     "전체 화면 해상도",
-    "베타 0.1.17의 전체 화면 모드는 1470×956과 같은 macOS 데스크탑의 논리 해상도를 사용합니다. 이 버전에서는 Retina/HiDPI가 꺼져 있습니다.",
+    "베타 0.1.18의 전체 화면 모드는 1470×956과 같은 macOS 데스크탑의 논리 해상도를 사용합니다. 이 버전에서는 Retina/HiDPI가 꺼져 있습니다.",
     "다른 크기를 선택하려면 시작 설정에서 ‘Fullscreen’(전체 화면)을 해제하고 ‘Video mode’(비디오 모드)에서 창 해상도를 선택하세요. 시작 설정의 ‘Renderer’(렌더러)에서 그래픽 렌더러를 선택하세요.",
     "게임의 비디오 메뉴에 있는 ‘16:9 4K UHD’ 옵션은 장면을 내부적으로 3840×2160으로 렌더링한 다음 표시 영역에 맞게 크기를 조정합니다."
   ]],
   ["nl", [
     "Resolutie op volledig scherm",
-    "In bèta 0.1.17 gebruikt de schermvullende weergave de logische resolutie van het macOS-bureaublad, bijvoorbeeld 1470×956. Retina/HiDPI is in deze versie uitgeschakeld.",
+    "In bèta 0.1.18 gebruikt de schermvullende weergave de logische resolutie van het macOS-bureaublad, bijvoorbeeld 1470×956. Retina/HiDPI is in deze versie uitgeschakeld.",
     "Voor een ander formaat schakel je ‘Fullscreen’ (volledig scherm) uit in de opstartconfiguratie en kies je de vensterresolutie onder ‘Video mode’ (videomodus). Kies de grafische renderer onder ‘Renderer’ in de opstartconfiguratie.",
     "Met ‘16:9 4K UHD’ in het videomenu van het spel wordt de scène intern gerenderd op 3840×2160 en daarna op maat gemaakt voor de weergave."
   ]],
   ["tr", [
     "Tam ekran çözünürlüğü",
-    "0.1.17 beta sürümünde tam ekran, macOS masaüstünün 1470×956 gibi mantıksal çözünürlüğünü kullanır. Bu sürümde Retina/HiDPI devre dışıdır.",
+    "0.1.18 beta sürümünde tam ekran, macOS masaüstünün 1470×956 gibi mantıksal çözünürlüğünü kullanır. Bu sürümde Retina/HiDPI devre dışıdır.",
     "Başka bir boyut seçmek için başlangıç ayarlarında “Fullscreen” (tam ekran) işaretini kaldırıp “Video mode” (video modu) altında pencere çözünürlüğünü seçin. Başlangıç ayarlarında “Renderer” (görüntü işleyici) altında grafik işleyicisini seçin.",
     "Oyunun video menüsündeki “16:9 4K UHD”, sahneyi dahili olarak 3840×2160 çözünürlükte işler ve görüntüyü gösterim için ölçeklendirir."
   ]],
   ["uk", [
     "Роздільна здатність у повноекранному режимі",
-    "У бета-версії 0.1.17 повноекранний режим використовує логічну роздільну здатність робочого столу macOS, наприклад 1470×956. Retina/HiDPI у цій версії вимкнено.",
+    "У бета-версії 0.1.18 повноекранний режим використовує логічну роздільну здатність робочого столу macOS, наприклад 1470×956. Retina/HiDPI у цій версії вимкнено.",
     "Щоб вибрати інший розмір, зніміть позначку «Fullscreen» (повноекранний режим) у вікні початкових налаштувань і виберіть роздільну здатність вікна в меню «Video mode» (відеорежим). Виберіть графічний рушій у полі «Renderer» (відтворення) у вікні початкових налаштувань.",
     "Пункт «16:9 4K UHD» у меню відео гри відтворює сцену у внутрішній роздільній здатності 3840×2160, а потім масштабує зображення для показу."
   ]],
   ["pl", [
     "Rozdzielczość pełnoekranowa",
-    "W wersji beta 0.1.17 tryb pełnoekranowy używa logicznej rozdzielczości biurka macOS, na przykład 1470×956. Retina/HiDPI jest w tej wersji wyłączone.",
+    "W wersji beta 0.1.18 tryb pełnoekranowy używa logicznej rozdzielczości biurka macOS, na przykład 1470×956. Retina/HiDPI jest w tej wersji wyłączone.",
     "Aby wybrać inny rozmiar, odznacz „Fullscreen” (pełny ekran) w ustawieniach startowych i wybierz rozdzielczość okna w polu „Video mode” (tryb wideo). W ustawieniach startowych wybierz silnik renderowania w polu „Renderer”.",
     "Opcja „16:9 4K UHD” w menu wideo gry renderuje scenę wewnętrznie w rozdzielczości 3840×2160, a następnie skaluje obraz do wyświetlenia."
   ]],
   ["he", [
     "רזולוציה במסך מלא",
-    "בגרסת בטא 0.1.17, מצב מסך מלא משתמש ברזולוציה הלוגית של מכתבת macOS, למשל 1470×956. Retina/HiDPI מושבת בגרסה זו.",
+    "בגרסת בטא 0.1.18, מצב מסך מלא משתמש ברזולוציה הלוגית של מכתבת macOS, למשל 1470×956. Retina/HiDPI מושבת בגרסה זו.",
     "כדי לבחור גודל אחר, בטלו את הסימון ליד ״Fullscreen״ (מסך מלא) בחלון ההגדרות בעת ההפעלה ובחרו רזולוציית חלון תחת ״Video mode״ (מצב וידאו). בחלון ההגדרות בעת ההפעלה, בחרו מנוע תצוגה תחת ״Renderer״ (מנוע תצוגה).",
     "האפשרות ״16:9 4K UHD״ בתפריט הווידאו של המשחק מעבדת את הסצנה פנימית ברזולוציה 3840×2160 ואז משנה את גודל התמונה לתצוגה."
   ]],
   ["sv", [
     "Upplösning i helskärm",
-    "I betaversion 0.1.17 används macOS-skrivbordets logiska upplösning i helskärm, till exempel 1470×956. Retina/HiDPI är avstängt i den här versionen.",
+    "I betaversion 0.1.18 används macOS-skrivbordets logiska upplösning i helskärm, till exempel 1470×956. Retina/HiDPI är avstängt i den här versionen.",
     "Om du vill välja en annan storlek avmarkerar du ”Fullscreen” (helskärm) i startinställningarna och väljer fönsterupplösning under ”Video mode” (videoläge). Välj grafikmotor under ”Renderer” (grafikmotor) i startinställningarna.",
     "Alternativet ”16:9 4K UHD” i spelets videomeny renderar scenen internt i 3840×2160 och skalar sedan bilden för visning."
   ]],
   ["vi", [
     "Độ phân giải toàn màn hình",
-    "Trong bản thử nghiệm 0.1.17, chế độ toàn màn hình dùng độ phân giải logic của màn hình nền macOS, chẳng hạn 1470×956. Retina/HiDPI bị tắt trong phiên bản này.",
+    "Trong bản thử nghiệm 0.1.18, chế độ toàn màn hình dùng độ phân giải logic của màn hình nền macOS, chẳng hạn 1470×956. Retina/HiDPI bị tắt trong phiên bản này.",
     "Để chọn kích thước khác, bỏ chọn “Fullscreen” (toàn màn hình) trong thiết lập khởi động, rồi chọn độ phân giải cửa sổ trong “Video mode” (chế độ video). Chọn bộ kết xuất đồ họa trong mục “Renderer” (bộ kết xuất) ở cửa sổ thiết lập khởi động.",
     "Tùy chọn “16:9 4K UHD” trong menu video của trò chơi kết xuất cảnh nội bộ ở 3840×2160, sau đó điều chỉnh kích thước để hiển thị."
   ]],
   ["th", [
     "ความละเอียดแบบเต็มหน้าจอ",
-    "ในรุ่นเบต้า 0.1.17 โหมดเต็มหน้าจอใช้ความละเอียดเชิงตรรกะของเดสก์ท็อป macOS เช่น 1470×956 รุ่นนี้ปิดใช้งาน Retina/HiDPI",
+    "ในรุ่นเบต้า 0.1.18 โหมดเต็มหน้าจอใช้ความละเอียดเชิงตรรกะของเดสก์ท็อป macOS เช่น 1470×956 รุ่นนี้ปิดใช้งาน Retina/HiDPI",
     "หากต้องการเลือกขนาดอื่น ให้ยกเลิกการเลือก “Fullscreen” (เต็มหน้าจอ) ในการตั้งค่าเริ่มต้น แล้วเลือกความละเอียดของหน้าต่างใน “Video mode” (โหมดวิดีโอ) เลือกตัวเรนเดอร์กราฟิกที่ “Renderer” (ตัวเรนเดอร์) ในหน้าต่างตั้งค่าเริ่มต้น",
     "ตัวเลือก “16:9 4K UHD” ในเมนูวิดีโอของเกมเรนเดอร์ฉากภายในที่ 3840×2160 แล้วปรับขนาดภาพเพื่อแสดงผล"
   ]],
   ["ca", [
     "Resolució a pantalla completa",
-    "A la beta 0.1.17, la pantalla completa utilitza la resolució lògica de l’escriptori del macOS, per exemple 1470×956. Retina/HiDPI està desactivat en aquesta versió.",
+    "A la beta 0.1.18, la pantalla completa utilitza la resolució lògica de l’escriptori del macOS, per exemple 1470×956. Retina/HiDPI està desactivat en aquesta versió.",
     "Per triar unes altres dimensions, desmarca «Fullscreen» (pantalla completa) a la configuració d’inici i tria la resolució de la finestra a «Video mode» (mode de vídeo). Tria el motor gràfic a «Renderer» (motor de renderització) a la configuració d’inici.",
     "L’opció «16:9 4K UHD» del menú de vídeo del joc renderitza l’escena internament a 3840×2160 i en redimensiona la imatge per mostrar-la."
   ]],
   ["cs", [
     "Rozlišení na celé obrazovce",
-    "V betaverzi 0.1.17 používá režim celé obrazovky logické rozlišení plochy macOS, například 1470×956. Režim Retina/HiDPI je v této verzi vypnutý.",
+    "V betaverzi 0.1.18 používá režim celé obrazovky logické rozlišení plochy macOS, například 1470×956. Režim Retina/HiDPI je v této verzi vypnutý.",
     "Chcete-li zvolit jinou velikost, v nastavení při spuštění zrušte zaškrtnutí „Fullscreen“ (celá obrazovka) a v nabídce „Video mode“ (režim zobrazení) vyberte rozlišení okna. V nastavení při spuštění vyberte grafický vykreslovač v nabídce „Renderer“ (vykreslovač).",
     "Volba „16:9 4K UHD“ v nabídce zobrazení hry vykresluje scénu interně v rozlišení 3840×2160 a následně obraz přizpůsobí velikosti výstupu."
   ]],
   ["da", [
     "Opløsning i fuld skærm",
-    "I beta 0.1.17 bruger fuldskærmstilstand macOS-skrivebordets logiske opløsning, f.eks. 1470×956. Retina/HiDPI er slået fra i denne version.",
+    "I beta 0.1.18 bruger fuldskærmstilstand macOS-skrivebordets logiske opløsning, f.eks. 1470×956. Retina/HiDPI er slået fra i denne version.",
     "Fjern markeringen ved »Fullscreen« (fuld skærm) i startindstillingerne, og vælg vinduets opløsning under »Video mode« (videotilstand), hvis du vil have en anden størrelse. Vælg grafikmotor under »Renderer« (grafikmotor) i startindstillingerne.",
     "Valget »16:9 4K UHD« i spillets videomenu gengiver scenen internt i 3840×2160 og skalerer billedet til visningen."
   ]],
   ["el", [
     "Ανάλυση πλήρους οθόνης",
-    "Στη δοκιμαστική έκδοση 0.1.17, η πλήρης οθόνη χρησιμοποιεί τη λογική ανάλυση της επιφάνειας εργασίας του macOS, π.χ. 1470×956. Το Retina/HiDPI είναι απενεργοποιημένο σε αυτή την έκδοση.",
+    "Στη δοκιμαστική έκδοση 0.1.18, η πλήρης οθόνη χρησιμοποιεί τη λογική ανάλυση της επιφάνειας εργασίας του macOS, π.χ. 1470×956. Το Retina/HiDPI είναι απενεργοποιημένο σε αυτή την έκδοση.",
     "Για άλλο μέγεθος, καταργήστε την επιλογή «Fullscreen» (πλήρης οθόνη) στις ρυθμίσεις εκκίνησης και επιλέξτε ανάλυση παραθύρου στο «Video mode» (λειτουργία βίντεο). Στις ρυθμίσεις εκκίνησης επιλέξτε τη μηχανή γραφικών στο «Renderer» (μηχανή απόδοσης).",
     "Η επιλογή «16:9 4K UHD» στο μενού βίντεο του παιχνιδιού αποδίδει τη σκηνή εσωτερικά σε 3840×2160 και προσαρμόζει το μέγεθος της εικόνας για προβολή."
   ]],
   ["fi", [
     "Koko näytön resoluutio",
-    "Beetaversiossa 0.1.17 koko näytön tila käyttää macOS:n työpöydän loogista resoluutiota, esimerkiksi 1470×956. Retina/HiDPI on poistettu käytöstä tässä versiossa.",
+    "Beetaversiossa 0.1.18 koko näytön tila käyttää macOS:n työpöydän loogista resoluutiota, esimerkiksi 1470×956. Retina/HiDPI on poistettu käytöstä tässä versiossa.",
     "Jos haluat valita toisen koon, poista käynnistysasetuksissa valinta kohdasta ”Fullscreen” (koko näyttö) ja valitse ikkunan resoluutio kohdassa ”Video mode” (näyttötila). Valitse grafiikan piirtojärjestelmä käynnistysasetusten kohdasta ”Renderer” (piirtojärjestelmä).",
     "Pelin videovalikon ”16:9 4K UHD” piirtää näkymän sisäisesti resoluutiolla 3840×2160 ja skaalaa kuvan näytettäväksi."
   ]],
   ["hr", [
     "Razlučivost preko cijelog zaslona",
-    "U beta verziji 0.1.17 prikaz preko cijelog zaslona koristi logičku razlučivost radne površine sustava macOS, primjerice 1470×956. Retina/HiDPI je isključen u ovoj verziji.",
+    "U beta verziji 0.1.18 prikaz preko cijelog zaslona koristi logičku razlučivost radne površine sustava macOS, primjerice 1470×956. Retina/HiDPI je isključen u ovoj verziji.",
     "Za drugu veličinu isključite opciju „Fullscreen” (cijeli zaslon) u postavkama pokretanja i odaberite razlučivost prozora u stavci „Video mode” (način prikaza). U postavkama pokretanja odaberite grafički iscrtavač u stavci „Renderer” (iscrtavač).",
     "Opcija „16:9 4K UHD” u izborniku prikaza igre iscrtava scenu interno pri 3840×2160, a zatim prilagođava veličinu slike za prikaz."
   ]],
   ["hu", [
     "Teljes képernyős felbontás",
-    "A 0.1.17-es bétában a teljes képernyős mód a macOS íróasztalának logikai felbontását használja, például 1470×956. A Retina/HiDPI ebben a verzióban ki van kapcsolva.",
+    "A 0.1.18-es bétában a teljes képernyős mód a macOS íróasztalának logikai felbontását használja, például 1470×956. A Retina/HiDPI ebben a verzióban ki van kapcsolva.",
     "Más mérethez törölje a „Fullscreen” (teljes képernyő) jelölést az indítási beállításoknál, és válassza ki az ablak felbontását a „Video mode” (videómód) listában. Az indítási beállításoknál a „Renderer” (megjelenítő) mezőben válasszon grafikus megjelenítőt.",
     "A játék videómenüjében a „16:9 4K UHD” beállítás belsőleg 3840×2160-as felbontásban rajzolja ki a jelenetet, majd átméretezi a képet a megjelenítéshez."
   ]],
   ["ms", [
     "Resolusi skrin penuh",
-    "Dalam beta 0.1.17, skrin penuh menggunakan resolusi logik desktop macOS, contohnya 1470×956. Retina/HiDPI dinyahdayakan dalam versi ini.",
+    "Dalam beta 0.1.18, skrin penuh menggunakan resolusi logik desktop macOS, contohnya 1470×956. Retina/HiDPI dinyahdayakan dalam versi ini.",
     "Untuk memilih saiz lain, kosongkan tanda “Fullscreen” (skrin penuh) dalam persediaan permulaan dan pilih resolusi tetingkap dalam “Video mode” (mod video). Pilih perender grafik di “Renderer” (perender) dalam persediaan permulaan.",
     "Pilihan “16:9 4K UHD” dalam menu video permainan merender adegan secara dalaman pada 3840×2160, kemudian melaraskan saiz imej untuk paparan."
   ]],
   ["nb", [
     "Oppløsning i fullskjerm",
-    "I betaversjon 0.1.17 bruker fullskjermmodus den logiske oppløsningen til macOS-skrivebordet, for eksempel 1470×956. Retina/HiDPI er slått av i denne versjonen.",
+    "I betaversjon 0.1.18 bruker fullskjermmodus den logiske oppløsningen til macOS-skrivebordet, for eksempel 1470×956. Retina/HiDPI er slått av i denne versjonen.",
     "Hvis du vil ha en annen størrelse, fjerner du merket ved «Fullscreen» (fullskjerm) i oppstartsinnstillingene og velger vindusoppløsningen under «Video mode» (videomodus). Velg grafikkmotor under «Renderer» (grafikkmotor) i oppstartsinnstillingene.",
     "Alternativet «16:9 4K UHD» i spillets videomeny gjengir scenen internt i 3840×2160 og skalerer deretter bildet for visning."
   ]],
   ["ro", [
     "Rezoluția pe ecran complet",
-    "În versiunea beta 0.1.17, modul ecran complet folosește rezoluția logică a desktopului macOS, de exemplu 1470×956. Retina/HiDPI este dezactivat în această versiune.",
+    "În versiunea beta 0.1.18, modul ecran complet folosește rezoluția logică a desktopului macOS, de exemplu 1470×956. Retina/HiDPI este dezactivat în această versiune.",
     "Pentru a alege alte dimensiuni, debifează „Fullscreen” (ecran complet) în configurarea de pornire și alege rezoluția ferestrei din „Video mode” (mod video). Alege motorul grafic din „Renderer” (motor de randare) în configurarea de pornire.",
     "Opțiunea „16:9 4K UHD” din meniul video al jocului randează scena intern la 3840×2160 și redimensionează imaginea pentru afișare."
   ]],
   ["sk", [
     "Rozlíšenie na celej obrazovke",
-    "V betaverzii 0.1.17 používa režim celej obrazovky logické rozlíšenie plochy macOS, napríklad 1470×956. Retina/HiDPI je v tejto verzii vypnuté.",
+    "V betaverzii 0.1.18 používa režim celej obrazovky logické rozlíšenie plochy macOS, napríklad 1470×956. Retina/HiDPI je v tejto verzii vypnuté.",
     "Ak chcete vybrať inú veľkosť, v nastaveniach pri spustení zrušte začiarknutie položky „Fullscreen“ (celá obrazovka) a v položke „Video mode“ (režim zobrazenia) vyberte rozlíšenie okna. V nastaveniach pri spustení vyberte grafický vykresľovač v položke „Renderer“ (vykresľovač).",
     "Voľba „16:9 4K UHD“ v ponuke zobrazenia hry vykresľuje scénu interne v rozlíšení 3840×2160 a upraví veľkosť obrazu na zobrazenie."
   ]],
   ["sl", [
     "Celozaslonska ločljivost",
-    "V različici beta 0.1.17 celozaslonski način uporablja logično ločljivost namizja macOS, na primer 1470×956. Retina/HiDPI je v tej različici izklopljen.",
+    "V različici beta 0.1.18 celozaslonski način uporablja logično ločljivost namizja macOS, na primer 1470×956. Retina/HiDPI je v tej različici izklopljen.",
     "Za drugo velikost v zagonskih nastavitvah počistite možnost »Fullscreen« (celozaslonski način) in v razdelku »Video mode« (način prikaza) izberite ločljivost okna. Izberite grafični izrisovalnik v možnosti »Renderer« (izrisovalnik) v zagonskih nastavitvah.",
     "Možnost »16:9 4K UHD« v meniju za prikaz v igri izriše prizor interno pri ločljivosti 3840×2160 in prilagodi velikost slike za prikaz."
   ]],
   ["pt-PT", [
     "Resolução em ecrã completo",
-    "Na versão beta 0.1.17, o ecrã completo utiliza a resolução lógica da secretária do macOS, por exemplo, 1470×956. Retina/HiDPI está desativado nesta versão.",
+    "Na versão beta 0.1.18, o ecrã completo utiliza a resolução lógica da secretária do macOS, por exemplo, 1470×956. Retina/HiDPI está desativado nesta versão.",
     "Para escolher outro tamanho, desmarque «Fullscreen» (ecrã completo) na configuração de arranque e escolha a resolução da janela em «Video mode» (modo de vídeo). Escolha o motor gráfico em «Renderer» (motor de renderização) na configuração de arranque.",
     "A opção «16:9 4K UHD» no menu de vídeo do jogo renderiza internamente a cena a 3840×2160 e redimensiona a imagem para a apresentação."
   ]],
   ["zh-HK", [
     "全螢幕解像度",
-    "在 0.1.17 測試版中，全螢幕使用 macOS 桌面的邏輯解像度，例如 1470×956。此版本已停用 Retina/HiDPI。",
+    "在 0.1.18 測試版中，全螢幕使用 macOS 桌面的邏輯解像度，例如 1470×956。此版本已停用 Retina/HiDPI。",
     "如需選擇其他尺寸，請在啟動設定中取消勾選「Fullscreen」（全螢幕），再於「Video mode」（視像模式）選擇視窗解像度。在啟動設定視窗的「Renderer」（渲染器）選擇圖像渲染器。",
     "遊戲視像選單中的「16:9 4K UHD」以 3840×2160 在內部渲染場景，再縮放至顯示範圍。"
   ]],
   ["es-419", [
     "Resolución en pantalla completa",
-    "En la beta 0.1.17, la pantalla completa usa la resolución lógica del escritorio de macOS, por ejemplo, 1470×956. Retina/HiDPI está desactivado en esta versión.",
+    "En la beta 0.1.18, la pantalla completa usa la resolución lógica del escritorio de macOS, por ejemplo, 1470×956. Retina/HiDPI está desactivado en esta versión.",
     "Para elegir otro tamaño, desmarca «Fullscreen» (pantalla completa) en la configuración de inicio y elige una resolución de ventana en «Video mode» (modo de video). Elige el motor gráfico en «Renderer» (renderizador) en la configuración de inicio.",
     "La opción «16:9 4K UHD» del menú de video del juego renderiza la escena internamente a 3840×2160 y ajusta el tamaño de la imagen para mostrarla."
   ]],

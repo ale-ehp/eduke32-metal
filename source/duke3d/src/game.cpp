@@ -1167,6 +1167,11 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 #endif
 
             G_HandleMirror(CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z), CAMERA(q16ang), CAMERA(q16horiz), smoothRatio);
+#ifdef POLYMER
+            // Polymer draws mirrors internally, so the script reset cannot be done by G_HandleMirror.
+            if (videoGetRenderMode() == REND_POLYMER)
+                VM_OnEvent(EVENT_RESETGOTPICS, -1, -1);
+#endif
             G_ClearGotMirror();
 #ifdef LEGACY_ROR
             G_SE40(smoothRatio);

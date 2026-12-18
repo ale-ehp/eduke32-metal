@@ -1,6 +1,6 @@
 # macOS and Metal proposal for EDuke32
 
-We’d like to discuss contributing parts of EDuke32 Metal to EDuke32. The fork is based on EDuke32 r10673-0baaeaab4 and adds a native Metal backend for Polymost on Apple silicon. [0.1.15 beta and source](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.15-beta)
+We’d like to discuss contributing parts of EDuke32 Metal to EDuke32. The fork is based on EDuke32 r10673-0baaeaab4 and adds a native Metal backend for Polymost on Apple silicon. [0.1.16 beta and source](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.16-beta)
 
 ## Proposed first patch
 

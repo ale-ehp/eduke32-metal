@@ -245,6 +245,7 @@ typedef struct      s_prplane {
     // geometry
     _prvert*        buffer;
     int32_t         vertcount;
+    int32_t         extraVertexCount; // Tessellated intersections appended after the contour.
     GLuint          vbo;
     uint32_t        mapvbo_vertoffset;
     _prbucket*      bucket;
@@ -302,7 +303,6 @@ typedef struct      s_prwall {
     // stuff
     GLfloat*        bigportal;
     //GLfloat*        cap;
-    GLuint          stuffvbo;
 
     // build wall data
     uint16_t        cstat;
@@ -357,7 +357,15 @@ extern void G_Polymer_UnInit(void);
 int32_t polymer_init(void);
 void    polymer_uninit(void);
 void    polymer_setaspect(int32_t);
-void    polymer_glinit(void);
+void    polymer_glinit(bool clearColor);
+struct PolymerSkyState
+{
+    int16_t tile;
+    uint8_t palette;
+    int8_t shade;
+};
+PolymerSkyState polymer_sky_state();
+void polymer_restore_sky(PolymerSkyState state);
 void    polymer_resetlights(void);
 void    polymer_loadboard(void);
 int32_t polymer_printtext256(int32_t xpos, int32_t ypos, int16_t col, int16_t backcol, const char *name, char fontsize);
@@ -367,7 +375,7 @@ void polymer_beginMaskPass();
 void polymer_endMaskPass();
 void    polymer_drawmasks(void);
 void    polymer_editorpick(void);
-void    polymer_inb4rotatesprite(int16_t tilenum, char pal, int8_t shade, int32_t method);
+void    polymer_inb4rotatesprite(int16_t tilenum, char pal, int8_t shade, int32_t method, bool sky = false);
 void    polymer_postrotatesprite(void);
 void    polymer_drawmaskwall(int32_t damaskwallcnt);
 void    polymer_drawsprite(int32_t snum);
@@ -460,7 +468,6 @@ static void         polymer_prepareshadows(void);
 // RENDER TARGETS
 static void         polymer_initrendertargets(int32_t count);
 
-#define INDICE(n) ((p->indices) ? (p->indices[(i+n)%(p->indicescount-1)]) : (((i+n)%(p->vertcount-1))))
 
 #define SWITCH_CULL_DIRECTION { culledface = (culledface == GL_FRONT) ? GL_BACK : GL_FRONT; glCullFace(culledface); }
 

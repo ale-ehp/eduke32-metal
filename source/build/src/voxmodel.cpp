@@ -13,6 +13,9 @@
 #include "mdsprite.h"
 #include "palette.h"
 #include "polymost.h"
+#ifdef EDUKE32_METAL_BACKEND
+# include "polymost_metal.h"
+#endif
 #include "pragmas.h"
 #include "texcache.h"
 #include "vfs.h"
@@ -1104,7 +1107,8 @@ int32_t polymost_voxdraw(voxmodel_t *m, tspriteptr_t const tspr)
         mat[12] = -mat[12];
     }
 
-    if ((grhalfxdown10x >= 0) ^ ((globalorientation&8) != 0) ^ ((globalorientation&4) != 0))
+    const bool frontClockwise = (grhalfxdown10x >= 0) ^ ((globalorientation & 8) != 0) ^ ((globalorientation & 4) != 0);
+    if (frontClockwise)
         glFrontFace(GL_CW);
     else
         glFrontFace(GL_CCW);
@@ -1130,7 +1134,9 @@ int32_t polymost_voxdraw(voxmodel_t *m, tspriteptr_t const tspr)
     int32_t const voxid = (tsprflags & TSPR_FLAGS_SLAB)
                         ? tspr->picnum
                         : tiletovox[tspr->picnum];
-    if (!shadowHack && !(voxflags[voxid] & VF_NOTRANS))
+    const bool mappedVoxel = (unsigned)voxid < MAXVOXELS && voxmodels[voxid] == m;
+    const bool translucent = !shadowHack && !(mappedVoxel && (voxflags[voxid] & VF_NOTRANS));
+    if (translucent)
     {
         pc[3] = (tspr->cstat & CSTAT_SPRITE_TRANSLUCENT) ? glblend[tspr->blend].def[!!(tspr->cstat & CSTAT_SPRITE_TRANSLUCENT_INVERT)].alpha : 1.0f;
         pc[3] *= 1.0f - spriteext[tspr->owner].alpha;
@@ -1164,6 +1170,45 @@ int32_t polymost_voxdraw(voxmodel_t *m, tspriteptr_t const tspr)
     //
     glMatrixMode(GL_MODELVIEW); //Let OpenGL (and perhaps hardware :) handle the matrix rotation
     mat[3] = mat[7] = mat[11] = 0.f; mat[15] = 1.f;
+
+#ifdef EDUKE32_METAL_BACKEND
+    if (polymostMetalEnabled() && videoGetRenderMode() == REND_POLYMOST && !offscreenrendering)
+    {
+        const int shadePalette = palookup[globalpal] ? globalpal : 0;
+        const int textureKey = mappedVoxel ? MAXTILES + voxid :
+            MAXTILES + MAXVOXELS + Ptile2tile(tspr->picnum, (tspr->owner >= MAXSPRITES) ? tspr->pal : sprite[tspr->owner].pal);
+        int shade = 0;
+        if (m->is8bit && polymost_useindexedtextures() && polymost_usetileshades())
+        {
+            const float distance = (tspr->x - globalposx) * gcosang2 + (tspr->y - globalposy) * gsinang2;
+            const int visibilityShade = int(fabsf(distance * float(globvis2) * float(xdimscale) * (1.f / (256.f * 128.f * 65536.f))));
+            shade = clamp(globalshade + visibilityShade, 0, numshades - 1);
+            pc[0] = pc[1] = pc[2] = 1.f;
+        }
+
+        float projection[16];
+        GLint viewport[4];
+        GLboolean writeDepth = GL_FALSE;
+        glGetFloatv(GL_PROJECTION_MATRIX, projection);
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &writeDepth);
+        const PolymostMetalSurface surface{
+            reinterpret_cast<const unsigned char *>(m->mytex),
+            basepaltable[curbasepal], reinterpret_cast<const unsigned char *>(palookup[shadePalette]),
+            m->mytexx, m->mytexy, textureKey, (curbasepal << 8) | shadePalette, numshades,
+            float(shade), 0.f, 0.f, 1.f, 1.f, pc[0], pc[1], pc[2], pc[3], 0.f,
+            bool(glIsEnabled(GL_DEPTH_TEST)), bool(writeDepth), pc[3] < 1.f, true, glinfo.depthclamp,
+            inthash_find(&gl.state[0], GL_DEPTH_FUNC) == GL_ALWAYS,
+            m->is8bit ? PolymostMetalTexture::IndexedVoxel : PolymostMetalTexture::TrueColorVoxel,
+        };
+        polymostMetalBeginRoom(xdim, ydim);
+        polymostMetalSubmitVoxel(m->vertex, m->index, m->qcnt * 6, mat, projection, viewport, surface,
+                                 frontClockwise ? PolymostMetalCull::Clockwise : PolymostMetalCull::CounterClockwise);
+        buildgl_setDisabled(GL_CULL_FACE);
+        globalnoeffect = 0;
+        return 1;
+    }
+#endif
 
     glLoadMatrixf(mat);
 

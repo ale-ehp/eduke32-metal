@@ -42,8 +42,8 @@ cat > "$root/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>eduke32.icns</string>
   <key>CFBundleExecutable</key><string>EDuke32 Metal Beta</string>
-  <key>CFBundleShortVersionString</key><string>0.1.15</string>
-  <key>CFBundleVersion</key><string>16</string>
+  <key>CFBundleShortVersionString</key><string>0.1.16</string>
+  <key>CFBundleVersion</key><string>17</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
@@ -78,7 +78,7 @@ Contents/Resources/metal-deps/angle/libGLESv2.dylib|ANGLE GLESv2 (loaded by Meta
 Contents/Resources/metal-deps/gl4es/lib/libGL.dylib|GL4ES (loaded by Metal backend)
 LIST
 {
-    printf '%s\n' 'static NSString *const RuntimeRelease = @"0.1.15";'
+    printf '%s\n' 'static NSString *const RuntimeRelease = @"0.1.16";'
     printf '%s\n' 'static const struct { __unsafe_unretained NSString *path, *name, *digest; } RuntimeFiles[] = {'
     while IFS='|' read -r path label; do
         lipo -verify_arch arm64 "$app/$path"

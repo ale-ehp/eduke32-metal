@@ -3610,7 +3610,7 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
                     indexed ? polymost1ShadeInterpolate : 0.f, polymost1Clamp.y, polymost1Clamp.x,
                     pc[0], pc[1], pc[2], pc[3], alphaCut,
                     bool(glIsEnabled(GL_DEPTH_TEST)), bool(writeDepth), bool(glIsEnabled(GL_BLEND)), !depthOnly,
-                    skyzbufferhack && !skyzbufferhack_pass && bool(glIsEnabled(GL_DEPTH_CLAMP)),
+                    glinfo.depthclamp, // Enabled for all Polymost fans by polymost_glinit().
                     inthash_find(&gl.state[0], GL_DEPTH_FUNC) == GL_ALWAYS,
                 };
                 polymostMetalSubmitFan(drawpolyVerts, drawpolyVertsCnt, modelView, projection,
@@ -5218,15 +5218,24 @@ static inline int polymost_getclosestpointonwall(vec2_t const pos, int32_t dawal
 {
     vec2_t const w = { wall[dawall].x, wall[dawall].y };
     vec2_t const d = { POINT2(dawall).x - w.x, POINT2(dawall).y - w.y };
-    int64_t i = d.x * ((int64_t)pos.x - w.x) + d.y * ((int64_t)pos.y - w.y);
+    const int64_t x = int64_t(pos.x) - w.x;
+    const int64_t y = int64_t(pos.y) - w.y;
+    int64_t i = d.x * x + d.y * y;
 
     if (i < 0)
         return 1;
 
     int64_t const j = (int64_t)d.x * d.x + (int64_t)d.y * d.y;
 
-    if (i > j)
+    if (i > j || j == 0)
         return 1;
+
+    // Keep an on-wall point exact when the wall runs diagonally.
+    if (x * d.y == y * d.x)
+    {
+        *n = pos;
+        return 0;
+    }
 
     i = tabledivide64((i << 15), j) << 15;
 

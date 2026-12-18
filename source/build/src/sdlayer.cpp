@@ -1314,6 +1314,10 @@ static inline char grabmouse_low(char a)
 //
 void mouseGrabInput(bool grab)
 {
+    static const bool backgroundQA = Bgetenv("EDUKE32_QA_BACKGROUND") != nullptr;
+    if (backgroundQA)
+        grab = false;
+
     if (grab != g_mouseGrabbed)
         g_mousePos.x = g_mousePos.y = 0;
 
@@ -1331,6 +1335,10 @@ void mouseGrabInput(bool grab)
 
 void mouseLockToWindow(char a)
 {
+    static const bool backgroundQA = Bgetenv("EDUKE32_QA_BACKGROUND") != nullptr;
+    if (backgroundQA)
+        a = 0;
+
 #if SDL_MAJOR_VERSION >= 2
     if (!g_ImGui_IO || !g_ImGui_IO->WantCaptureMouse)
 #endif
@@ -1340,7 +1348,7 @@ void mouseLockToWindow(char a)
         g_mouseLockedToWindow = g_mouseGrabbed;
     }
 
-    int newstate = (osd && ((osd->flags & OSD_CAPTURE) || (g_ImGuiCapturedDevices & DEV_MOUSE))) ? SDL_ENABLE : SDL_DISABLE;
+    int newstate = (backgroundQA || (osd && ((osd->flags & OSD_CAPTURE) || (g_ImGuiCapturedDevices & DEV_MOUSE)))) ? SDL_ENABLE : SDL_DISABLE;
 
     SDL_ShowCursor(newstate);
 

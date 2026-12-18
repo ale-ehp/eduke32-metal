@@ -6,6 +6,17 @@ The engine and bundled port checks used **0.1.15**, based on EDuke32 r10673-0baa
 
 Each of the 12 entries in the gameplay and DOSBox tables had one completed movement pass of roughly 63–88 seconds after level entry. The recorded passes include walking, turns, and a return to the menu where available. Measurements were visual and windowed. Some isolated runs used invulnerability or no enemies to avoid respawns. The coverage is limited to the routes shown.
 
+### 0.1.16 Ion Fury and Aftershock
+
+| Campaign | Levels | Coverage |
+| --- | --- | --- |
+| Ion Fury | Cultural Divide, Reformation Plaza, Abandonment Issues | Completed a route through each level and confirmed all three transitions. Checks included the canyon, freight lift, arena, and an intersecting sector contour. |
+| Aftershock | Wasted Potential, Urban Removal, Five Finger Discount | Completed a route through each level and confirmed all three transitions. Checks included emissive signs, a translucent street scene, and stacked exit sectors. |
+
+The route tests ran on an M4 Pro at 1280 × 720, with a 120 FPS cap, god mode, and noclip for some passages. Each level had comparisons in Classic, native Metal Polymost, and Polymer. The full arena waves in Reformation Plaza and the complete key sequence in Abandonment Issues remain open.
+
+Targeted regression checks also covered the outdoor scripted sky and repeated renderer changes in D.C. Meltdown, intersecting floor edges and the buffer-storage fallback in Fan Service, and translucent fog and an indexed voxel switch in Cultural Divide. The 0.1.16 package includes the [Aftershock wall, fence, and ANGLE geometry fix](https://github.com/ale-ehp/eduke32-metal/issues/8). Per-texel palette effects on true-color KV6 voxels still differ from OpenGL. Ion Fury uses indexed voxels.
+
 ### 0.1.15 engine and bundled port
 
 | Content | Path | Active play | Route / result |

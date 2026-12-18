@@ -1296,8 +1296,13 @@ static void G_ShowView(vec3_t vec, fix16_t a, fix16_t horiz, int sect, int ix1, 
     if (!display_mirror)
         G_HandleMirror(vec.x, vec.y, vec.z, a, horiz, smoothratio);
 #ifdef POLYMER
-    if (videoGetRenderMode() == REND_POLYMER)
+    const bool usePolymer = videoGetRenderMode() == REND_POLYMER;
+    PolymerSkyState savedSky{};
+    if (usePolymer)
+    {
+        savedSky = polymer_sky_state();
         polymer_setanimatesprites(G_DoSpriteAnimations, vec.x, vec.y, vec.z, fix16_to_int(a), smoothratio);
+    }
 #endif
     yax_preparedrawrooms();
     renderDrawRoomsQ16(vec.x, vec.y, vec.z, a, horiz, sect);
@@ -1307,6 +1312,10 @@ static void G_ShowView(vec3_t vec, fix16_t a, fix16_t horiz, int sect, int ix1, 
     G_DoSpriteAnimations(vec.x, vec.y, vec.z, fix16_to_int(a), smoothratio);
     display_mirror = 0;
     renderDrawMasks();
+#ifdef POLYMER
+    if (usePolymer)
+        polymer_restore_sky(savedSky);
+#endif
     G_RestoreInterpolations();
     G_UpdateScreenArea();
     renderSetAspect(viewingRange, yxAspect);

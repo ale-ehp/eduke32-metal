@@ -389,7 +389,7 @@ void metalMakeDirectCurrent()
 
 void metalActivateWindow(SDL_Window *target)
 {
-    if (!metalBackendActive() || !target)
+    if (!metalBackendActive() || !target || std::getenv("EDUKE32_QA_BACKGROUND"))
         return;
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     [NSApp activate];

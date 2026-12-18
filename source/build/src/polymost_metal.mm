@@ -65,6 +65,8 @@ struct Draw
     BlendFactors blendFactors;
     PolymostMetalMirror mirror = PolymostMetalMirror::None;
     bool depthAlways = false;
+    bool depthClamp = false;
+    PolymostMetalCull cull = PolymostMetalCull::None;
 };
 
 struct Tile
@@ -262,21 +264,31 @@ struct Fragment { float4 color [[color(0)]]; float depth [[color(1)]]; };
 static Fragment shadeRoom(Varying in, Material m, float4 correction,
     texture2d<uint, access::read> art, texture2d<float, access::read> palette)
 {
-    if (m.address.w > 0.5)
+    if (m.address.w == 1.0)
         return {in.uvDistance, in.position.z};
     float2 uv = mix(fract(in.uvDistance.xy), clamp(in.uvDistance.xy, 0.0, 1.0), m.address.xy);
     uint2 size(art.get_width(), art.get_height());
-    uint2 texel = min(uint2(uv.yx * float2(size)), size - 1);
-    uint index = art.read(texel).r;
-    if (index == 255 || m.color.a <= m.address.z)
+    const bool voxel = m.address.w >= 2.0;
+    uint2 texel = min(uint2((voxel ? uv : uv.yx) * float2(size)), size - 1);
+    uint4 sample = art.read(texel);
+    uint index = voxel ? sample.a : sample.r;
+    if ((!voxel && index == 255) || m.color.a <= m.address.z)
         discard_fragment();
-    float rows = m.shading.w;
-    float shade = clamp(m.shading.x + clamp(m.shading.y * in.uvDistance.z
-                       - 0.5 * m.shading.z, 0.0, rows), 0.0, rows - 1.0);
-    uint row = uint(shade);
-    float4 a = palette.read(uint2(index, row));
-    float4 b = palette.read(uint2(index, min(row + 1, uint(rows) - 1)));
-    float4 color = mix(a, b, fract(shade) * m.shading.z) * m.color;
+
+    float4 color;
+    if (m.address.w == 3.0)
+        color = float4(float3(sample.bgr) / 255.0, 1.0);
+    else
+    {
+        float rows = m.shading.w;
+        float shade = clamp(m.shading.x + clamp(m.shading.y * in.uvDistance.z
+                           - 0.5 * m.shading.z, 0.0, rows), 0.0, rows - 1.0);
+        uint row = uint(shade);
+        float4 a = palette.read(uint2(index, row));
+        float4 b = palette.read(uint2(index, min(row + 1, uint(rows) - 1)));
+        color = mix(a, b, fract(shade) * m.shading.z);
+    }
+    color *= m.color;
     if (any(correction.xyz != 1.0))
     {
         const float luma = dot(color.rgb, float3(0.2126, 0.7152, 0.0722));
@@ -565,16 +577,21 @@ bool prepareTextures(const PolymostMetalSurface &surface)
     auto &tile = residentTiles[surface.tile];
     if (tile.checked != resourceFrame)
     {
-        const auto count = size_t(surface.width) * surface.height;
+        // ART is column-major. The voxel atlas keeps its original packed rows.
+        const bool voxel = surface.texture != PolymostMetalTexture::Art;
+        const int width = voxel ? surface.width : surface.height;
+        const int height = voxel ? surface.height : surface.width;
+        const int stride = width * (voxel ? 4 : 1);
+        const auto count = size_t(stride) * height;
         if (!tile.texture || tile.width != surface.width || tile.height != surface.height ||
             std::memcmp(tile.indices.data(), surface.indices, count) != 0)
         {
-            auto created = texture(device, MTLPixelFormatR8Uint, surface.height, surface.width,
+            auto created = texture(device, voxel ? MTLPixelFormatRGBA8Uint : MTLPixelFormatR8Uint, width, height,
                                    MTLTextureUsageShaderRead, MTLStorageModeShared);
             if (!created) return false;
             tile.indices.assign(surface.indices, surface.indices + count);
-            [created replaceRegion:MTLRegionMake2D(0, 0, surface.height, surface.width)
-                        mipmapLevel:0 withBytes:tile.indices.data() bytesPerRow:surface.height];
+            [created replaceRegion:MTLRegionMake2D(0, 0, width, height)
+                        mipmapLevel:0 withBytes:tile.indices.data() bytesPerRow:stride];
             // Replace, rather than edit, a texture that a submitted frame may still sample.
             tile.texture = created;
             tile.width = surface.width;
@@ -797,6 +814,8 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     bool sawMirror = false;
     id<MTLRenderPipelineState> boundPipeline = nil;
     id<MTLDepthStencilState> boundDepth = nil;
+    bool boundDepthClamp = false;
+    auto boundCull = PolymostMetalCull::None;
     id<MTLTexture> boundTile = nil, boundPalette = nil;
     MTLViewport boundViewport{};
 
@@ -819,6 +838,8 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
             encoder = openEncoder();
             boundPipeline = nil;
             boundDepth = nil;
+            boundDepthClamp = false;
+            boundCull = PolymostMetalCull::None;
             boundTile = boundPalette = nil;
             boundViewport = {};
             inMirrorEncoder = false;
@@ -855,7 +876,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
                     draw.mirror != next.mirror ||
                     draw.blend != next.blend || (draw.blend && !(draw.blendFactors == next.blendFactors)) ||
                     draw.depthTest != next.depthTest || draw.depthWrite != next.depthWrite ||
-                    draw.depthAlways != next.depthAlways ||
+                    draw.depthAlways != next.depthAlways || draw.depthClamp != next.depthClamp || draw.cull != next.cull ||
                     std::memcmp(&next.viewport, &draw.viewport, sizeof(draw.viewport)) != 0)
                     break;
                 verticesInGroup += next.count;
@@ -880,6 +901,18 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
         {
             [encoder setDepthStencilState:requiredDepth];
             boundDepth = requiredDepth;
+        }
+        if (boundDepthClamp != draw.depthClamp)
+        {
+            [encoder setDepthClipMode:draw.depthClamp ? MTLDepthClipModeClamp : MTLDepthClipModeClip];
+            boundDepthClamp = draw.depthClamp;
+        }
+        if (boundCull != draw.cull)
+        {
+            [encoder setCullMode:draw.cull == PolymostMetalCull::None ? MTLCullModeNone : MTLCullModeBack];
+            [encoder setFrontFacingWinding:draw.cull == PolymostMetalCull::Clockwise
+                ? MTLWindingClockwise : MTLWindingCounterClockwise];
+            boundCull = draw.cull;
         }
         const auto &source = draw.viewport;
         const MTLViewport viewport{source.originX * scaleX, source.originY * scaleY,
@@ -1232,9 +1265,9 @@ bool polymostMetalCapturing()
     return capture.active;
 }
 
-void polymostMetalSubmitFan(const float *xyzuv, int count, const float *modelView,
-                            const float *projection, const float *rotation,
-                            const int *viewport, const PolymostMetalSurface &surface)
+static void submitGeometry(const float *xyzuv, const unsigned *indices, int count, const float *modelView,
+                           const float *projection, const float *rotation, const int *viewport,
+                           const PolymostMetalSurface &surface, PolymostMetalCull cull)
 {
     const bool colorWrite = surface.colorWrite && capture.mirror != PolymostMetalMirror::Mask;
     if (count < 3 || (colorWrite && (surface.width <= 0 || surface.height <= 0 ||
@@ -1246,30 +1279,37 @@ void polymostMetalSubmitFan(const float *xyzuv, int count, const float *modelVie
         ++capture.skipped;
         return;
     }
-    const auto transform = simd_mul(matrix(projection), simd_mul(matrix(modelView), matrix(rotation)));
+    const auto model = rotation ? simd_mul(matrix(modelView), matrix(rotation)) : matrix(modelView);
+    const auto transform = simd_mul(matrix(projection), model);
     const size_t first = capture.vertices.size();
-    const auto append = [&](int index)
+    const auto append = [&](unsigned index)
     {
         const float *v = xyzuv + 5 * index;
         auto position = simd_mul(transform, simd_make_float4(v[0], v[1], v[2], 1.f));
         // OpenGL clip depth is [-w,w], Metal uses [0,w].
         position.z = 0.5f * (position.z + position.w);
-        // Polymost places parallax sky fans beyond the far plane under GL_DEPTH_CLAMP.
-        if (surface.clampFarDepth && position.w > 0.f)
-            position.z = std::min(position.z, position.w);
         capture.vertices.push_back({position, simd_make_float4(v[3], v[4], v[2], 0.f)});
     };
-    for (int i = 1; i + 1 < count; ++i)
+    if (indices)
     {
-        append(0);
-        append(i);
-        append(i + 1);
+        for (int i = 0; i < count; ++i)
+            append(indices[i]);
+    }
+    else
+    {
+        for (int i = 1; i + 1 < count; ++i)
+        {
+            append(0);
+            append(i);
+            append(i + 1);
+        }
     }
 
     capture.hasMirrorMask |= capture.mirror == PolymostMetalMirror::Mask;
+    const float textureMode = colorWrite ? static_cast<float>(surface.texture) : 1.f;
     const auto material = Material{
         simd_make_float4(surface.shade, surface.visibility, surface.interpolate, float(surface.shadeCount)),
-        simd_make_float4(surface.clampU, surface.clampV, surface.alphaCut, colorWrite ? 0.f : 1.f),
+        simd_make_float4(surface.clampU, surface.clampV, surface.alphaCut, textureMode),
         simd_make_float4(surface.r, surface.g, surface.b, surface.a),
     };
     const MTLViewport metalViewport{
@@ -1281,7 +1321,22 @@ void polymostMetalSubmitFan(const float *xyzuv, int count, const float *modelVie
                              capture.phase == PolymostMetalPass::Sprites && !surface.depthTest ?
                                  PolymostMetalPass::Overlay : capture.phase,
                              surface.depthTest, surface.depthWrite, surface.blend, colorWrite, currentBlend, capture.mirror,
-                             surface.depthAlways});
+                             surface.depthAlways, surface.depthClamp, cull});
+}
+
+void polymostMetalSubmitFan(const float *xyzuv, int count, const float *modelView,
+                            const float *projection, const float *rotation,
+                            const int *viewport, const PolymostMetalSurface &surface)
+{
+    submitGeometry(xyzuv, nullptr, count, modelView, projection, rotation, viewport, surface,
+                   PolymostMetalCull::None);
+}
+
+void polymostMetalSubmitVoxel(const float *xyzuv, const unsigned *indices, int count,
+                             const float *modelView, const float *projection, const int *viewport,
+                             const PolymostMetalSurface &surface, PolymostMetalCull cull)
+{
+    submitGeometry(xyzuv, indices, count, modelView, projection, nullptr, viewport, surface, cull);
 }
 
 void polymostMetalSetBlendFactors(unsigned source, unsigned destination)

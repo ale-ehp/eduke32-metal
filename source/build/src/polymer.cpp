@@ -71,7 +71,10 @@ GLenum modelvbousage = GL_STATIC_DRAW;
 // The macOS OpenGL compatibility driver can flush when a draw references a buffer being updated.
 static bool polymer_useclientarrays()
 {
-    static const bool enabled = metalBackendActive() || Bgetenv("ION_POLYMER_CLIENT_ARRAYS") != nullptr;
+    static const bool enabled = [] {
+        const auto *clientArrays = Bgetenv("ION_POLYMER_CLIENT_ARRAYS");
+        return clientArrays ? Bstrcmp(clientArrays, "0") != 0 : metalBackendActive();
+    }();
     return enabled && !pr_buckets;
 }
 
@@ -97,12 +100,18 @@ GLintptr prwalldataoffset;
 // A wall or sector can recompute its material without changing its vertices.
 // Avoid submitting an identical write into the map buffer while it is being drawn.
 static std::vector<unsigned char> polymerMapVertices;
+static bool polymerBuildingMapBuffer;
 
 static void polymer_updatemapbuffer(GLintptr offset, GLsizeiptr size, const void *data)
 {
     if (!polymerMapVertices.empty())
     {
         auto *previous = polymerMapVertices.data() + offset;
+        if (polymerBuildingMapBuffer)
+        {
+            Bmemcpy(previous, data, size);
+            return;
+        }
         if (Bmemcmp(previous, data, size) == 0)
             return;
         Bmemcpy(previous, data, size);
@@ -916,8 +925,6 @@ void                polymer_uninit(void)
     polymer_initrendertargets(0);
 
     if (skyboxdatavbo) glDeleteBuffers(1, &skyboxdatavbo);
-    if (prmapvbo) glDeleteBuffers(1, &prmapvbo);
-    if (prindexringvbo) glDeleteBuffers(1, &prindexringvbo);
 
     i = 0;
     while (i < MAXBASEPALS)
@@ -994,11 +1001,12 @@ void                polymer_setaspect(int32_t ang)
     buildgl_setPerspective(fang * (360.f/2048.f), aspect, 0.01f, 100.0f);
 }
 
-void                polymer_glinit(void)
+void                polymer_glinit(bool clearColor)
 {
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClearStencil(0);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    // Scripted views can draw the backdrop before the main view in this frame.
+    glClear((clearColor ? GL_COLOR_BUFFER_BIT : 0) | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     buildgl_setViewport(windowxy1.x, ydim-(windowxy2.y+1),windowxy2.x-windowxy1.x+1, windowxy2.y-windowxy1.y+1);
 
     buildgl_setEnabled(GL_DEPTH_TEST);
@@ -1094,24 +1102,35 @@ void                polymer_loadboard(void)
     buildgl_bindBuffer(GL_ARRAY_BUFFER, prmapvbo);
     const GLsizeiptr mapSize = prwalldataoffset + numwalls * prwalldatasize;
     static const bool deduplicateUploads = Bgetenv("ION_POLYMER_DEDUP_UPLOADS") != nullptr;
-    if (deduplicateUploads)
+    polymerBuildingMapBuffer = metalBackendActive() && mapSize > 0;
+    if (deduplicateUploads || polymerBuildingMapBuffer)
         polymerMapVertices.assign(mapSize, 0);
-    glBufferData(GL_ARRAY_BUFFER, mapSize,
-                 polymerMapVertices.empty() ? nullptr : polymerMapVertices.data(), mapvbousage);
+    if (!polymerBuildingMapBuffer)
+        glBufferData(GL_ARRAY_BUFFER, mapSize,
+                     polymerMapVertices.empty() ? nullptr : polymerMapVertices.data(), mapvbousage);
     buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
 
-    glGenBuffers(1, &prindexringvbo);
-    buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, prindexringvbo);
+    if (pr_buckets && !glinfo.bufferstorage)
+    {
+        LOG_F(WARNING, "Polymer material batching needs persistent buffer storage. Using individual draws.");
+        pr_buckets = 0;
+    }
 
     if (pr_buckets)
     {
-        if (prindexring)
-            glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER);
+        glGenBuffers(1, &prindexringvbo);
+        buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, prindexringvbo);
         glBufferStorage(GL_ELEMENT_ARRAY_BUFFER, prindexringsize * sizeof(GLuint), NULL, prindexringmapflags | GL_DYNAMIC_STORAGE_BIT);
         prindexring = (GLuint*)glMapBufferRange(GL_ELEMENT_ARRAY_BUFFER, 0, prindexringsize * sizeof(GLuint), prindexringmapflags);
+        buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        if (!prindexring)
+        {
+            LOG_F(WARNING, "Could not map Polymer's batching buffer. Using individual draws.");
+            glDeleteBuffers(1, &prindexringvbo);
+            prindexringvbo = 0;
+            pr_buckets = 0;
+        }
     }
-
-    buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 
     i = 0;
     while (i < numsectors)
@@ -1127,6 +1146,16 @@ void                polymer_loadboard(void)
         polymer_initwall(i);
         polymer_updatewall(i);
         i++;
+    }
+
+    if (polymerBuildingMapBuffer)
+    {
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, prmapvbo);
+        glBufferData(GL_ARRAY_BUFFER, mapSize, polymerMapVertices.data(), mapvbousage);
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
+        polymerBuildingMapBuffer = false;
+        if (!deduplicateUploads)
+            polymerMapVertices.clear();
     }
 
     polymer_resetlights();
@@ -1197,6 +1226,16 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
         polymer_prepareshadows();
 
     const auto sampleAfterShadow = profilePhases ? timerGetFractionalTicks() : 0.;
+
+    // Start a view inside a parallax sector with that sector's sky.
+    if ((unsigned)dacursectnum < (unsigned)numsectors)
+    {
+        auto const &sec = sector[dacursectnum];
+        if (sec.floorstat & 1)
+            polymer_getsky(sec.floorpicnum, sec.floorpal, sec.floorshade);
+        else if (sec.ceilingstat & 1)
+            polymer_getsky(sec.ceilingpicnum, sec.ceilingpal, sec.ceilingshade);
+    }
 
     // hack for parallax skies
     skyhoriz = horizang;
@@ -1525,11 +1564,13 @@ void                polymer_editorpick(void)
     searchit = 0;
 }
 
-void                polymer_inb4rotatesprite(int16_t tilenum, char pal, int8_t shade, int32_t method)
+void                polymer_inb4rotatesprite(int16_t tilenum, char pal, int8_t shade, int32_t method, bool sky)
 {
     _prmaterial     rotatespritematerial;
 
     polymer_getbuildmaterial(&rotatespritematerial, tilenum, pal, shade, 0, method);
+    if (sky)
+        rotatespritematerial.visibility = 0;
     rotatespritematerialbits = polymer_bindmaterial(&rotatespritematerial, NULL, 0);
     buildgl_bindSamplerObject(0, PTH_CLAMPED | ((rotatespritematerialbits & (1 << PR_BIT_ART_MAP)) ? PTH_INDEXED : PTH_HIGHTILE));
     polymost_resetVertexPointers();
@@ -2144,10 +2185,13 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     cursectormasks = localsectormasks;
     cursectormaskcount = localsectormaskcount;
 
-    buildgl_setDisabled(GL_DEPTH_TEST);
-    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-    polymer_drawsky(cursky, curskypal, curskyshade);
-    buildgl_setEnabled(GL_DEPTH_TEST);
+    if (!depth || mirrors[depth - 1].plane)
+    {
+        buildgl_setDisabled(GL_DEPTH_TEST);
+        glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        polymer_drawsky(cursky, curskypal, curskyshade);
+        buildgl_setEnabled(GL_DEPTH_TEST);
+    }
 
     // depth-only occlusion testing pass
 //     overridematerial = 0;
@@ -2783,7 +2827,7 @@ static void         polymer_drawplane(_prplane* plane)
 //     glEnd();
 //     glEnable(GL_TEXTURE_2D);
 
-    if (pr_buckets && prcanbucket && plane->bucket)
+    if (pr_buckets && prcanbucket && plane->bucket && !plane->extraVertexCount)
     {
         polymer_bucketplane(plane);
         return;
@@ -2944,6 +2988,20 @@ static void         polymer_freeboard(void)
 {
     int32_t         i;
 
+    if (prmapvbo)
+    {
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
+        glDeleteBuffers(1, &prmapvbo);
+    }
+    if (prindexringvbo)
+    {
+        buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        glDeleteBuffers(1, &prindexringvbo);
+    }
+    prmapvbo = prindexringvbo = 0;
+    prindexring = nullptr;
+    prindexringoffset = 0;
+
     i = 0;
     while (i < MAXSECTORS)
     {
@@ -2955,8 +3013,8 @@ static void         polymer_freeboard(void)
             Xfree(prsectors[i]->floor.indices);
             Xfree(prsectors[i]->ceil.indices);
             if (prsectors[i]->ceil.vbo) glDeleteBuffers(1, &prsectors[i]->ceil.vbo);
-            if (prsectors[i]->ceil.ivbo) glDeleteBuffers(1, &prsectors[i]->ceil.ivbo);
             if (prsectors[i]->floor.vbo) glDeleteBuffers(1, &prsectors[i]->floor.vbo);
+            if (prsectors[i]->ceil.ivbo) glDeleteBuffers(1, &prsectors[i]->ceil.ivbo);
             if (prsectors[i]->floor.ivbo) glDeleteBuffers(1, &prsectors[i]->floor.ivbo);
 
             DO_FREE_AND_NULL(prsectors[i]);
@@ -2975,10 +3033,6 @@ static void         polymer_freeboard(void)
             Xfree(prwalls[i]->over.buffer);
             // Xfree(prwalls[i]->cap);
             Xfree(prwalls[i]->wall.buffer);
-            if (prwalls[i]->wall.vbo) glDeleteBuffers(1, &prwalls[i]->wall.vbo);
-            if (prwalls[i]->over.vbo) glDeleteBuffers(1, &prwalls[i]->over.vbo);
-            if (prwalls[i]->mask.vbo) glDeleteBuffers(1, &prwalls[i]->mask.vbo);
-            if (prwalls[i]->stuffvbo) glDeleteBuffers(1, &prwalls[i]->stuffvbo);
 
             DO_FREE_AND_NULL(prwalls[i]);
         }
@@ -3048,18 +3102,8 @@ static int32_t      polymer_initsector(int16_t sectnum)
     s->ceil.buffer = (_prvert *)Xcalloc(sec->wallnum, sizeof(_prvert));
     s->ceil.vertcount = sec->wallnum;
 
-    glGenBuffers(1, &s->floor.vbo);
-    glGenBuffers(1, &s->ceil.vbo);
     glGenBuffers(1, &s->floor.ivbo);
     glGenBuffers(1, &s->ceil.ivbo);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, s->floor.vbo);
-    glBufferData(GL_ARRAY_BUFFER, sec->wallnum * sizeof(GLfloat) * 5, NULL, mapvbousage);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, s->ceil.vbo);
-    glBufferData(GL_ARRAY_BUFFER, sec->wallnum * sizeof(GLfloat) * 5, NULL, mapvbousage);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
 
     s->flags.empty = 1; // let updatesector know that everything needs to go
 
@@ -3117,6 +3161,8 @@ static int32_t      polymer_updatesector(int16_t sectnum)
     }
     while (i < sec->wallnum);
 
+    const bool floorTessellated = needfloor && polymer_buildfloor(sectnum) != -1;
+    const int vertexCount = sec->wallnum + s->floor.extraVertexCount;
     if (needfloor ||
             (s->flags.empty) ||
             (sec->floorz != s->floorz) ||
@@ -3126,19 +3172,18 @@ static int32_t      polymer_updatesector(int16_t sectnum)
     {
         wallinvalidate = 1;
 
-        wal = (uwallptr_t)&wall[sec->wallptr];
         i = 0;
 
         int32_t ceilz, florz;
 
-        while (i < sec->wallnum)
+        while (i < vertexCount)
         {
-            getzsofslope(sectnum, wal->x, wal->y, &ceilz, &florz);
+            const auto &vert = s->floor.buffer[i];
+            getzsofslope(sectnum, Blrintf(-vert.z), Blrintf(vert.x), &ceilz, &florz);
             s->floor.buffer[i].y = -(float)(florz) * (1.f/16.f);
             s->ceil.buffer[i].y = -(float)(ceilz) * (1.f/16.f);
 
             i++;
-            wal++;
         }
 
         s->floorz = sec->floorz;
@@ -3205,11 +3250,12 @@ static int32_t      polymer_updatesector(int16_t sectnum)
         secangsin    = sinf(arctan);
     }
 
-    wal = (uwallptr_t)&wall[sec->wallptr];
     i = 0;
-    while (i < sec->wallnum)
+    while (i < vertexCount)
     {
         int j = 2;
+        float const x = -s->floor.buffer[i].z;
+        float const y = s->floor.buffer[i].x;
 
         uint16_t curstat   = sec->floorstat;
         auto     curbuffer = s->floor.buffer;
@@ -3240,14 +3286,14 @@ static int32_t      polymer_updatesector(int16_t sectnum)
             // relative texturing
             if (curstat & 64)
             {
-                xpancoef = (float)(wal->x - wall[sec->wallptr].x) * currelscalefactor;
-                ypancoef = (float)(wall[sec->wallptr].y - wal->y) * currelscalefactor;
+                xpancoef = (x - wall[sec->wallptr].x) * currelscalefactor;
+                ypancoef = (wall[sec->wallptr].y - y) * currelscalefactor;
 
                 tex = xpancoef * secangsin + ypancoef * secangcos;
                 tey = xpancoef * secangcos - ypancoef * secangsin;
             } else {
-                tex = wal->x;
-                tey = -wal->y;
+                tex = x;
+                tey = -y;
             }
 
             if ((curstat & (2+64)) == (2+64))
@@ -3290,7 +3336,6 @@ static int32_t      polymer_updatesector(int16_t sectnum)
             j--;
         }
         i++;
-        wal++;
     }
 
     s->floorxpanning   = sec->floorxpanning;
@@ -3305,16 +3350,22 @@ static int32_t      polymer_updatesector(int16_t sectnum)
     i = -1;
 
 attributes:
-    if (i == -1 || wallinvalidate)
+    if ((i == -1 || wallinvalidate) && pr_nullrender < 2 && !polymer_useclientarrays())
     {
-        if (pr_nullrender < 2 && !polymer_useclientarrays())
+        if (s->floor.extraVertexCount)
         {
-            /*buildgl_bindBuffer(GL_ARRAY_BUFFER, s->floor.vbo);
-            glBufferSubData(GL_ARRAY_BUFFER, 0, sec->wallnum * sizeof(GLfloat)* 5, s->floor.buffer);
-            buildgl_bindBuffer(GL_ARRAY_BUFFER, s->ceil.vbo);
-            glBufferSubData(GL_ARRAY_BUFFER, 0, sec->wallnum * sizeof(GLfloat)* 5, s->ceil.buffer);
-            */
-
+            // The shared map buffer reserves exactly one vertex per wall in each plane.
+            for (auto *plane : { &s->floor, &s->ceil })
+            {
+                plane->mapvbo_vertoffset = (uint32_t)-1;
+                if (!plane->vbo)
+                    glGenBuffers(1, &plane->vbo);
+                buildgl_bindBuffer(GL_ARRAY_BUFFER, plane->vbo);
+                glBufferData(GL_ARRAY_BUFFER, vertexCount * sizeof(_prvert), plane->buffer, mapvbousage);
+            }
+        }
+        else
+        {
             s->floor.mapvbo_vertoffset = sec->wallptr * 2;
             s->ceil.mapvbo_vertoffset = s->floor.mapvbo_vertoffset + sec->wallnum;
 
@@ -3325,8 +3376,8 @@ attributes:
             polymer_updatemapbuffer(sector_offset, cur_sector_size, s->floor.buffer);
             // ceiling
             polymer_updatemapbuffer(sector_offset + cur_sector_size, cur_sector_size, s->ceil.buffer);
-            buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
         }
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
     }
 
     if ((!s->flags.empty) && (!s->flags.invalidtex) &&
@@ -3364,31 +3415,24 @@ attributes:
 
 finish:
 
-    if (needfloor)
+    if (floorTessellated && pr_nullrender < 2 && !polymer_useclientarrays())
     {
-        if (polymer_buildfloor(sectnum) != -1)
+        if (s->oldindicescount < s->indicescount)
         {
-            if (pr_nullrender < 2 && !polymer_useclientarrays())
-            {
-                if (s->oldindicescount < s->indicescount)
-                {
-                    buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->floor.ivbo);
-                    glBufferData(GL_ELEMENT_ARRAY_BUFFER, s->indicescount * sizeof(GLushort), NULL, mapvbousage);
-                    buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->ceil.ivbo);
-                    glBufferData(GL_ELEMENT_ARRAY_BUFFER, s->indicescount * sizeof(GLushort), NULL, mapvbousage);
-                    s->oldindicescount = s->indicescount;
-                }
-                buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->floor.ivbo);
-                glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, s->indicescount * sizeof(GLushort), s->floor.indices);
-                buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->ceil.ivbo);
-                glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, s->indicescount * sizeof(GLushort), s->ceil.indices);
-                buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-            }
+            buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->floor.ivbo);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, s->indicescount * sizeof(GLushort), NULL, mapvbousage);
+            buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->ceil.ivbo);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, s->indicescount * sizeof(GLushort), NULL, mapvbousage);
+            s->oldindicescount = s->indicescount;
         }
-        else needfloor = -1;
+        buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->floor.ivbo);
+        glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, s->indicescount * sizeof(GLushort), s->floor.indices);
+        buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->ceil.ivbo);
+        glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, s->indicescount * sizeof(GLushort), s->ceil.indices);
+        buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     }
 
-    if (wallinvalidate && needfloor != -1)
+    if (wallinvalidate && (!needfloor || floorTessellated))
     {
         s->invalidid++;
         polymer_invalidatesectorlights(sectnum);
@@ -3445,37 +3489,65 @@ static int32_t      polymer_buildfloor(int16_t sectnum)
     if (!numelements || !numvertices)
         return -1;
 
-    // check for tessellation results that have undefined elements or less indices than we already had
-    if (s->floor.indices)
+    const int indexCount = numelements * 3;
+    int newVertices = 0;
+    for (i = 0; i < numvertices; ++i)
     {
-        if (numelements * 3 < s->indicescount)
-            return 1;
+        if (index[i] == TESS_UNDEF)
+            ++newVertices;
+        else if ((unsigned)index[i] >= (unsigned)sec->wallnum)
+            return -1;
+    }
+    if (sec->wallnum + newVertices > UINT16_MAX + 1)
+        return -1;
+    for (i = 0; i < indexCount; ++i)
+        if ((unsigned)elements[i] >= (unsigned)numvertices)
+            return -1;
 
-        for (i = 0; i < numelements * 3; i++)
-            if (index[elements[i]] == TESS_UNDEF && numelements * 3 <= s->indicescount)
-                    return 1;
+    // Keep the existing triangulation when a moving contour temporarily loses triangles.
+    if (indexCount < s->indicescount && !newVertices && !s->floor.extraVertexCount)
+        return 1;
+
+    if (newVertices != s->floor.extraVertexCount)
+    {
+        const auto size = (sec->wallnum + newVertices) * sizeof(_prvert);
+        s->floor.buffer = (_prvert *)Xrealloc(s->floor.buffer, size);
+        s->ceil.buffer = (_prvert *)Xrealloc(s->ceil.buffer, size);
+        s->floor.extraVertexCount = s->ceil.extraVertexCount = newVertices;
     }
 
-    if (s->floor.indices == nullptr || s->indicescount != numelements * 3)
+    std::vector<GLushort> vertexIndices;
+    if (newVertices)
     {
-        s->floor.indices = (GLushort *)Xrealloc(s->floor.indices, numelements * 3 * sizeof(GLushort));
-        s->ceil.indices  = (GLushort *)Xrealloc(s->ceil.indices, numelements * 3 * sizeof(GLushort));
-        s->indicescount  = numelements * 3;
-    }
-
-    for (j=0; j < s->indicescount; j++)
-    {
-        // FIXME: the tessellator is merging invalid features in the input,
-        // which causes problems with some of the "Star Trek" doors in Duke.
-        // the tessellator's behavior is correct, we just aren't handling it right yet
-
-        s->ceil.indices[j] = index[elements[j]];
-
-        if (index[elements[j]] == TESS_UNDEF)
+        // The tessellator splits intersecting edges at coordinates absent from the map's contour.
+        vertexIndices.resize(numvertices);
+        const auto vertices = tessGetVertices(prtess);
+        int nextVertex = sec->wallnum;
+        for (i = 0; i < numvertices; ++i)
         {
-            LOG_F(WARNING, "sector %d is a very sad sector", sectnum);
-            s->ceil.indices[j] = 0;
+            if (index[i] != TESS_UNDEF)
+            {
+                vertexIndices[i] = index[i];
+                continue;
+            }
+            const int dest = nextVertex++;
+            vertexIndices[i] = dest;
+            s->floor.buffer[dest] = s->ceil.buffer[dest] = {};
+            s->floor.buffer[dest].x = s->ceil.buffer[dest].x = vertices[3*i];
+            s->floor.buffer[dest].z = s->ceil.buffer[dest].z = vertices[3*i+2];
         }
+    }
+
+    if (s->indicescount != indexCount)
+    {
+        s->floor.indices = (GLushort *)Xrealloc(s->floor.indices, indexCount * sizeof(GLushort));
+        s->ceil.indices  = (GLushort *)Xrealloc(s->ceil.indices, indexCount * sizeof(GLushort));
+        s->indicescount  = indexCount;
+    }
+
+    for (j = 0; j < indexCount; ++j)
+    {
+        s->ceil.indices[j] = newVertices ? vertexIndices[elements[j]] : index[elements[j]];
         s->floor.indices[s->indicescount-j-1] = s->ceil.indices[j];
     }
 
@@ -3498,6 +3570,7 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
     auto sec        = (usectorptr_t)&sector[sectnum];
     auto s          = prsectors[sectnum];
     int  queuedmask = FALSE;
+    const bool colorPass = !depth || mirrors[depth - 1].plane;
 
     // If you're thinking of 'optimizing' the following logic, you'd better
     // provide compelling evidence that the generated code is more efficient
@@ -3519,10 +3592,14 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
     if (sec->floorstat & 1) {
         draw = FALSE;
 
-        if (!prdidsky)
+        if (colorPass && (unsigned)sec->floorpicnum < MAXTILES)
         {
-            polymer_getsky(sec->floorpicnum, sec->floorpal, sec->floorshade);
-            prdidsky = true;
+            setgotpic(sec->floorpicnum);
+            if (!prdidsky)
+            {
+                polymer_getsky(sec->floorpicnum, sec->floorpal, sec->floorshade);
+                prdidsky = true;
+            }
         }
     }
 
@@ -3537,12 +3614,17 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
 
     if (globalposz <= floorZ) {
         if (draw || (searchit == 2)) {
+            if (colorPass && (unsigned)sec->floorpicnum < MAXTILES)
+                setgotpic(sec->floorpicnum);
             if (searchit == 2) {
                 polymer_drawsearchplane(&s->floor, oldcolor, 0x02, (GLubyte *) &sectnum);
             }
             else {
                 calc_and_apply_fog(fogshade(sec->floorshade, sec->floorpal), sec->visibility,
                     get_floor_fogpal(sec));
+                // Deferred surfaces must not inherit the blend factors of a previously drawn sprite.
+                if (domasks)
+                    handle_blend(!!(sec->floorstat & 256), 0, !!(sec->floorstat & 128));
                 polymer_drawplane(&s->floor);
             }
         } else if (!domasks && cursectormaskcount && sec->floorstat & 384) {
@@ -3568,21 +3650,29 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
     if (sec->ceilingstat & 1) {
         draw = FALSE;
 
-        if (!prdidsky)
+        if (colorPass && (unsigned)sec->ceilingpicnum < MAXTILES)
         {
-            polymer_getsky(sec->ceilingpicnum, sec->ceilingpal, sec->ceilingshade);
-            prdidsky = true;
+            setgotpic(sec->ceilingpicnum);
+            if (!prdidsky)
+            {
+                polymer_getsky(sec->ceilingpicnum, sec->ceilingpal, sec->ceilingshade);
+                prdidsky = true;
+            }
         }
     }
 
     if (globalposz >= ceilZ) {
         if (draw || (searchit == 2)) {
+            if (colorPass && (unsigned)sec->ceilingpicnum < MAXTILES)
+                setgotpic(sec->ceilingpicnum);
             if (searchit == 2) {
                 polymer_drawsearchplane(&s->ceil, oldcolor, 0x01, (GLubyte *) &sectnum);
             }
             else {
                 calc_and_apply_fog(fogshade(sec->ceilingshade, sec->ceilingpal), sec->visibility,
                                    get_ceiling_fogpal(sec));
+                if (domasks)
+                    handle_blend(!!(sec->ceilingstat & 256), 0, !!(sec->ceilingstat & 128));
                 polymer_drawplane(&s->ceil);
             }
         } else if (!domasks && !queuedmask && cursectormaskcount &&
@@ -3612,25 +3702,6 @@ static int32_t      polymer_initwall(int16_t wallnum)
         w->bigportal = (GLfloat *)Xmalloc(4 * sizeof(GLfloat) * 5);
     //if (w->cap == NULL)
     //    w->cap = (GLfloat *)Xmalloc(4 * sizeof(GLfloat) * 3);
-
-    glGenBuffers(1, &w->wall.vbo);
-    glGenBuffers(1, &w->over.vbo);
-    glGenBuffers(1, &w->mask.vbo);
-    glGenBuffers(1, &w->stuffvbo);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, w->wall.vbo);
-    glBufferData(GL_ARRAY_BUFFER, 4 * sizeof(GLfloat) * 5, NULL, mapvbousage);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, w->over.vbo);
-    glBufferData(GL_ARRAY_BUFFER, 4 * sizeof(GLfloat) * 5, NULL, mapvbousage);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, w->mask.vbo);
-    glBufferData(GL_ARRAY_BUFFER, 4 * sizeof(GLfloat) * 5, NULL, mapvbousage);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, w->stuffvbo);
-    glBufferData(GL_ARRAY_BUFFER, 8 * sizeof(GLfloat) * 5, NULL, mapvbousage);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
 
     w->flags.empty = 1;
 
@@ -4071,17 +4142,9 @@ static void         polymer_updatewall(int16_t wallnum)
         const GLintptr thismaskoffset = thisoveroffset + proneplanesize;
         buildgl_bindBuffer(GL_ARRAY_BUFFER, prmapvbo);
         polymer_updatemapbuffer(thiswalloffset, proneplanesize, w->wall.buffer);
-        buildgl_bindBuffer(GL_ARRAY_BUFFER, prmapvbo);
         if (w->over.buffer)
             polymer_updatemapbuffer(thisoveroffset, proneplanesize, w->over.buffer);
-        buildgl_bindBuffer(GL_ARRAY_BUFFER, prmapvbo);
         polymer_updatemapbuffer(thismaskoffset, proneplanesize, w->mask.buffer);
-        if (polymerMapVertices.empty())
-        {
-            buildgl_bindBuffer(GL_ARRAY_BUFFER, w->stuffvbo);
-            glBufferSubData(GL_ARRAY_BUFFER, 0, 4 * sizeof(GLfloat)* 5, w->bigportal);
-        }
-        //glBufferSubData(GL_ARRAY_BUFFER, 4 * sizeof(GLfloat)* 5, 4 * sizeof(GLfloat)* 3, w->cap);
         buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
 
         w->wall.mapvbo_vertoffset = thiswalloffset / sizeof(_prvert);
@@ -4147,22 +4210,6 @@ static void         polymer_drawwall(int16_t sectnum, int16_t wallnum)
             polymer_drawplane(&w->mask);
     }
 
-    //if (!searchit && (sector[sectnum].ceilingstat & 1) &&
-    //    ((wall[wallnum].nextsector < 0) ||
-    //    !(sector[wall[wallnum].nextsector].ceilingstat & 1)))
-    //{
-    //    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-
-    //    buildgl_bindBuffer(GL_ARRAY_BUFFER, w->stuffvbo);
-    //    glVertexPointer(3, GL_FLOAT, 0, (const GLvoid*)(4 * sizeof(GLfloat) * 5));
-
-    //    glDrawArrays(GL_QUADS, 0, 4);
-
-    //    buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
-
-    //    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    //}
-
     if (automapping)
         bitmap_set(show2dwall, wallnum);
 
@@ -4177,7 +4224,8 @@ static void         polymer_computeplane(_prplane* p)
     _prvert*        buffer;
     GLfloat*        plane;
 
-    if (p->indices && (p->indicescount < 3))
+    const int vertexCount = p->vertcount + p->extraVertexCount;
+    if (p->vertcount < 3 || (p->indices && p->indicescount < 3))
         return; // corrupt sector (E3L4, I'm looking at you)
 
     buffer = p->buffer;
@@ -4186,13 +4234,11 @@ static void         polymer_computeplane(_prplane* p)
     i = 0;
     do
     {
-        int const imax = (p->indices) ? (p->indicescount) : (p->vertcount);
-        int const index0 = INDICE(0);
-        if (index0 > imax) return;
-        int const index1 = INDICE(1);
-        if (index1 > imax) return;
-        int const index2 = INDICE(2);
-        if (index2 > imax) return;
+        int const index0 = p->indices ? p->indices[i] : i;
+        int const index1 = p->indices ? p->indices[i+1] : (i+1) % p->vertcount;
+        int const index2 = p->indices ? p->indices[i+2] : (i+2) % p->vertcount;
+        if (max(index0, max(index1, index2)) >= vertexCount)
+            return;
 
         vec1[0] = buffer[index1].x - buffer[index0].x; //x1
         vec1[1] = buffer[index1].y - buffer[index0].y; //y1
@@ -4251,7 +4297,7 @@ static void         polymer_computeplane(_prplane* p)
         }
         i+= (p->indices) ? 3 : 1;
     }
-    while ((p->indices && i < p->indicescount) ||
+    while ((p->indices && i + 2 < p->indicescount) ||
           (!p->indices && i < p->vertcount));
 }
 
@@ -4535,8 +4581,9 @@ void                polymer_updatesprite(int32_t snum)
 
             if (wallnum != -1 && ((ws != nullptr && !ws->invalid) || polymost_testintersection(tspr->xyz, { (int)vf.x, (int)vf.y }, wallnum)))
             {
-                fix16_t const ang16 = (gethiq16angle(wall[wallnum].x - POINT2(wallnum).x,
-                                                     wall[wallnum].y - POINT2(wallnum).y) + F16(1536)) & 0x7FFFFFF;
+                const int32_t dx = POINT2(wallnum).x - wall[wallnum].x;
+                const int32_t dy = POINT2(wallnum).y - wall[wallnum].y;
+                fix16_t const ang16 = (gethiq16angle(-dx, -dy) + F16(1536)) & 0x7FFFFFF;
 
                 if (fix16_to_float(fix16_abs(getq16angledelta(fix16_from_int(tspr->ang), ang16))) <= MAXINTERSECTIONANGDIFF)
                 {
@@ -4544,6 +4591,17 @@ void                polymer_updatesprite(int32_t snum)
                         ws->invalid = 0;
 
                     ang = fix16_to_float(((ang16 + F16(1024)) & 0x7FFFFFF)) * (360.f / 2048.f);
+
+                    // Give coplanar wall sprites a one-unit gap from their wall on ANGLE.
+                    if (metalBackendActive())
+                    {
+                        const float length = hypotf(float(dx), float(dy));
+                        if (length > 0.f)
+                        {
+                            spos[0] += float(dx) / length;
+                            spos[2] += float(dy) / length;
+                        }
+                    }
                 }
             }
 
@@ -4671,6 +4729,16 @@ static void polymer_getsky(int16_t picnum, uint8_t pal, int8_t shade)
     }
 }
 
+PolymerSkyState polymer_sky_state()
+{
+    return { cursky, uint8_t(curskypal), curskyshade };
+}
+
+void polymer_restore_sky(PolymerSkyState state)
+{
+    polymer_getsky(state.tile, state.palette, state.shade);
+}
+
 void         polymer_drawsky(int16_t tilenum, char palnum, int8_t shade)
 {
     float           pos[3];
@@ -4694,7 +4762,7 @@ void         polymer_drawsky(int16_t tilenum, char palnum, int8_t shade)
 
     if (pth && (pth->flags & PTH_SKYBOX))
         polymer_drawskybox(tilenum, palnum, shade);
-    else
+    else if (tilesiz[tilenum].x > 0 && tilesiz[tilenum].y > 0)
         polymer_drawartsky(tilenum, palnum, shade);
 
     glPopMatrix();
@@ -4711,86 +4779,60 @@ static void         polymer_initartsky(void)
     }
 }
 
-static inline void polymer_drawartskyquad(int32_t p1, int32_t p2, GLfloat height)
+static inline void polymer_drawartskyquad(int32_t p1, int32_t p2, float top, float height, float u0, float u1)
 {
-    polymost_startBufferedDrawing(4);
-    polymost_bufferVert({ artskydata[(p1 * 2) + 1], height, artskydata[p1 * 2] }, { 0.f, 0.f });
-    polymost_bufferVert({ artskydata[(p1 * 2) + 1], -height, artskydata[p1 * 2] }, { 0.0f, 1.0f });
-    polymost_bufferVert({ artskydata[(p2 * 2) + 1], -height, artskydata[p2 * 2] }, { 1.0f, 1.0f });
-    polymost_bufferVert({ artskydata[(p2 * 2) + 1], height, artskydata[p2 * 2] }, { 1.0f, 0.0f });
-    polymost_finishBufferedDrawing(GL_QUADS);
+    const float topY = max(top, height * .5f), bottomY = min(top - height, -height * .5f);
+    const float v0 = (top - topY) / height, v1 = (top - bottomY) / height;
+    const vec3f_t topLeft{artskydata[p1 * 2 + 1], topY, artskydata[p1 * 2]};
+    const vec3f_t bottomLeft{topLeft.x, bottomY, topLeft.z};
+    const vec3f_t topRight{artskydata[p2 * 2 + 1], topY, artskydata[p2 * 2]};
+    const vec3f_t bottomRight{topRight.x, bottomY, topRight.z};
+    const float mid = (u0 + u1) * .5f;
+
+    polymost_startBufferedDrawing(6);
+    polymost_bufferVert(topLeft, {u0, v0});
+    polymost_bufferVert(bottomLeft, {u0, v1});
+    polymost_bufferVert(bottomRight, {u1, v1});
+    polymost_bufferVert(topLeft, {u0, v0});
+    polymost_bufferVert(bottomRight, {u1, v1});
+    polymost_bufferVert(topRight, {u1, v0});
+    polymost_finishBufferedDrawing(GL_TRIANGLES);
+
+    // Sample the edge rows above and below the artwork.
+    polymost_startBufferedDrawing(6);
+    polymost_bufferVert(topLeft, {u0, v0});
+    polymost_bufferVert(topRight, {u1, v0});
+    polymost_bufferVert({0.f, topY, 0.f}, {mid, v0});
+    polymost_bufferVert(bottomRight, {u1, v1});
+    polymost_bufferVert(bottomLeft, {u0, v1});
+    polymost_bufferVert({0.f, bottomY, 0.f}, {mid, v1});
+    polymost_finishBufferedDrawing(GL_TRIANGLES);
 }
 
 static void         polymer_drawartsky(int16_t tilenum, char palnum, int8_t shade)
 {
-    pthtyp*         pth;
-    //GLuint          glpics[PSKYOFF_MAX];
-    GLfloat         glcolors[PSKYOFF_MAX][3];
-    int32_t         i, j;
-    GLfloat         height = 2.45f / 2.0f;
+    int32_t skyBits, yOffset, yScale;
+    const int8_t *skyOffsets = getpsky(tilenum, nullptr, &skyBits, &yOffset, &yScale);
+    const int32_t tileCount = 1 << clamp(skyBits, 0, 4);
+    const int32_t sideCount = max(8, tileCount);
+    const int32_t increment = PSKYOFF_MAX / sideCount;
+    const int32_t sidesPerTile = sideCount / tileCount;
+    const float tileScale = 1.f / sidesPerTile;
 
-    int32_t dapskybits;
-    const int8_t *dapskyoff = getpsky(tilenum, NULL, &dapskybits, NULL, NULL);
-    const int32_t numskytiles = 1<<dapskybits;
-    const int32_t numskytilesm1 = numskytiles-1;
+    // The original cylinder spans 2.45 units for a 256-pixel sky at unit scale.
+    const float skyScale = 2.45f * (yScale > 0 ? yScale : 65536) / (256.f * 65536.f);
+    const float height = skyScale * tilesiz[tilenum].y;
+    const float top = height * .5f + yOffset * skyScale;
 
-    i = 0;
-    while (i < numskytiles)
-    {
-        int16_t picnum = tilenum + dapskyoff[i];
-        // Prevent oob by bad user input:
-        if (picnum >= MAXTILES)
-            picnum = MAXTILES-1;
-
-        tileUpdatePicnum(&picnum, 0);
-        if (!waloff[picnum])
-            tileLoad(picnum);
-        pth = texcache_fetch(picnum, palnum, 0, DAMETH_NOMASK);
-        //glpics[i] = pth ? pth->glpic : 0;
-
-        glcolors[i][0] = glcolors[i][1] = glcolors[i][2] = getshadefactor(shade);
-
-        if (pth)
-        {
-            // tinting
-            polytintflags_t const tintflags = hictinting[palnum].f;
-            if (!(tintflags & HICTINT_PRECOMPUTED))
-            {
-                if (pth->flags & PTH_HIGHTILE)
-                {
-                    if (pth->palnum != palnum || (pth->effects & HICTINT_IN_MEMORY) || (tintflags & HICTINT_APPLYOVERALTPAL))
-                        hictinting_apply(glcolors[i], palnum);
-                }
-                else if (tintflags & (HICTINT_USEONART|HICTINT_ALWAYSUSEART))
-                    hictinting_apply(glcolors[i], palnum);
-            }
-
-            // global tinting
-            if ((pth->flags & PTH_HIGHTILE) && have_basepal_tint())
-                hictinting_apply(glcolors[i], MAXPALOOKUPS-1);
-
-            globaltinting_apply(glcolors[i]);
-        }
-
-        i++;
-    }
     buildgl_setEnabled(GL_TEXTURE_2D);
-    i = 0;
-    j = 0;
-    int32_t const increment = PSKYOFF_MAX>>max(3, dapskybits);  // In Polymer, an ART sky has 8 or 16 sides...
-//    buildgl_bindSamplerObject(0, PTH_TEMP_SKY_HACK);
-    while (i < PSKYOFF_MAX)
+    for (int32_t i = 0, j = 0; i < PSKYOFF_MAX; i += increment, ++j)
     {
-        // ... but in case a multi-psky specifies less than 8, repeat cyclically:
-        const int8_t tileofs = j&numskytilesm1;
-        polymer_inb4rotatesprite(tilenum+dapskyoff[tileofs], palnum, shade, DAMETH_CLAMPED);
-        glColor4f(glcolors[tileofs][0], glcolors[tileofs][1], glcolors[tileofs][2], 1.0f);
-        //buildgl_bindTexture(GL_TEXTURE_2D, glpics[tileofs]);
-        polymer_drawartskyquad(i, (i + increment) & (PSKYOFF_MAX - 1), height);
+        const float u0 = (j % sidesPerTile) * tileScale;
+        int16_t picnum = clamp<int32_t>(tilenum + skyOffsets[j / sidesPerTile], 0, MAXTILES - 1);
+        tileUpdatePicnum(&picnum, 0);
+        polymer_inb4rotatesprite(picnum, palnum, shade, DAMETH_CLAMPED, true);
+        polymer_drawartskyquad(i, (i + increment) & (PSKYOFF_MAX - 1), top, height, u0, u0 + tileScale);
         polymer_postrotatesprite();
-
-        i += increment;
-        ++j;
     }
 
     buildgl_bindSamplerObject(0, 0);
@@ -5818,7 +5860,9 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
         texunit++;
 
         glUniform1f(prprogram.uniform_shadeOffset, (GLfloat)material->shadeoffset);
-        if (r_usenewshading == 4)
+        if (material->visibility == 0)
+            glUniform1f(prprogram.uniform_visibility, 0.f);
+        else if (r_usenewshading == 4)
         {
             // the fog in Polymer is a sphere insted of a plane, the furthest visible point should be the same as Polymost
             glUniform1f(prprogram.uniform_visibility, globalvisibility / 262144.f * material->visibility);

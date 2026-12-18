@@ -372,6 +372,14 @@ extern int32_t polymost_lintersect(int32_t x1, int32_t y1, int32_t x2, int32_t y
 
 static FORCE_INLINE bool polymost_testintersection(vec3_t const &pos, vec2_t const &v, int16_t wallnum)
 {
+    const int64_t dx = int64_t(POINT2(wallnum).x) - wall[wallnum].x;
+    const int64_t dy = int64_t(POINT2(wallnum).y) - wall[wallnum].y;
+    const int64_t x = int64_t(pos.x) - wall[wallnum].x;
+    const int64_t y = int64_t(pos.y) - wall[wallnum].y;
+    const int64_t along = x * dx + y * dy;
+    if (x * dy == y * dx && along >= 0 && along <= dx * dx + dy * dy)
+        return true;
+
     return ((pos.x - v.x) + (pos.x + v.x)) == (wall[wallnum].x + POINT2(wallnum).x)
         || ((pos.y - v.y) + (pos.y + v.y)) == (wall[wallnum].y + POINT2(wallnum).y)
         || polymost_lintersect(pos.x - v.x, pos.y - v.y, pos.x + v.x, pos.y + v.y, wall[wallnum].x, wall[wallnum].y, POINT2(wallnum).x, POINT2(wallnum).y);

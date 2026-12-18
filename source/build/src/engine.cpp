@@ -9484,6 +9484,9 @@ int32_t renderDrawRoomsQ16(int32_t daposx, int32_t daposy, int32_t daposz,
     int32_t i, j, /*cz, fz,*/ closest;
     int16_t *shortptr1, *shortptr2;
 
+#if defined USE_OPENGL && defined POLYMER
+    const bool clearPolymerColor = beforedrawrooms || offscreenrendering || editstatus;
+#endif
     beforedrawrooms = 0;
 
     set_globalpos(daposx, daposy, daposz);
@@ -9607,7 +9610,7 @@ int32_t renderDrawRoomsQ16(int32_t daposx, int32_t daposy, int32_t daposz,
             }
         }
 #  endif
-        polymer_glinit();
+        polymer_glinit(clearPolymerColor);
         polymer_drawrooms(daposx, daposy, daposz, daang, dahoriz, dacursectnum);
         buildgl_setDisabled(GL_CULL_FACE);
         polymost2d = 0;

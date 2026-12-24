@@ -61,6 +61,8 @@ void polymostMetalNoteUnsupported();
 void polymostMetalWriteReference(const unsigned char *rgb, const float *depth, int width, int height);
 
 void polymostMetalBenchmarkLoaded();
+bool metalRendererBenchmark();
+void metalRendererFrame();
 void polymostMetalBenchmarkPose(int x, int y, int z, int angle, int horizon, int sector);
 void polymostMetalSetSwapInterval(int interval);
 void polymostMetalFinishWork();

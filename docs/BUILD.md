@@ -31,15 +31,54 @@ Run `python3 scripts/test-metal-qa.py` for offline checks of the image reader, t
 ```sh
 app="./dist/EDuke32 Metal Beta.app"
 python3 scripts/qa-metal.py "$app" /path/to/DUKE3D.GRP ./dist/qa-mirror --background --feature mirror --window 1024 768
-python3 scripts/qa-metal.py "$app" /path/to/DUKE3D.GRP ./dist/qa-motion --background --maxfps 60
+python3 scripts/qa-metal.py "$app" /path/to/DUKE3D.GRP ./dist/qa-motion --background --window 3840 2160
 python3 scripts/qa-metal.py "$app" /path/to/fury.grp ./dist/qa-aftershock --background --save /path/to/save0001.esv
 ```
 
-With `--background`, the engine uses a hidden 960×540 SDL window by default, disables music and sound, skips Setup and leaves the mouse free. It refuses fullscreen fallback. The runner checks for hidden-window support before starting the process and looks for confirmation in `boot.log`. It terminates the child after collecting the result, so the log may end with `SIGTERM`. The output contains a temporary profile, including a copy of any supplied save. Keep these files private.
+With `--background`, the engine uses a hidden 960×540 SDL window by default, skips Setup and leaves the mouse free. The runner mutes music and effects and sets `EDUKE32_AUDIO_DISABLED=1` for the child process. The mixer uses a software clock and leaves the Mac’s audio output closed. This also works with the released 0.1.19 engine. It refuses fullscreen fallback. The runner checks for hidden-window support before starting the process and checks `boot.log` for an unfocused window and the silent driver. Opening a CoreAudio output fails the test. It terminates the child after collecting the result, so the log may end with `SIGTERM`. The output contains a temporary profile, including a copy of any supplied save. Keep these files private.
+
+By default the runner disables the engine frame limiter and VSync. The CLI option `--maxfps 0` selects the same mode. Both write `r_maxfps -2` to the temporary profile because EDuke32 interprets `r_maxfps 0` as a 1,000 FPS cap. Background checks read both settings back from the engine at startup and fail if either value is missing or different. Use `--maxfps 30` through `--maxfps 1000` for a specific cap and `--vsync` to request synchronization.
 
 Use `--feature replacements` to exercise the generated texture and model inputs. Native Metal uses its documented fallback for replacements. The manual ANGLE comparison requires a visible window and cannot run with `--background`.
 
-Hidden motion runs check that the scene moves and GPU commands finish. macOS can return zero presentation timestamps for hidden windows. Only use visible runs to evaluate presentation cadence. Omitting both `--background` and `--window` selects fullscreen. The `--vsync`, `--maxfps` and `--silent` options affect the temporary profile.
+For a 1:1 UHD check, use `--background --feature mirror --window 3840 2160`. The output log should show `composite=1` by default. To exercise direct rendering at 1:1, explicitly enable VSync or a positive frame cap and check for `composite=0`. A scaled UHD window always uses the compositor. The capture check requires both color images and the complete 3840 × 2160 depth buffer. At 1:1 it compares the two PPM files byte for byte.
+
+Hidden motion runs check that the scene moves and GPU commands finish. macOS can return zero presentation timestamps for hidden windows. The report counts frames without a timestamp. It only computes presentation intervals between consecutive frames with valid timestamps. It also shows GPU work and drawable waits for the longest GPU completion interval. Only use visible runs to evaluate presentation cadence. Omitting both `--background` and `--window` selects fullscreen. The `--vsync`, `--maxfps` and `--silent` options affect the temporary profile.
+
+### Measure offscreen throughput
+
+Use 0.1.20 Beta or later. The 0.1.19 engine lacks this option. To compare the same 4K scene with and without Metal drawable acquisition, run the two commands sequentially.
+
+```sh
+python3 scripts/qa-metal.py ./eduke32 /path/to/DUKE3D.GRP ./dist/qa-control --background --window 3840 2160
+python3 scripts/qa-metal.py ./eduke32 /path/to/DUKE3D.GRP ./dist/qa-offscreen --background --window 3840 2160 --offscreen
+```
+
+For Aftershock, supply the local `fury.grp` and add `--save /path/to/save0001.esv` to both commands. Use new output directories. The offscreen option requires hidden motion with VSync and the engine limiter disabled. By default it runs native Polymost, keeping scene rendering, the UHD compositor and the three frames in flight. A private Metal texture in each frame slot replaces the display surface. The GPU still completes the command buffers. The report checks for consecutive frame IDs, zero drawable acquisition time and no presentation callbacks. The [measurements](TESTING.md#offscreen-4k-throughput) describe rendering capacity under those conditions. They cannot establish visible FPS or input latency.
+
+### Compare Classic, Polymost and Polymer
+
+Use a fresh output directory for each scene. The following command runs the same 3840 × 2160 route three times per renderer, rotating the order each round.
+
+```sh
+python3 scripts/qa-metal.py ./eduke32 /path/to/DUKE3D.GRP ./dist/qa-duke \
+    --background --offscreen --compare-renderer all
+```
+
+The runner prints the median FPS per renderer and saves nine measurements in `comparisons.csv`. It verifies the executable hash and starting position across runs. Each run uses a temporary profile, including a private copy of the save when requested. The runner removes that profile after each run and keeps a diagnostic log if a comparison fails.
+
+To keep individual profiles and logs for debugging, run each renderer separately. Keep profiles and any save copies private.
+
+```sh
+for renderer in classic polymost polymer; do
+    python3 scripts/qa-metal.py ./eduke32 /path/to/DUKE3D.GRP "./dist/qa-$renderer" \
+        --background --offscreen --compare-renderer "$renderer" || break
+done
+```
+
+For Aftershock, replace the game archive and add `--save` as above. Classic renders at 8 bits per pixel and converts the palette for output. Polymer uses GL4ES and ANGLE Metal. Both draw to an EGL pixel buffer instead of swapping a window surface. Polymost renders to private Metal textures.
+
+Each comparison waits for queued work to finish after a three-second warmup, runs the same five-second motion script, then waits for the last frame to finish. The runner divides the frame count by the actual elapsed time, including the final wait. It checks the active renderer, color depth, internal size, motion and timing settings in `renderer.csv`. The [comparison results](TESTING.md#three-renderers-at-4k) cover whole frames including CPU work. Use the default Polymost benchmark for individual Metal command timings.
 
 ## Package the app as a ZIP
 

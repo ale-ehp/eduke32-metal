@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Offline checks for Metal QA. These tests never launch a game."""
+import configparser
 import contextlib
+import csv
 import importlib.util
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -33,6 +36,31 @@ class MetalQA(unittest.TestCase):
                     stream.truncate(size + delta)
                     self.assertEqual(qa.complete_ppm(path), delta == 0)
 
+    def test_uhd_capture_needs_depth_and_matching_native_pixels(self):
+        def ppm(name, width, height, first=0):
+            with (self.root / name).open("wb") as stream:
+                stream.write(f"P6\n{width} {height}\n255\n".encode())
+                length = stream.tell() + width * height * 3
+                stream.write(bytes([first]))
+                stream.truncate(length)
+
+        ppm("metal-room.ppm", 1104, 900)
+        self.assertFalse(qa.complete_uhd_capture(self.root))
+        ppm("metal-uhd.ppm", 3840, 2160)
+        self.assertFalse(qa.complete_uhd_capture(self.root))
+        with (self.root / "metal-depth.f32").open("wb") as depth:
+            depth.truncate(3840 * 2160 * 4 - 1)
+            self.assertFalse(qa.complete_uhd_capture(self.root))
+            depth.truncate(3840 * 2160 * 4)
+        self.assertTrue(qa.complete_uhd_capture(self.root))
+        ppm("metal-room.ppm", 3840, 2160)
+        self.assertTrue(qa.complete_uhd_capture(self.root))
+        ppm("metal-room.ppm", 3840, 2160, first=255)
+        with self.assertRaisesRegex(SystemExit, "differs"):
+            qa.complete_uhd_capture(self.root)
+        ppm("metal-uhd.ppm", 1920, 1080)
+        self.assertFalse(qa.complete_uhd_capture(self.root))
+
     def test_bad_ppm(self):
         path = self.root / "frame.ppm"
         for data in (b"", b"P6\n", b"P6\n0 0\n255\n", b"P6\na 1\n255\n",
@@ -60,18 +88,253 @@ class MetalQA(unittest.TestCase):
                 self.assertIn(message, err.getvalue())
                 launch.assert_not_called()
 
-    def report(self, extended, presentation):
+    def test_reject_offscreen_before_launch(self):
+        hidden = self.root / "hidden-engine"
+        hidden.write_bytes(b"EDUKE32_METAL_QA_HIDDEN")
+        offscreen = self.root / "offscreen-engine"
+        offscreen.write_bytes(b"EDUKE32_METAL_QA_HIDDEN EDUKE32_METAL_QA_OFFSCREEN")
+        for engine, options, message in (
+            (offscreen, "", "--offscreen"),
+            (offscreen, "--background --angle", "--offscreen"),
+            (offscreen, "--background --feature mirror", "--offscreen"),
+            (offscreen, "--background --vsync", "--offscreen"),
+            (offscreen, "--background --maxfps 120", "--offscreen"),
+            (hidden, "--background", "offscreen"),
+        ):
+            args = ["qa-metal.py", str(engine), str(engine), str(self.root / "output"), "--offscreen"]
+            with self.subTest(engine=engine.name, options=options), patch.object(sys, "argv", args + options.split()), \
+                    patch.object(qa.subprocess, "Popen") as launch, contextlib.redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit) as exc:
+                    qa.main()
+                self.assertEqual(exc.exception.code, 2)
+                diagnostic = err.getvalue().splitlines()[-1]
+                self.assertIn(message, diagnostic)
+                self.assertNotIn("unrecognized arguments", diagnostic)
+                launch.assert_not_called()
+
+    def test_audio_disabled_environment_at_launch(self):
+        engine = self.root / "engine"
+        engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN")
+        for background in (False, True):
+            for inherited in (None, "0"):
+                with self.subTest(background=background, inherited=inherited):
+                    output = self.root / f"output-{background}-{inherited}"
+                    args = ["qa-metal.py", str(engine), str(engine), str(output)]
+                    env = {} if inherited is None else {"EDUKE32_AUDIO_DISABLED": inherited}
+                    if background:
+                        args.append("--background")
+                    with patch.object(sys, "argv", args), patch.dict(os.environ, env, clear=True), \
+                            patch.object(qa.subprocess, "Popen", side_effect=OSError("mock launch")) as launch:
+                        with self.assertRaisesRegex(OSError, "mock launch"):
+                            qa.main()
+                        self.assertEqual(os.environ.get("EDUKE32_AUDIO_DISABLED"), inherited)
+                    launch.assert_called_once()
+                    self.assertEqual(launch.call_args.kwargs["env"].get("EDUKE32_AUDIO_DISABLED"),
+                                     "1" if background else inherited)
+
+    def test_background_requires_silent_driver(self):
+        window = "Hidden Metal QA window 960x540, no input focus.\n"
+        silent = "Audio output disabled for this session.\n"
+        timing = "'r_maxfps' is '-2'\n'r_vsync' is '0'\n"
+        valid = window + silent + timing
+        qa.verify_background(valid, -2, 0)
+        for driver in ("HAL", "AudioQueue"):
+            with self.subTest(driver=driver), self.assertRaisesRegex(SystemExit, "CoreAudio"):
+                qa.verify_background(valid + f"Using CoreAudio {driver} output only on speakers", -2, 0)
+        with self.assertRaisesRegex(SystemExit, "software audio"):
+            qa.verify_background(window + timing, -2, 0)
+        with self.assertRaisesRegex(SystemExit, "unfocused"):
+            qa.verify_background(silent + timing, -2, 0)
+
+    def test_background_requires_timing_confirmation(self):
+        log = ("Hidden Metal QA window 960x540, no input focus.\n"
+               "Audio output disabled for this session.\n"
+               "'r_maxfps' is '120'\n'r_vsync' is '1'\n")
+        qa.verify_background(log, 120, 1)
+        with self.assertRaisesRegex(SystemExit, "r_maxfps"):
+            qa.verify_background(log, -2, 1)
+        with self.assertRaisesRegex(SystemExit, "r_vsync"):
+            qa.verify_background(log, 120, 0)
+        with self.assertRaisesRegex(SystemExit, "r_vsync"):
+            qa.verify_background(log.split("'r_vsync'")[0], 120, 1)
+
+    def test_background_timing_config_at_launch(self):
+        engine = self.root / "engine"
+        engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN EDUKE32_METAL_QA_OFFSCREEN")
+        cases = (
+            ("default", [], "-2", "0"),
+            ("unlimited", ["--maxfps", "0"], "-2", "0"),
+            ("capped", ["--maxfps", "120", "--vsync"], "120", "1"),
+            ("offscreen", ["--offscreen"], "-2", "0"),
+        )
+        for name, options, maxfps, vsync in cases:
+            with self.subTest(name=name):
+                output = self.root / name
+                args = ["qa-metal.py", str(engine), str(engine), str(output), "--background", *options]
+                with patch.object(sys, "argv", args), \
+                        patch.object(qa.subprocess, "Popen", side_effect=OSError("mock launch")) as launch:
+                    with self.assertRaisesRegex(OSError, "mock launch"):
+                        qa.main()
+                launch.assert_called_once()
+                self.assertEqual(launch.call_args.kwargs["env"].get("EDUKE32_METAL_QA_OFFSCREEN"),
+                                 "1" if "--offscreen" in options else None)
+                profile = launch.call_args.kwargs["cwd"]
+                self.assertEqual(profile, output.resolve() / "profile")
+                commands = (profile / "autoexec.cfg").read_text().splitlines()
+                for key, value in (("r_maxfps", maxfps), ("r_vsync", vsync)):
+                    self.assertLess(commands.index(f"{key} {value}"), commands.index(key))
+
+    def test_compare_renderer_requires_supported_offscreen_engine(self):
+        cases = (
+            ("without-background", ["--offscreen"], b"HIDDEN OFFSCREEN COMPARE", "--background"),
+            ("without-offscreen", ["--background"], b"HIDDEN OFFSCREEN COMPARE", "--offscreen"),
+            ("without-hidden-support", ["--background", "--offscreen"], b"OFFSCREEN COMPARE", "hidden"),
+            ("without-offscreen-support", ["--background", "--offscreen"], b"HIDDEN COMPARE", "offscreen"),
+            ("without-compare-support", ["--background", "--offscreen"], b"HIDDEN OFFSCREEN", "renderer comparison"),
+        )
+        for name, options, markers, message in cases:
+            with self.subTest(name=name):
+                engine = self.root / name
+                engine.write_bytes(b" ".join(b"EDUKE32_METAL_QA_" + marker for marker in markers.split()))
+                args = ["qa-metal.py", str(engine), str(engine), str(self.root / "output"),
+                        "--compare-renderer", "classic", *options]
+                with patch.object(sys, "argv", args), patch.object(qa.subprocess, "Popen") as launch, \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    with self.assertRaises(SystemExit) as exc:
+                        qa.main()
+                self.assertEqual(exc.exception.code, 2)
+                diagnostic = err.getvalue().splitlines()[-1]
+                self.assertIn(message, diagnostic)
+                self.assertNotIn("unrecognized arguments", diagnostic)
+                launch.assert_not_called()
+
+    def test_compare_renderer_profile_at_launch(self):
+        engine = self.root / "engine"
+        engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN EDUKE32_METAL_QA_OFFSCREEN EDUKE32_METAL_QA_COMPARE")
+        for renderer, mode, bpp in (("classic", 0, 8), ("polymost", 3, 32), ("polymer", 4, 32)):
+            with self.subTest(renderer=renderer):
+                output = self.root / renderer
+                args = ["qa-metal.py", str(engine), str(engine), str(output),
+                        "--background", "--offscreen", "--compare-renderer", renderer]
+                with patch.object(sys, "argv", args), \
+                        patch.object(qa.subprocess, "Popen", side_effect=OSError("mock launch")) as launch:
+                    with self.assertRaisesRegex(OSError, "mock launch"):
+                        qa.main()
+                launch.assert_called_once()
+                child = launch.call_args.kwargs
+                self.assertEqual(child["env"]["EDUKE32_METAL_QA_COMPARE"], "1")
+                config = configparser.ConfigParser()
+                config.read(child["cwd"] / "eduke32.cfg")
+                screen = config["Screen Setup"]
+                for key, value in (("MetalRenderer", mode), ("ScreenBPP", bpp),
+                                   ("ScreenWidth", 3840), ("ScreenHeight", 2160)):
+                    self.assertEqual(screen.getint(key), value, key)
+
+    def test_compare_all_rotates_order_and_removes_profiles(self):
+        engine = self.root / "engine"
+        engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN EDUKE32_METAL_QA_OFFSCREEN EDUKE32_METAL_QA_COMPARE")
+        output = self.root / "results"
+        save = self.root / "original.esv"
+        save.write_bytes(b"test save")
+        args = ["qa-metal.py", str(engine), str(engine), str(output), "--save", str(save),
+                "--background", "--offscreen", "--compare-renderer", "all"]
+
+        def finish(cmd, cwd, env, stdout, stderr):
+            self.assertEqual((cwd / "save0001.esv").read_bytes(), save.read_bytes())
+            self.assertEqual(env["EDUKE32_METAL_QA_HIDDEN"], "1")
+            self.assertEqual(env["EDUKE32_METAL_QA_OFFSCREEN"], "1")
+            cfg = configparser.ConfigParser()
+            cfg.read(cwd / "eduke32.cfg")
+            screen = cfg["Screen Setup"]
+            mode = screen.getint("MetalRenderer")
+            bpp = screen.getint("ScreenBPP")
+            stdout.write("Hidden Metal QA window, no input focus\nAudio output disabled for this session.\n"
+                         "'r_maxfps' is '-2'\n'r_vsync' is '0'\nION BENCH SAVE loaded:\n"
+                         "EDuke32 QA EGL pbuffer 3840x2160\nMetal room offscreen\n")
+            Path(env["EDUKE32_METAL_BENCH"]).write_text(
+                "renderer,bpp,width,height,frames,elapsed_ns,x0,y0,x1,y1,maxfps,vsync\n"
+                f"{mode},{bpp},3840,2160,510,5100000000,1,2,3,4,-2,0\n# complete\n")
+            return unittest.mock.Mock(**{"poll.return_value": None})
+
+        with patch.object(sys, "argv", args), patch.object(qa.subprocess, "Popen", side_effect=finish), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            qa.main()
+        self.assertEqual(out.getvalue().count("median 100.00 FPS"), 3)
+        self.assertEqual(list(output.iterdir()), [output / "comparisons.csv"])
+        self.assertEqual(save.read_bytes(), b"test save")
+        with (output / "comparisons.csv").open() as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual([int(row["renderer"]) for row in rows], [0, 3, 4, 3, 4, 0, 4, 0, 3])
+        self.assertEqual([int(row["run"]) for row in rows], [1] * 3 + [2] * 3 + [3] * 3)
+
+    def test_compare_all_rejects_changes_and_cleans_up(self):
+        for field in ("engine", "position", "failure"):
+            output = self.root / field
+            args = ["qa-metal.py", "engine", "game.grp", str(output), "--background",
+                    "--offscreen", "--compare-renderer", "all"]
+
+            def sample(job, parser):
+                job.output.mkdir()
+                (job.output / "save0001.esv").write_bytes(b"private")
+                if field == "failure":
+                    log = job.output / "boot.log"
+                    log.write_text("test failure")
+                    raise SystemExit(f"Test incomplete. See {log}")
+                changed = job.compare_renderer != "classic"
+                sha = "second" if changed and field == "engine" else "first"
+                (job.output / "build-sha256.txt").write_text(sha)
+                return dict(x0=int(changed and field == "position"), y0=0, frames=500, elapsed_ns=5_000_000_000)
+
+            with self.subTest(field=field), patch.object(sys, "argv", args), \
+                    patch.object(qa, "run_one", side_effect=sample), \
+                    self.assertRaisesRegex(SystemExit, "failed.log" if field == "failure" else "changed"):
+                qa.main()
+            self.assertFalse(list(output.rglob("save0001.esv")))
+            if field == "failure":
+                self.assertEqual((output / "failed.log").read_text(), "test failure")
+
+    def test_compare_renderer_results(self):
+        header = b"renderer,bpp,width,height,frames,elapsed_ns,x0,y0,x1,y1,maxfps,vsync\n"
+        row = b"0,8,3840,2160,510,5100000000,1,2,3,4,-2,0\n"
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            qa.report_comparison(header + row + b"# complete\n", "classic")
+        self.assertIn("100.00 FPS", out.getvalue())
+        for bad in (b"", row * 2, row.replace(b"0,8,", b"4,32,"), row.replace(b"3840", b"960"),
+                    row.replace(b"5100000000", b"4999999999"), row.replace(b"3,4", b"1,2"),
+                    row.replace(b"-2,0", b"120,0"), row.replace(b"-2,0", b"-2,1")):
+            with self.subTest(row=bad), self.assertRaises(SystemExit):
+                qa.report_comparison(header + bad, "classic")
+
+    def report(self, extended, presentation, offscreen=False, acquire_ns=1500000, skip=None):
         path = self.root / "sample.csv"
         header = "completion_ns,gpu_start_s,gpu_end_s,cpu_scene_ns,cpu_encode_ns,x,y,sector"
-        lines = ["# motion-start,1000000000", "# motion-end,6000000000",
-                 header + (",acquire_ns,reuse_ns" if extended else "")]
+        if extended:
+            header = "frame," + header + ",acquire_ns,reuse_ns"
+        lines = ["# motion-start,1000000000", "# motion-end,6000000000", header]
+        if offscreen:
+            lines.insert(2, "# offscreen,1")
         for i in range(1, 7):
-            lines.append(f"{i * 10**9},{i - 0.001},{i},10000,2000000,{i},0,1" +
-                         (",1500000,1000" if extended else ""))
-        lines.extend(f"# presented,{i},0,{t}" for i, t in enumerate(presentation))
+            if i == skip:
+                continue
+            row = f"{i * 10**9},{i - 0.001},{i},10000,2000000,{i},0,1"
+            lines.append(f"{i - 1},{row},{acquire_ns},1000" if extended else row)
+        lines.extend(f"# presented,{i},0,{t}" for i, t in enumerate(presentation) if t is not None)
         path.write_text("\n".join(lines + ["# complete", ""]))
         return subprocess.check_output([sys.executable, str(scripts.parent / "metal-motion-report.py"),
-                                        str(path)], text=True)
+                                        str(path)], text=True, stderr=subprocess.STDOUT)
+
+    def test_offscreen_report(self):
+        output = self.report(True, [], offscreen=True, acquire_ns=0)
+        self.assertIn("Offscreen rendering", output)
+        self.assertIn("nextDrawable 0.000 ms", output)
+        self.assertNotIn("Frames without a presentation timestamp", output)
+        with self.assertRaises(subprocess.CalledProcessError) as err:
+            self.report(True, [], offscreen=True, acquire_ns=0, skip=3)
+        self.assertIn("missing or unordered", err.exception.output)
+        for callbacks, acquire in (([0.0], 0), ([], 1)):
+            with self.subTest(callbacks=callbacks), self.assertRaises(subprocess.CalledProcessError) as err:
+                self.report(True, callbacks, offscreen=True, acquire_ns=acquire)
+            self.assertIn("display activity", err.exception.output)
 
     def test_legacy_csv(self):
         output = self.report(False, [0, 0])
@@ -82,7 +345,16 @@ class MetalQA(unittest.TestCase):
         output = self.report(True, [1, 1.010, 1.022])
         self.assertIn("nextDrawable 1.500 ms", output)
         self.assertIn("75.0%", output)
+        self.assertIn("Longest GPU completion interval ends at frame 1", output)
         self.assertIn("P95 12.000 ms", output)
+
+    def test_incomplete_presentation_callbacks(self):
+        output = self.report(True, [1, 1.010, 0, None, 1.050, 1.062, 1.9])
+        self.assertIn("Frames without a presentation timestamp: 2/6", output)
+        self.assertIn("P95 12.000 ms", output)
+        self.assertIn("2 consecutive intervals", output)
+        self.assertIn("GPU command buffer P95 1.000 ms", output)
+        self.assertIn("cadence unavailable", self.report(True, [1, 0, 1.020]))
 
     def test_bad_timestamps(self):
         self.assertIn("Non-increasing", self.report(True, [1, 1]))

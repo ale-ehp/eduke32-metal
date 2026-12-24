@@ -2,26 +2,125 @@
 """Run the signed engine with fresh QA settings. Use only game data you can access."""
 import argparse
 import configparser
+import csv
+import filecmp
 import hashlib
 import os
 from pathlib import Path
 import shutil
+import statistics
 import subprocess
+import tempfile
 import time
 
 
-def complete_ppm(path):
+RENDERERS = {"classic": (0, 8), "polymost": (3, 32), "polymer": (4, 32)}
+
+
+def report_comparison(data, name):
+    rows = list(csv.DictReader(line for line in data.decode().splitlines() if not line.startswith("#")))
+    if len(rows) != 1:
+        raise SystemExit("Expected one renderer comparison")
+    try:
+        row = {k: int(v) for k, v in rows[0].items()}
+    except (TypeError, ValueError):
+        raise SystemExit("Invalid renderer comparison values")
+    if set(row) != set("renderer bpp width height frames elapsed_ns x0 y0 x1 y1 maxfps vsync".split()):
+        raise SystemExit("Invalid renderer comparison columns")
+    if (row["renderer"], row["bpp"]) != RENDERERS[name] or (row["width"], row["height"]) != (3840, 2160):
+        raise SystemExit("Unexpected renderer, color depth or internal resolution")
+    if row["maxfps"] != -2 or row["vsync"] != 0:
+        raise SystemExit("Renderer comparison requires uncapped motion with VSync off")
+    moved = (row["x0"], row["y0"]) != (row["x1"], row["y1"])
+    if not moved or row["frames"] <= 0 or row["elapsed_ns"] < 5_000_000_000:
+        raise SystemExit("Incomplete renderer motion")
+    seconds = row["elapsed_ns"] / 1e9
+    print(f"{name} 4K offscreen: {row['frames']} frames / {seconds:.6f} s, {row['frames'] / seconds:.2f} FPS")
+    return row
+
+
+def compare_all(args, parser):
+    """Run each renderer once in each position and keep just the measurement table."""
+    output = args.output.resolve()
+    output.mkdir(parents=True)
+    modes = list(RENDERERS)
+    rates = {name: [] for name in modes}
+    identity = None
+    with (output / "comparisons.csv").open("x", newline="") as stream:
+        for index in range(len(modes)):
+            for name in modes[index:] + modes[:index]:
+                job = argparse.Namespace(**vars(args))
+                job.compare_renderer = name
+                with tempfile.TemporaryDirectory(dir=output) as temp:
+                    job.output = Path(temp) / "run"
+                    try:
+                        row = run_one(job, parser)
+                    except SystemExit as error:
+                        log = job.output / "boot.log"
+                        if log.is_file():
+                            saved = output / "failed.log"
+                            shutil.copyfile(log, saved)
+                            raise SystemExit(str(error).replace(str(log), str(saved))) from None
+                        raise
+                    sha = (job.output / "build-sha256.txt").read_text().strip()
+                current = sha, row["x0"], row["y0"]
+                if identity is None:
+                    identity = current
+                    writer = csv.DictWriter(stream, fieldnames=["mode", "run", "engine_sha256", "fps", *row])
+                    writer.writeheader()
+                elif identity != current:
+                    raise SystemExit("Engine or start position changed during comparison")
+                fps = row["frames"] * 1e9 / row["elapsed_ns"]
+                rates[name].append(fps)
+                writer.writerow(dict(row, mode=name, run=index + 1, engine_sha256=sha, fps=f"{fps:.3f}"))
+                stream.flush()
+    for name in modes:
+        print(f"{name} 4K median {statistics.median(rates[name]):.2f} FPS")
+
+
+def complete_ppm(path, expected=None):
     """Match the P6 header written by writeImage and wait for all RGB bytes."""
     try:
         with path.open("rb") as stream:
             if stream.readline(16) != b"P6\n":
                 return False
             width, height = map(int, stream.readline(64).split())
+            if expected is not None and (width, height) != expected:
+                return False
             if width <= 0 or height <= 0 or stream.readline(16) != b"255\n":
                 return False
             return os.fstat(stream.fileno()).st_size == stream.tell() + width * height * 3
     except (FileNotFoundError, ValueError):
         return False
+
+
+def complete_uhd_capture(output):
+    """Check all three files, including engines that wrote depth last."""
+    size = (3840, 2160)
+    room = output / "metal-room.ppm"
+    source = output / "metal-uhd.ppm"
+    if not complete_ppm(room) or not complete_ppm(source, size):
+        return False
+    try:
+        if (output / "metal-depth.f32").stat().st_size != size[0] * size[1] * 4:
+            return False
+    except FileNotFoundError:
+        return False
+    if complete_ppm(room, size) and not filecmp.cmp(room, source, shallow=False):
+        raise SystemExit("Native 4K capture differs from the UHD source")
+    return True
+
+
+def verify_background(log, maxfps, vsync):
+    if "Hidden Metal QA window" not in log or "no input focus" not in log:
+        raise SystemExit("Engine did not confirm hidden, unfocused operation")
+    if "Using CoreAudio " in log:
+        raise SystemExit("Background test opened a CoreAudio output")
+    if "Audio output disabled for this session." not in log:
+        raise SystemExit("Engine did not confirm software audio timing")
+    for name, value in (("r_maxfps", maxfps), ("r_vsync", vsync)):
+        if f"'{name}' is '{value}'" not in log:
+            raise SystemExit(f"Engine did not confirm {name} {value}")
 
 
 def main():
@@ -39,10 +138,20 @@ def main():
                         help="Set a window size instead of using the fullscreen desktop")
     parser.add_argument("--background", action="store_true",
                         help="Use a hidden, silent window with no input focus (default 960 by 540)")
+    parser.add_argument("--offscreen", action="store_true",
+                        help="Measure uncapped motion in --background without the display")
+    parser.add_argument("--compare-renderer", choices=[*RENDERERS, "all"],
+                        help="Measure 4K throughput including GPU completion. 'all' runs three rounds.")
     parser.add_argument("--silent", action="store_true", help="Disable music and game sounds")
     parser.add_argument("--vsync", action="store_true", help="Enable VSync for this run")
-    parser.add_argument("--maxfps", type=int, default=0, help="Frame cap (0 for unlimited, or 30–1000)")
+    parser.add_argument("--maxfps", type=int, default=0, help="Frame cap (30–1000, default 0 disables the limiter)")
     args = parser.parse_args()
+    if args.compare_renderer:
+        if not args.offscreen or (args.window and args.window != [3840, 2160]):
+            parser.error("--compare-renderer requires --offscreen at 3840 by 2160")
+        args.window = (3840, 2160)
+    if args.offscreen and (not args.background or args.angle or args.feature or args.vsync or args.maxfps):
+        parser.error("--offscreen requires --background motion without VSync or a frame cap")
     if args.background:
         if args.angle:
             parser.error("ANGLE comparisons require manual capture in a visible window")
@@ -58,11 +167,21 @@ def main():
         parser.error("--trace requires the native Metal renderer")
     if args.feature and args.save:
         parser.error("feature scenes require Duke shareware")
+    if args.compare_renderer == "all":
+        return compare_all(args, parser)
+    return run_one(args, parser)
+
+
+def run_one(args, parser):
     grp = args.grp.resolve(strict=True)
     binary = (args.app if args.app.is_file() else args.app / "Contents/MacOS/eduke32").resolve(strict=True)
     engine = binary.read_bytes()
     if args.background and b"EDUKE32_METAL_QA_HIDDEN" not in engine:
         parser.error("this engine has no hidden-window support, use 0.1.19 or newer")
+    if args.offscreen and b"EDUKE32_METAL_QA_OFFSCREEN" not in engine:
+        parser.error("this engine has no offscreen benchmark support")
+    if args.compare_renderer and b"EDUKE32_METAL_QA_COMPARE" not in engine:
+        parser.error("this engine has no renderer comparison support")
     output = args.output.resolve()
     output.mkdir(parents=True)
     profile = output / "profile"
@@ -72,18 +191,30 @@ def main():
     cfg.read(Path(__file__).with_name("qa-default.cfg"))
     screen = cfg["Screen Setup"]
     screen["MetalRenderer"] = "5" if args.angle else "3"
+    if args.compare_renderer:
+        screen["MetalRenderer"], screen["ScreenBPP"] = map(str, RENDERERS[args.compare_renderer])
     if args.window:
         screen["ScreenMode"] = "0"
         screen["ScreenWidth"], screen["ScreenHeight"] = map(str, args.window)
     with (profile / "eduke32.cfg").open("w") as config:
         cfg.write(config)
-    (profile / "autoexec.cfg").write_text(f"r_vsync {int(args.vsync)}\nr_maxfps {args.maxfps}\nr_showfps 1\n")
+    # EDuke32 treats r_maxfps 0 as 1000 FPS. Only -2 bypasses engineFPSLimit.
+    engine_maxfps = -2 if args.maxfps == 0 else args.maxfps
+    vsync = int(args.vsync)
+    # Query both settings after assignment so boot.log records what the engine accepted.
+    (profile / "autoexec.cfg").write_text(
+        f"r_vsync {vsync}\nr_maxfps {engine_maxfps}\nr_showfps 1\nr_maxfps\nr_vsync\n"
+    )
     env = dict(os.environ)
     for key in list(env):
         if key.startswith(("EDUKE32_METAL_", "ION_", "DYLD_")) or key == "SDL_AUDIODRIVER":
             del env[key]
     if args.background:
-        env.update(EDUKE32_METAL_QA_HIDDEN="1", SDL_MAC_BACKGROUND_APP="1")
+        env.update(EDUKE32_METAL_QA_HIDDEN="1", SDL_MAC_BACKGROUND_APP="1", EDUKE32_AUDIO_DISABLED="1")
+    if args.offscreen:
+        env["EDUKE32_METAL_QA_OFFSCREEN"] = "1"
+    if args.compare_renderer:
+        env["EDUKE32_METAL_QA_COMPARE"] = "1"
     params = ["-usecwd", "-metal-profile", "-nosetup", "-noautoload", "-nologo",
               "-j", str(grp.parent), "-gamegrp", grp.name]
     if args.silent:
@@ -103,7 +234,8 @@ def main():
         if args.trace:
             env.update(MTL_CAPTURE_ENABLED="1", EDUKE32_METAL_CAPTURE="1")
     else:
-        env["EDUKE32_METAL_BENCH"] = str(output / "native.csv")
+        results = output / ("renderer.csv" if args.compare_renderer else "native.csv")
+        env["EDUKE32_METAL_BENCH"] = str(results)
     (output / "build-sha256.txt").write_text(hashlib.sha256(engine).hexdigest() + "\n")
 
     with (output / "boot.log").open("w") as log:
@@ -122,19 +254,35 @@ def main():
                     break
             elif args.feature:
                 image = output / "metal-room.ppm"
-                if complete_ppm(image):
+                if complete_uhd_capture(output):
                     subprocess.run(["sips", "-s", "format", "png", str(image), "--out", str(output / "game.png")], check=True)
                     break
             else:
-                csv = output / "native.csv"
-                if csv.exists() and csv.read_bytes().endswith(b"# complete\n"):
-                    subprocess.run(["python3", str(Path(__file__).resolve().parents[1] / "metal-motion-report.py"), str(csv)], check=True)
+                data = results.read_bytes() if results.exists() else b""
+                if data.endswith(b"# complete\n"):
+                    if args.compare_renderer:
+                        comparison = report_comparison(data, args.compare_renderer)
+                        break
+                    if args.offscreen and b"# offscreen,1\n" not in data:
+                        raise SystemExit("Engine did not confirm offscreen rendering")
+                    subprocess.run(["python3", str(Path(__file__).resolve().parents[1] / "metal-motion-report.py"), str(results)], check=True)
                     break
             time.sleep(0.15)
         else:
             raise SystemExit(f"Test incomplete. See {output / 'boot.log'}")
-        if args.background and "Hidden Metal QA window" not in (output / "boot.log").read_text(errors="replace"):
-            raise SystemExit("Engine did not confirm hidden, unfocused operation")
+        if args.background:
+            log = (output / "boot.log").read_text(errors="replace")
+            verify_background(log, engine_maxfps, vsync)
+            marker = ("EDuke32 QA EGL pbuffer 3840x2160" if args.compare_renderer in ("classic", "polymer")
+                      else "Metal room offscreen")
+            if args.offscreen and (marker not in log or "Metal room presented" in log or "Metal room command:" in log):
+                raise SystemExit("Offscreen benchmark failed or used the display path")
+            if args.compare_renderer:
+                if args.save and "ION BENCH SAVE loaded:" not in log:
+                    raise SystemExit("Benchmark save was not loaded")
+                if "ANGLE GLES validation:" in log or "ERROR|" in log:
+                    raise SystemExit("Renderer comparison logged an error")
+                return comparison
     finally:
         if p.poll() is None:
             p.terminate()

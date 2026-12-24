@@ -3402,7 +3402,10 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
     // If we aren't rendmode 3, we're in Polymer, which means this code is
     // used for rotatesprite only. Polymer handles all the material stuff,
     // just submit the geometry and don't mess with textures.
-    if (videoGetRenderMode() == REND_POLYMOST)
+    // Native fans use their own textures and samplers. Keep GL state intact
+    // for draws that actually use it, including render-to-tile passes.
+    const bool nativeFan = polymost_usesNativeArt() && !offscreenrendering;
+    if (!nativeFan && videoGetRenderMode() == REND_POLYMOST)
     {
         polymost_bindPth(pth);
 
@@ -3583,7 +3586,7 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
     auto finishMetalFan = [&]
     {
 #ifdef EDUKE32_METAL_BACKEND
-        if (polymostMetalEnabled() && videoGetRenderMode() == REND_POLYMOST && !offscreenrendering)
+        if (nativeFan)
         {
             polymostMetalBeginRoom(xdim, ydim);
             const bool indexed = pth->flags & PTH_INDEXED;
@@ -3824,15 +3827,15 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
         glClientActiveTexture(GL_TEXTURE0);
     }
 
-    if (!(pth->flags & PTH_INDEXED))
+    if (!nativeFan && !(pth->flags & PTH_INDEXED))
     {
         // restore palette usage if we were just rendering a non-indexed color texture
         polymost_usePaletteIndexing(true);
     }
-    else if (!nofog)
+    else if (!nativeFan && !nofog)
         polymost_setFogEnabled(true);
 
-    if (!buildgl_samplerObjectsEnabled())
+    if (!nativeFan && !buildgl_samplerObjectsEnabled())
     {
         if (drawpoly_srepeat)
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);

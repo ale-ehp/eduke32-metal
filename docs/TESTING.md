@@ -1,5 +1,85 @@
 # Compatibility and testing
 
+## 0.1.20 Beta
+
+### Native UHD and background audio
+
+The native Polymost renderer can draw directly into the Metal drawable when both sizes are 3840 × 2160 and VSync or a frame limit is active. It keeps the existing compositor for scaling, letterboxing and uncapped play with VSync off. Save thumbnails still use a private render target. The [background checks](BUILD.md#run-checks-in-the-background) also exercise the new audio guard.
+
+### Local comparison
+
+Apple M4 Pro, macOS 27.2.1, hidden 3840 × 2160 windows, five seconds of movement after warmup. Each pair uses the same scene on the published 0.1.19 app and the signed candidate. The GPU column measures median command-buffer duration. P95 measures the gaps between GPU completions. All times are in milliseconds.
+
+| Scene | Pacing | GPU duration, published → candidate | P95 gap, published → candidate |
+| --- | --- | ---: | ---: |
+| Duke shareware E1L1 | 120 FPS cap | 2.602 → 2.204 | 8.483 → 8.437 |
+| Duke shareware E1L1 | VSync | 2.614 → 2.209 | 9.399 → 9.299 |
+| Aftershock save | 120 FPS cap | 5.457 → 5.123 | 9.202 → 9.065 |
+| Aftershock save | VSync | 5.524 → 5.138 | 9.256 → 9.155 |
+
+Throughput remained near 120 GPU completions per second. Individual frames varied. For example, the Aftershock run with a 120 cap had a higher P95 command duration (6.156 → 6.531 ms) despite the lower median. Hidden windows returned no presentation timestamps. Visible frame pacing remains open in [#13](https://github.com/ale-ehp/eduke32-metal/issues/13).
+
+An earlier experiment also bypassed the compositor with `r_maxfps 0` and VSync off. Two hidden Duke runs recorded 25.252 and 21.949 ms gaps with long waits for a drawable. The candidate keeps that mode on the original path. Moving drawable acquisition later during scaled rendering also gave mixed results and was left out.
+
+### With the engine limiter disabled
+
+The previous QA default wrote `r_maxfps 0`, which EDuke32 maps to 1,000 FPS. The new default writes `r_maxfps -2` to skip the limiter. Nine hidden runs of the signed candidate confirmed `r_maxfps -2`, `r_vsync 0` and Metal display synchronization off. All nine recorded 599 GPU completions in five seconds (119.8 per second). The table shows the range of per-run medians across three 3840 × 2160 runs per scene.
+
+| Scene | GPU work (ms) | Wait for `nextDrawable` (ms) |
+| --- | ---: | ---: |
+| Duke shareware E1L1 | 2.611–2.617 | 7.960–7.964 |
+| Aftershock save | 5.428–5.527 | 4.560–4.561 |
+
+The other runs covered a second Aftershock save at 3840 × 2160, Duke at 960 × 540 and Aftershock at 1720 × 1440. All used a 4K internal target. Waiting for the next drawable took 89.9–98.3% of CPU encoding time. No presentation timestamps were available, so the display frame rate remains unknown.
+
+### Offscreen 4K throughput
+
+On the same Apple M4 Pro, one hidden drawable run and three [offscreen runs](BUILD.md#measure-offscreen-throughput) per scene used the same locally built executable. Each run used a three-second warmup and five seconds of scripted motion. Internal and output dimensions were both 3840 × 2160. All runs used `r_maxfps -2`, `r_vsync 0` and the UHD compositor.
+
+| Scene | Hidden drawable, GPU frames/s | Offscreen median, GPU frames/s | Offscreen range, GPU frames/s |
+| --- | ---: | ---: | ---: |
+| Duke shareware E1L1 | 119.4 | 1,714.2 | 1,712.0–1,718.0 |
+| Aftershock save A | 119.8 | 312.8 | 312.2–315.4 |
+| Aftershock save B | 119.8 | 323.8 | 323.4–326.2 |
+
+Offscreen runs recorded zero time in `nextDrawable`, consecutive completed frame IDs and no presentation callbacks. Completions can overlap work on other frames. These rates measure throughput with private output textures. They do not predict visible FPS. The hidden Duke control recorded a 21.644 ms gap with a 24.131 ms drawable wait on the associated frame. [Issue #13](https://github.com/ale-ehp/eduke32-metal/issues/13) remains open.
+
+A separate diagnostic build compared the private output against the UHD source twice per scene during movement. All 8,294,400 RGB pixels matched in each sample. More than six million pixels changed between samples in every scene. The table excludes runs with diagnostic readbacks.
+
+### Three renderers at 4K
+
+The [renderer comparison](BUILD.md#compare-classic-polymost-and-polymer) used one local Apple M4 Pro build and 27 hidden runs at 3840 × 2160. Values are median offscreen frames per second over three runs per cell. The order of the three renderers rotated between runs. Each scene used the same starting position and timed input sequence. The exact final camera position varied slightly with frame timing.
+
+| Scene | Classic 8-bit | Polymost, native Metal | Polymer, ANGLE Metal |
+| --- | ---: | ---: | ---: |
+| Duke shareware E1L1 | 170.8 | 1,715.2 | 992.4 |
+| Aftershock save A | 53.8 | 292.8 | 94.5 |
+| Aftershock save B | 53.6 | 302.4 | 97.9 |
+
+These are whole-frame rates. The clock starts after warmup and a GPU wait, then stops once the GPU finishes the last frame of the five-second route. Classic includes CPU rasterization and palette conversion. Polymost includes the 4K compositor and Polymer includes the UHD blit. The display, VSync and the engine frame limiter were out of the timing path. The earlier Polymost-only table counted GPU callbacks inside a fixed interval during a separate set of runs.
+
+A separate diagnostic build read the 4K output before and after the movement in each of the nine combinations. Over seven million RGB pixels changed in each pair. The readbacks ran outside the timed suite.
+
+### Renderer optimizations after a4d2f71
+
+The comparison above is the baseline. We repeated the 27 uncapped, offscreen runs on the same M4 Pro with the optimized engine. Each cell gives the median FPS before and after the change. Percentages use unrounded medians.
+
+| Scene | Classic 8-bit | Polymost, native Metal | Polymer, ANGLE Metal |
+| --- | ---: | ---: | ---: |
+| Duke E1L1 | 170.8 → 172.5 (+1.0%) | 1,715.2 → 1,720.2 (+0.3%) | 992.4 → 1,010.0 (+1.8%) |
+| Aftershock A | 53.8 → 57.9 (+7.6%) | 292.8 → 347.1 (+18.5%) | 94.5 → 102.4 (+8.3%) |
+| Aftershock B | 53.6 → 57.8 (+7.9%) | 302.4 → 363.8 (+20.3%) | 97.9 → 105.4 (+7.7%) |
+
+Classic now computes the texture height once per translucent column and reuses palette pointers. Native Polymost skips OpenGL texture and sampler setup for Metal fans, reuses shared vertices and assigns material IDs during geometry submission. Polymer on ANGLE Metal remembers which planes it has already checked for large lights. It clears this cache on light removal, slot reuse and map reset.
+
+Separate diagnostic builds advanced the simulation by 90 ticks and compared 4K color output at two camera angles in each scene. All 18 pairs matched byte for byte within their respective renderer. These checks cover fixed views. The throughput tests exclude display waits, so they cannot predict visible frame pacing.
+
+### Correctness checks
+
+- A temporary diagnostic build drew the same captured commands twice, with the old and new paths, before advancing simulation. All 21 pairs of color, UHD source and depth files matched byte for byte across seven scenes and sizes. Comparing separate launches can include animation differences.
+- The runner selected the software mixer clock on the signed 0.1.19 app. The updated engine also selected it when launched hidden without the runner’s audio environment variable. The tests observed no CoreAudio output opening and did not exercise audible playback.
+- Seventeen offline tests covered renderer selection and measurements, offscreen capture validation, frame limit and VSync settings, process options, complete 4K readbacks, audio checks, older CSVs, absent callbacks, invalid timestamps and gaps in the callback sequence.
+
 ## 0.1.19 Beta
 
 Tested locally on an Apple M4 Pro. The [build guide](BUILD.md#run-checks-in-the-background) includes the commands for silent checks with fresh profiles.

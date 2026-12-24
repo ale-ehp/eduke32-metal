@@ -1,14 +1,14 @@
-# EDuke32 Metal Beta 0.1.19 quick start
+# EDuke32 Metal Beta 0.1.20 quick start
 
 EDuke32 Metal is an independent community port of the EDuke32 engine for Apple silicon, with Metal rendering. It requires macOS 14 or later and your own game files. The Finder picker registers supported base games. The bundled engine can also load maps and mods compatible with this version of EDuke32. Graphics compatibility depends on the renderer and the assets used.
 
-1. Download the [0.1.19 macOS app ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.19-beta/EDuke32-Metal-0.1.19-beta-macOS-app.zip).
+1. Download the [0.1.20 macOS app ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.20-beta/EDuke32-Metal-0.1.20-beta-macOS-app.zip).
 2. Double-click the ZIP in Finder and open **EDuke32 Metal Beta.app**. The offline HTML guide is next to it. Supply the game's installation folder or its archive. Select `DUKE3D.GRP` for Duke Nukem 3D, including shareware, the archive from your installation for Ion Fury or Aftershock (for example, `fury.grp`), or `SW.GRP` for Shadow Warrior. Leave any supplied `.grpinfo` next to the game archive. If a folder contains several recognized games, the picker asks which one to launch.
 3. To switch games, choose **Choose Game…** in **Setup**. If Setup is hidden, quit the game, hold **Option (⌥)** while reopening the app, and choose **Choose Game…**. You can also run `open -n -a "/path/to/EDuke32 Metal Beta.app" --args --choose-game`.
 4. To change the renderer or display format, open **Options → Display Setup → Video Mode** in the game and apply your choices. **16:9 4K UHD** renders at 3840×2160 and scales the image to fit while preserving its proportions. **21:9 Native** uses the entire drawable. On a 3440×1440 surface, the 16:9 mode uses the central 2560×1440 pixels.
 5. Press **U** during play to cycle through Classic, native Polymost, and Polymer. An existing custom binding takes precedence. You can also select **Polymost ANGLE (Mods)** in the video menu.
 
-To verify the 0.1.19 download, save the matching `.zip.sha256` file next to the ZIP and run `shasum -c EDuke32-Metal-0.1.19-beta-macOS-app.zip.sha256` in Terminal from that folder. The same release page provides the matching source archive. [Release downloads](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.19-beta)
+To verify the 0.1.20 download, save the matching `.zip.sha256` file next to the ZIP and run `shasum -c EDuke32-Metal-0.1.20-beta-macOS-app.zip.sha256` in Terminal from that folder. The same release page provides the matching source archive. [Release downloads](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.20-beta)
 
 | Setup choice | Rendering |
 | --- | --- |
@@ -25,7 +25,7 @@ Each game has its own settings and saves under `~/Library/Application Support/ED
 
 ## Tested games, maps, and mods
 
-The [test matrix](TESTING.md) covers the games, maps, and mods tested in 0.1.12, 0.1.15, 0.1.16, 0.1.17, 0.1.18 and 0.1.19, along with separate DOSBox checks. The [QA tracker](https://github.com/ale-ehp/eduke32-metal/issues/1) lists renderer limitations and open issues.
+The [test matrix](TESTING.md) covers the games, maps, and mods tested in 0.1.12, 0.1.15, 0.1.16, 0.1.17, 0.1.18, 0.1.19 and 0.1.20, along with separate DOSBox checks. The [QA tracker](https://github.com/ale-ehp/eduke32-metal/issues/1) lists renderer limitations and open issues.
 
 ## Dependency checks and offline repair
 
@@ -52,7 +52,7 @@ The **Game** row shows the active profile. **Choose Game…** lists registered g
 
 **Fullscreen** uses the logical resolution of the macOS desktop, such as 1470×956. Retina/HiDPI is disabled in this version. To select a different window size, clear **Fullscreen** in Setup and choose the size in **Video mode**.
 
-**16:9 4K UHD** in the game's video menu renders internally at 3840×2160 and scales the scene for display. In 0.1.19 Beta, this also works in a window across all four EDuke32 renderers. See **Fullscreen resolution** in **1 - EDuke32 Metal Beta Guide.html** for the same instructions offline.
+**16:9 4K UHD** in the game's video menu renders internally at 3840×2160 and scales the scene for display. Since 0.1.19 Beta, this also works in a window across all four EDuke32 renderers. See **Fullscreen resolution** in **1 - EDuke32 Metal Beta Guide.html** for the same instructions offline.
 
 ## Audio output
 

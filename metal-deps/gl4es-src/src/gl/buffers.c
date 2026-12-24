@@ -739,8 +739,23 @@ void realize_bufferIndex()
 void deleteSingleBuffer(GLuint buffer) {
    LOAD_GLES(glDeleteBuffers);
    if(glstate->bind_buffer.index == buffer) glstate->bind_buffer.index = 0;
-   else if(glstate->bind_buffer.want_index == buffer) glstate->bind_buffer.want_index = 0;
-   else if(glstate->bind_buffer.array == buffer) glstate->bind_buffer.array = 0;
+   if(glstate->bind_buffer.want_index == buffer) glstate->bind_buffer.want_index = 0;
+   if(glstate->bind_buffer.array == buffer) glstate->bind_buffer.array = 0;
+   // GLES detaches deleted buffers. Invalidate the cached attribute format
+   // too, since both a buffer name and its wrapper address may be recycled.
+   // Preserve the enable flag so the next draw can reconcile it with GLES.
+   if(buffer && glstate->gleshard) {
+       for(int i = 0; i < hardext.maxvattrib; ++i) {
+           vertexattrib_t *v = &glstate->gleshard->vertexattrib[i];
+           if(v->real_buffer == buffer) {
+               v->buffer = NULL;
+               v->real_buffer = 0;
+               v->real_pointer = NULL;
+               v->pointer = NULL;
+               v->size = 0;
+           }
+       }
+   }
    gles_glDeleteBuffers(1, &buffer);
 }
 

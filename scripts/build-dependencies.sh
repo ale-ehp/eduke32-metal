@@ -43,10 +43,4 @@ if [ ! -e "$work/vpx/Makefile" ]; then
 fi
 make -C "$work/vpx" -j "$jobs"
 make -C "$work/vpx" install
-cmake -S "$root/metal-deps/gl4es-src" -B "$work/gl4es" -DNOX11=ON -DNOEGL=ON \
-    -DNO_LOADER=ON -DNO_INIT_CONSTRUCTOR=ON -DGLX_STUBS=ON -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
-    -DCMAKE_C_FLAGS="$source_paths" -DCMAKE_CXX_FLAGS="$source_paths"
-cmake --build "$work/gl4es" --parallel "$jobs"
-mkdir -p "$root/metal-deps/gl4es/lib"
-cp "$root/metal-deps/gl4es-src/lib/libGL.dylib" "$root/metal-deps/gl4es/lib/"
+"$root/scripts/build-gl4es.sh"

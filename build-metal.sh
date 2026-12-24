@@ -3,9 +3,12 @@ set -eu
 cd -- "$(dirname -- "$0")"
 root=$PWD
 deps="$root/.build/deps"
-if [ ! -x "$deps/bin/sdl2-config" ] || [ ! -f "$deps/lib/libvpx.a" ] ||
-   [ ! -f "$root/metal-deps/gl4es/lib/libGL.dylib" ]; then
+gl4es="$root/metal-deps/gl4es/lib/libGL.dylib"
+if [ ! -x "$deps/bin/sdl2-config" ] || [ ! -f "$deps/lib/libvpx.a" ]; then
     "$root/scripts/build-dependencies.sh"
+elif [ ! -f "$gl4es" ] || [ "$root/scripts/build-gl4es.sh" -nt "$gl4es" ] ||
+     [ -n "$(find "$root/metal-deps/gl4es-src/src" "$root/metal-deps/gl4es-src/include" "$root/metal-deps/gl4es-src/CMakeLists.txt" -type f -newer "$gl4es" -print -quit)" ]; then
+    "$root/scripts/build-gl4es.sh"
 fi
 mkdir -p Frameworks
 for pair in libSDL2-2.0.0.dylib libFLAC.14.dylib libogg.0.dylib; do

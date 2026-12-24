@@ -18,6 +18,23 @@ model "beta-tetrahedron.md3" { scale 0.8 skin { pal 0 file "beta-checker.png" } 
 
 In the bathroom wall sample (850 × 860 pixels from the top-left offset 200, 600), the mean RGB channel value was 31.31 with nearest sampling and 31.40 with bilinear filtering. The filtered 0.1.20 result was 89.50. Native Metal uses the filter's nearest or linear setting on the base ART level. It does not generate mipmaps. Use Polymost ANGLE for replacement textures, models and custom skies.
 
+### Multi-game visual regression checks
+
+The local readback probe captures three directions and returns to the original view. Compare the same camera coordinates, angle, horizon and sector across renderers. For scripted moves, replay recorded camera positions. Keep dynamic lighting on for the main Polymer checks. Use a fresh, hidden profile at 3840 × 2160 with `r_vsync 0` and `r_maxfps -2`. The two native Polymost profiles use `r_texfilter 0` and `5`. For Shadow Warrior use the two ANGLE profiles.
+
+| Case | How to repeat | Expected result |
+| --- | --- | --- |
+| [Polymer geometry](https://github.com/ale-ehp/eduke32-metal/issues/26) | In Atomic E1L3 use (23808, 51002, 8480), angle 1540, horizon 140, sector 104. In E4L2 use (37440, 24764, −2048), angle 512, horizon 100, sector 200. Repeat across launches. | The right wall in Death Row and the ceiling above the Duke-Burger mirror stay intact. |
+| Reflections and opaque surfaces | Alternate the two mirrors in E2L6 and E2L7. Face angle 0 at horizon 100 in E2L7, switching between (32188, 19200, 4096) in sector 73 and (39420, 44032, 15872) in sector 145. Turn back and forth at the E2L6, E3L4 and Arrange 13 starts. | The reflected ceiling and floor stay covered. No gaps expose the sky through a wall or ceiling. |
+| [Ion Fury](https://github.com/ale-ehp/eduke32-metal/issues/27) | Start *Twist of Freight* in the campaign and Arrange Mode. Look above the rails. | The interior remains dark and the numbered grid stays hidden. |
+| [Aftershock](https://github.com/ale-ehp/eduke32-metal/issues/28) | Check the tower in *Not From These Parts*, the sky over *Costive Canal* and the volcano in *Finito*. | The sky is visible above the skyline. No repeated wall bands cross the background. |
+| [Platoon](https://github.com/ale-ehp/eduke32-metal/issues/29) | Check E2L2, E2L4 and E2L5 in both ANGLE paths. Look through the E1L6 window in sector 371 and compare with Classic. | Clouds retain their detail. The orange sky and the row of palms are visible in E1L6. |
+| [Shadow Warrior](https://github.com/ale-ehp/eduke32-metal/issues/30) | In *Master Leep’s Temple*, inspect the courtyard from the start and again after 40 simulation steps with the horizon raised by 48. | The mountains appear above the wall in both views. |
+
+Coverage includes 133 EDuke32 levels and variants across Duke 3D Shareware, Atomic, Platoon, Retaliation, Ion Fury, Arrange Mode and Aftershock, plus all four VoidSW shareware levels. The 407 runs yield 1,628 readbacks. These are sampled views. A full playthrough can expose additional issues.
+
+Keep asset diagnostics separate from render checks. The strict log check flags 24 runs even though their four readbacks complete. The missing sector-effector pivot appears in Ion Fury 12 and 14, Arrange 4, 12 and 14, and Aftershock 9 and 11. Platoon E2L1 requests a missing `NOMIDI.mid`. The local results retain both diagnostics.
+
 ## 0.1.20 Beta
 
 ### Native UHD and background audio

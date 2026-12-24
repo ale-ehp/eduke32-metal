@@ -211,7 +211,8 @@ class MetalQA(unittest.TestCase):
     def test_compare_renderer_profile_at_launch(self):
         engine = self.root / "engine"
         engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN EDUKE32_METAL_QA_OFFSCREEN EDUKE32_METAL_QA_COMPARE")
-        for renderer, mode, bpp in (("classic", 0, 8), ("polymost", 3, 32), ("polymer", 4, 32)):
+        for renderer, mode, bpp in (("classic", 0, 8), ("polymost", 3, 32), ("polymer", 4, 32),
+                                    ("polymost-angle", 5, 32)):
             with self.subTest(renderer=renderer):
                 output = self.root / renderer
                 args = ["qa-metal.py", str(engine), str(engine), str(output),
@@ -229,6 +230,29 @@ class MetalQA(unittest.TestCase):
                 for key, value in (("MetalRenderer", mode), ("ScreenBPP", bpp),
                                    ("ScreenWidth", 3840), ("ScreenHeight", 2160)):
                     self.assertEqual(screen.getint(key), value, key)
+
+    def test_polymost_angle_requires_both_driver_and_offscreen_surface(self):
+        engine = self.root / "engine"
+        engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN EDUKE32_METAL_QA_OFFSCREEN EDUKE32_METAL_QA_COMPARE")
+        for label, marker in (("driver", "GL4ES using ANGLE"), ("surface", "EDuke32 QA EGL pbuffer 3840x2160"),
+                              ("both", "GL4ES using ANGLE\nEDuke32 QA EGL pbuffer 3840x2160")):
+            def finish(cmd, cwd, env, stdout, stderr):
+                stdout.write("Hidden Metal QA window, no input focus\nAudio output disabled for this session.\n"
+                             "'r_maxfps' is '-2'\n'r_vsync' is '0'\n" + marker + "\n")
+                Path(env["EDUKE32_METAL_BENCH"]).write_text(
+                    "renderer,bpp,width,height,frames,elapsed_ns,x0,y0,x1,y1,maxfps,vsync\n"
+                    "3,32,3840,2160,510,5100000000,1,2,3,4,-2,0\n# complete\n")
+                return unittest.mock.Mock(**{"poll.return_value": None})
+
+            args = ["qa-metal.py", str(engine), str(engine), str(self.root / label),
+                    "--background", "--offscreen", "--compare-renderer", "polymost-angle"]
+            with self.subTest(label=label), patch.object(sys, "argv", args), \
+                    patch.object(qa.subprocess, "Popen", side_effect=finish), contextlib.redirect_stdout(io.StringIO()):
+                if label == "both":
+                    self.assertEqual(qa.main()["renderer"], 3)
+                else:
+                    with self.assertRaisesRegex(SystemExit, "Offscreen|GL4ES"):
+                        qa.main()
 
     def test_compare_all_rotates_order_and_removes_profiles(self):
         engine = self.root / "engine"

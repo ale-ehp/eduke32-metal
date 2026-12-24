@@ -12039,6 +12039,10 @@ static void PolymostFreeVBOs(void)
 }
 #endif
 
+#ifdef POLYMER
+static void PolymerProcessModels(void);
+#endif
+
 //
 // setgamemode
 //
@@ -12150,6 +12154,9 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
 # ifdef POLYMER
     if (videoGetRenderMode() == REND_POLYMER)
     {
+        // A saved Metal profile can select Polymer after the DEF files loaded.
+        // Prepare deferred MD3 geometry just as on a live renderer switch.
+        PolymerProcessModels();
         if (!polymer_init())
         {
             if (metalBackendActive())
@@ -15071,7 +15078,7 @@ static void PolymerProcessModels(void)
     // potentially deferred MD3 postprocessing
     for (bssize_t i=0; i<nextmodelid; i++)
     {
-        if (models[i]->mdnum==3 && ((md3model_t *)models[i])->head.surfs[0].geometry == NULL)
+        if (models[i] && models[i]->mdnum==3 && ((md3model_t *)models[i])->head.surfs[0].geometry == NULL)
         {
             static int32_t warned=0;
 

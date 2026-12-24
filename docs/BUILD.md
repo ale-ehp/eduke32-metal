@@ -24,6 +24,23 @@ To build the C and C++ dependencies separately, run `./scripts/build-dependencie
 
 The packaged ANGLE runtime reports downstream revision `014b624a1886`. The Electron source and its `DEPS` files identify the base revisions and patch order. This procedure uses the two verified libraries from the Electron release. Reproducing the Electron and Chromium build bit for bit is outside its scope. The app bundles third-party notices under `Contents/Resources/Licenses`. The source kit excludes the compiled Electron app and game data.
 
+## Run checks in the background
+
+Run `python3 scripts/test-metal-qa.py` for offline checks of the image reader, timing report and option validation. For the engine tests, supply a local Duke shareware archive. Use a fresh output directory for each run.
+
+```sh
+app="./dist/EDuke32 Metal Beta.app"
+python3 scripts/qa-metal.py "$app" /path/to/DUKE3D.GRP ./dist/qa-mirror --background --feature mirror --window 1024 768
+python3 scripts/qa-metal.py "$app" /path/to/DUKE3D.GRP ./dist/qa-motion --background --maxfps 60
+python3 scripts/qa-metal.py "$app" /path/to/fury.grp ./dist/qa-aftershock --background --save /path/to/save0001.esv
+```
+
+With `--background`, the engine uses a hidden 960×540 SDL window by default, disables music and sound, skips Setup and leaves the mouse free. It refuses fullscreen fallback. The runner checks for hidden-window support before starting the process and looks for confirmation in `boot.log`. It terminates the child after collecting the result, so the log may end with `SIGTERM`. The output contains a temporary profile, including a copy of any supplied save. Keep these files private.
+
+Use `--feature replacements` to exercise the generated texture and model inputs. Native Metal uses its documented fallback for replacements. The manual ANGLE comparison requires a visible window and cannot run with `--background`.
+
+Hidden motion runs check that the scene moves and GPU commands finish. macOS can return zero presentation timestamps for hidden windows. Only use visible runs to evaluate presentation cadence. Omitting both `--background` and `--window` selects fullscreen. The `--vsync`, `--maxfps` and `--silent` options affect the temporary profile.
+
 ## Package the app as a ZIP
 
 After verifying the signature, create a ZIP with the app and the multilingual offline guide side by side. The guide covers first launch, renderer choices, and video resolution.

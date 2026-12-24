@@ -1,6 +1,8 @@
-# EDuke32 Metal Beta 0.1.18
+# EDuke32 Metal Beta 0.1.19 candidate
 
 EDuke32 Metal is an independent community port of the EDuke32 engine for Apple silicon Macs. Based on upstream **r10673-0baaeaab4**, this free beta adds native Metal rendering for Polymost and a Metal compatibility path for Polymost and Polymer. It runs supported games and compatible user maps and mods. Bring your own game data. [Official EDuke32 website](https://www.eduke32.com/) · [Upstream source](https://voidpoint.io/terminx/eduke32) · [Quick start](docs/QUICKSTART.md)
+
+This branch contains the **0.1.19 candidate**. [Build it from source](#build-from-source) to try the changes. The downloads below are for the published 0.1.18 beta.
 
 [**Download 0.1.18 Beta for Apple silicon · macOS 14 or later**](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.18-beta) · [All releases](https://github.com/ale-ehp/eduke32-metal/releases)
 
@@ -40,6 +42,8 @@ In EDuke32, you can also change the renderer and display format in **Options →
 
 ## What was tested
 
+The [0.1.19 candidate checks](docs/TESTING.md#0119-beta-candidate) cover VoidSW settings, windowed 4K, renderer changes and Aftershock loading. The [QA runner](docs/BUILD.md#run-checks-in-the-background) can now run silently in a hidden window.
+
 - **0.1.12:** Duke Nukem 3D Shareware and Ion Fury: Aftershock. Checks also covered renderer selection, windowed and fullscreen presentation, and 16:9 4K rendering.
 - **0.1.15:** Duke Nukem 3D Shareware, the Platoon mod, the Retaliation map, and Shadow Warrior Shareware via bundled VoidSW. Each had a timed gameplay pass of at least one minute.
 - **0.1.18:** Tested Polymer in Shadow Warrior Shareware, including renderer changes during play and mouse input.
@@ -51,7 +55,7 @@ See the [full testing matrix](docs/TESTING.md) for renderer, route, duration, an
 
 ## Build from source
 
-Download the matching `-source.tar.gz` asset from the [release page](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.18-beta) or check out the [v0.1.18-beta source tag](https://github.com/ale-ehp/eduke32-metal/tree/v0.1.18-beta).
+Use the current checkout for 0.1.19. To reproduce 0.1.18, download the matching `-source.tar.gz` asset from the [release page](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.18-beta) or check out the [v0.1.18-beta source tag](https://github.com/ale-ehp/eduke32-metal/tree/v0.1.18-beta).
 
 On an Apple silicon Mac, install the Xcode command-line tools, GNU make, CMake, pkg-config, and Python 3. Use a checkout path without spaces. The build downloads and checks the pinned Electron archive to extract the two ANGLE libraries; the other pinned source archives are included.
 

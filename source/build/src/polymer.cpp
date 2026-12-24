@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-24.
 
 // blah
 
@@ -2844,7 +2844,13 @@ static void         polymer_drawplane(_prplane* plane)
     GLuint planevbo;
     GLintptr geomfbooffset;
 
-    if (polymer_useclientarrays())
+    // GL4ES converts GL_QUADS to indexed draws. On ANGLE Metal that path can
+    // corrupt a reflected floor when the mirror's sprite pass follows it.
+    // Submit the same two triangles directly for reflected masks only.
+    bool const mirrorQuad = polymerMaskPass && depth && mirrors[depth-1].plane &&
+                            !plane->indices && plane->vertcount == 4 && metalBackendActive();
+    _prvert triangles[6];
+    if (mirrorQuad || polymer_useclientarrays())
     {
         planevbo = 0;
         geomfbooffset = 0;
@@ -2870,8 +2876,17 @@ static void         polymer_drawplane(_prplane* plane)
         if (plane->indices)
             buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, plane->ivbo);
     } else {
-        glVertexPointer(3, GL_FLOAT, sizeof(_prvert), &plane->buffer->x);
-        glTexCoordPointer(2, GL_FLOAT, sizeof(_prvert), &plane->buffer->u);
+        auto const *vertices = plane->buffer;
+        if (mirrorQuad)
+        {
+            triangles[0] = triangles[3] = vertices[0];
+            triangles[1] = vertices[1];
+            triangles[2] = triangles[4] = vertices[2];
+            triangles[5] = vertices[3];
+            vertices = triangles;
+        }
+        glVertexPointer(3, GL_FLOAT, sizeof(_prvert), &vertices->x);
+        glTexCoordPointer(2, GL_FLOAT, sizeof(_prvert), &vertices->u);
     }
 
     static const bool skipZeroLights = metalBackendActive() || Bgetenv("ION_POLYMER_SKIP_ZERO_LIGHTS") != nullptr;
@@ -2927,7 +2942,9 @@ static void         polymer_drawplane(_prplane* plane)
                 glDrawElements(GL_TRIANGLES, plane->indicescount, GL_UNSIGNED_SHORT, NULL);
             else
                 glDrawElements(GL_TRIANGLES, plane->indicescount, GL_UNSIGNED_SHORT, plane->indices);
-        } else
+        } else if (mirrorQuad)
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+        else
             glDrawArrays(GL_QUADS, 0, 4);
 
         polymer_unbindmaterial(materialbits);

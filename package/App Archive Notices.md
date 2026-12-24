@@ -1,6 +1,6 @@
-# EDuke32 Metal Beta 0.1.19 · Licenses and source
+# EDuke32 Metal Beta 0.1.20 · Licenses and source
 
-This free community build is based on upstream EDuke32 and VoidSW r10673-0baaeaab4. Shadow Warrior was created by 3D Realms Entertainment. VoidSW is maintained in the EDuke32 project and includes work by Jonathon Fowler and the upstream contributors. For the 0.1.19 beta, the matching source archive is supplied alongside the app ZIP. The [project repository](https://github.com/ale-ehp/eduke32-metal) documents published builds.
+This free community build is based on upstream EDuke32 and VoidSW r10673-0baaeaab4. Shadow Warrior was created by 3D Realms Entertainment. VoidSW is maintained in the EDuke32 project and includes work by Jonathon Fowler and the upstream contributors. For the 0.1.20 beta, the matching source archive is supplied alongside the app ZIP. The [project repository](https://github.com/ale-ehp/eduke32-metal) documents published builds.
 
 - [GNU GPL version 2](gpl-2.0.txt)
 - [BUILD license](BUILDLIC.TXT) and [Ken Silverman’s BUILD attribution](BUILD-ATTRIBUTION.txt)

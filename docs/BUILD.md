@@ -47,7 +47,7 @@ Hidden motion runs check that the scene moves and GPU commands finish. macOS can
 
 ### Measure offscreen throughput
 
-Build the current branch first. The released 0.1.19 engine lacks this option. To compare the same 4K scene with and without Metal drawable acquisition, run the two commands sequentially.
+Use 0.1.20 Beta or later. The 0.1.19 engine lacks this option. To compare the same 4K scene with and without Metal drawable acquisition, run the two commands sequentially.
 
 ```sh
 python3 scripts/qa-metal.py ./eduke32 /path/to/DUKE3D.GRP ./dist/qa-control --background --window 3840 2160

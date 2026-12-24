@@ -1,6 +1,8 @@
 # Compatibility and testing
 
-## Native UHD and background audio after 0.1.19
+## 0.1.20 Beta
+
+### Native UHD and background audio
 
 The native Polymost renderer can draw directly into the Metal drawable when both sizes are 3840 × 2160 and VSync or a frame limit is active. It keeps the existing compositor for scaling, letterboxing and uncapped play with VSync off. Save thumbnails still use a private render target. The [background checks](BUILD.md#run-checks-in-the-background) also exercise the new audio guard.
 

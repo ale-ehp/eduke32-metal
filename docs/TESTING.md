@@ -44,11 +44,25 @@ Offscreen runs recorded zero time in `nextDrawable`, consecutive completed frame
 
 A separate diagnostic build compared the private output against the UHD source twice per scene during movement. All 8,294,400 RGB pixels matched in each sample. More than six million pixels changed between samples in every scene. The table excludes runs with diagnostic readbacks.
 
+### Three renderers at 4K
+
+The [renderer comparison](BUILD.md#compare-classic-polymost-and-polymer) used one local Apple M4 Pro build and 27 hidden runs at 3840 × 2160. Values are median offscreen frames per second over three runs per cell. The order of the three renderers rotated between runs. Each scene used the same starting position and timed input sequence. The exact final camera position varied slightly with frame timing.
+
+| Scene | Classic 8-bit | Polymost, native Metal | Polymer, ANGLE Metal |
+| --- | ---: | ---: | ---: |
+| Duke shareware E1L1 | 170.8 | 1,715.2 | 992.4 |
+| Aftershock save A | 53.8 | 292.8 | 94.5 |
+| Aftershock save B | 53.6 | 302.4 | 97.9 |
+
+These are whole-frame rates. The clock starts after warmup and a GPU wait, then stops once the GPU finishes the last frame of the five-second route. Classic includes CPU rasterization and palette conversion. Polymost includes the 4K compositor and Polymer includes the UHD blit. The display, VSync and the engine frame limiter were out of the timing path. The earlier Polymost-only table counted GPU callbacks inside a fixed interval during a separate set of runs.
+
+A separate diagnostic build read the 4K output before and after the movement in each of the nine combinations. Over seven million RGB pixels changed in each pair. The readbacks ran outside the timed suite.
+
 ### Correctness checks
 
 - A temporary diagnostic build drew the same captured commands twice, with the old and new paths, before advancing simulation. All 21 pairs of color, UHD source and depth files matched byte for byte across seven scenes and sizes. Comparing separate launches can include animation differences.
 - The runner selected the software mixer clock on the signed 0.1.19 app. The updated engine also selected it when launched hidden without the runner’s audio environment variable. The tests observed no CoreAudio output opening and did not exercise audible playback.
-- Fourteen offline tests covered offscreen capture validation, frame limit and VSync settings, process options, complete 4K readbacks, audio checks, older CSVs, absent callbacks, invalid timestamps and gaps in the callback sequence.
+- Seventeen offline tests covered renderer selection and measurements, offscreen capture validation, frame limit and VSync settings, process options, complete 4K readbacks, audio checks, older CSVs, absent callbacks, invalid timestamps and gaps in the callback sequence.
 
 ## 0.1.19 Beta
 

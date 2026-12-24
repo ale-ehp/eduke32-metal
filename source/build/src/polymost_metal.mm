@@ -11,6 +11,7 @@
 
 #include "compat.h"
 #include "baselayer.h"
+#include "build.h"
 #include "palette.h"
 #include "polymost_metal.h"
 #include "metal_backend.h"
@@ -666,7 +667,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     if (!initializePipeline())
         return false;
 
-    if (!thumbnail)
+    if (!thumbnail && !metalRendererBenchmark())
         injectMotion(metalWindow);
     const auto encodeStart = rawTime();
     int w, h;
@@ -1119,7 +1120,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
             std::fflush(stdout);
         }];
     }
-    if (benchmarkPath())
+    if (benchmarkPath() && !metalRendererBenchmark())
     {
         const uint64_t submission = rawTime();
         const BenchRow row{frames, 0, encodeStart - capture.start, submission - encodeStart, submission,
@@ -1154,6 +1155,8 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     }];
     slot.command = command;
     [command commit];
+    if (offscreen && metalRendererBenchmark())
+        metalRendererFrame();
     if (evidence)
         [command waitUntilCompleted];
     if (tracing)
@@ -1530,6 +1533,55 @@ void polymostMetalBenchmarkLoaded()
 {
     if (benchmarkPath() || std::getenv("ION_COMPARE_INITIAL_FRAME"))
         loadedAt.store(rawTime());
+}
+
+bool metalRendererBenchmark()
+{
+    static const bool enabled = offscreenBenchmark() && std::getenv("EDUKE32_METAL_QA_COMPARE");
+    return enabled;
+}
+
+// Use one wall clock for CPU rasterization, ANGLE and native Metal. Drain the
+// queue at both boundaries without serializing every frame in the timed run.
+void metalRendererFrame()
+{
+    const uint64_t loaded = loadedAt.load();
+    if (!loaded || benchmarkFinished || rawTime() < loaded + 3000000000ull)
+        return;
+
+    static uint64_t count = 0;
+    static BenchPose first;
+    const uint64_t start = motionStart.load();
+    if (start)
+    {
+        ++count;
+        injectMotion(metalWindow);
+        if (rawTime() < start + MotionDuration)
+            return;
+    }
+
+    if (polymostMetalEnabled())
+        polymostMetalFinishWork();
+    else
+        glFinish();
+
+    const uint64_t now = rawTime();
+    if (!start)
+    {
+        first = benchmarkPose;
+        motionStart.store(now);
+        injectMotion(metalWindow);
+        return;
+    }
+
+    benchmarkFinished = true;
+    FILE *file = std::fopen(benchmarkPath(), "w");
+    if (!file) return;
+    std::fprintf(file, "renderer,bpp,width,height,frames,elapsed_ns,x0,y0,x1,y1,maxfps,vsync\n");
+    std::fprintf(file, "%d,%d,%d,%d,%llu,%llu,%d,%d,%d,%d,%d,%d\n# complete\n",
+                 videoGetRenderMode(), bpp, xdim, ydim, count, now - start, first.x, first.y,
+                 benchmarkPose.x, benchmarkPose.y, r_maxfps, vsync);
+    std::fclose(file);
 }
 
 void polymostMetalBenchmarkPose(int x, int y, int z, int angle, int horizon, int sector)

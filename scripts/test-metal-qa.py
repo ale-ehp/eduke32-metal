@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline checks for Metal QA. These tests never launch a game."""
+import configparser
 import contextlib
 import importlib.util
 import io
@@ -181,6 +182,64 @@ class MetalQA(unittest.TestCase):
                 commands = (profile / "autoexec.cfg").read_text().splitlines()
                 for key, value in (("r_maxfps", maxfps), ("r_vsync", vsync)):
                     self.assertLess(commands.index(f"{key} {value}"), commands.index(key))
+
+    def test_compare_renderer_requires_supported_offscreen_engine(self):
+        cases = (
+            ("without-background", ["--offscreen"], b"HIDDEN OFFSCREEN COMPARE", "--background"),
+            ("without-offscreen", ["--background"], b"HIDDEN OFFSCREEN COMPARE", "--offscreen"),
+            ("without-hidden-support", ["--background", "--offscreen"], b"OFFSCREEN COMPARE", "hidden"),
+            ("without-offscreen-support", ["--background", "--offscreen"], b"HIDDEN COMPARE", "offscreen"),
+            ("without-compare-support", ["--background", "--offscreen"], b"HIDDEN OFFSCREEN", "renderer comparison"),
+        )
+        for name, options, markers, message in cases:
+            with self.subTest(name=name):
+                engine = self.root / name
+                engine.write_bytes(b" ".join(b"EDUKE32_METAL_QA_" + marker for marker in markers.split()))
+                args = ["qa-metal.py", str(engine), str(engine), str(self.root / "output"),
+                        "--compare-renderer", "classic", *options]
+                with patch.object(sys, "argv", args), patch.object(qa.subprocess, "Popen") as launch, \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    with self.assertRaises(SystemExit) as exc:
+                        qa.main()
+                self.assertEqual(exc.exception.code, 2)
+                diagnostic = err.getvalue().splitlines()[-1]
+                self.assertIn(message, diagnostic)
+                self.assertNotIn("unrecognized arguments", diagnostic)
+                launch.assert_not_called()
+
+    def test_compare_renderer_profile_at_launch(self):
+        engine = self.root / "engine"
+        engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN EDUKE32_METAL_QA_OFFSCREEN EDUKE32_METAL_QA_COMPARE")
+        for renderer, mode, bpp in (("classic", 0, 8), ("polymost", 3, 32), ("polymer", 4, 32)):
+            with self.subTest(renderer=renderer):
+                output = self.root / renderer
+                args = ["qa-metal.py", str(engine), str(engine), str(output),
+                        "--background", "--offscreen", "--compare-renderer", renderer]
+                with patch.object(sys, "argv", args), \
+                        patch.object(qa.subprocess, "Popen", side_effect=OSError("mock launch")) as launch:
+                    with self.assertRaisesRegex(OSError, "mock launch"):
+                        qa.main()
+                launch.assert_called_once()
+                child = launch.call_args.kwargs
+                self.assertEqual(child["env"]["EDUKE32_METAL_QA_COMPARE"], "1")
+                config = configparser.ConfigParser()
+                config.read(child["cwd"] / "eduke32.cfg")
+                screen = config["Screen Setup"]
+                for key, value in (("MetalRenderer", mode), ("ScreenBPP", bpp),
+                                   ("ScreenWidth", 3840), ("ScreenHeight", 2160)):
+                    self.assertEqual(screen.getint(key), value, key)
+
+    def test_compare_renderer_results(self):
+        header = b"renderer,bpp,width,height,frames,elapsed_ns,x0,y0,x1,y1,maxfps,vsync\n"
+        row = b"0,8,3840,2160,510,5100000000,1,2,3,4,-2,0\n"
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            qa.report_comparison(header + row + b"# complete\n", "classic")
+        self.assertIn("100.00 FPS", out.getvalue())
+        for bad in (b"", row * 2, row.replace(b"0,8,", b"4,32,"), row.replace(b"3840", b"960"),
+                    row.replace(b"5100000000", b"4999999999"), row.replace(b"3,4", b"1,2"),
+                    row.replace(b"-2,0", b"120,0"), row.replace(b"-2,0", b"-2,1")):
+            with self.subTest(row=bad), self.assertRaises(SystemExit):
+                qa.report_comparison(header + bad, "classic")
 
     def report(self, extended, presentation, offscreen=False, acquire_ns=1500000, skip=None):
         path = self.root / "sample.csv"

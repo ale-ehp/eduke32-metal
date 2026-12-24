@@ -177,7 +177,16 @@ SDL_GLContext makeContext(SDL_Window *target) {
     context = egl.createContext(display,chosen,nullptr,contextAttributes);
     const EGLInt pbuffer[] = {0x3057,1,0x3056,1,end};
     pbufferSurface = egl.createPbufferSurface(display,chosen,pbuffer);
-    surface = egl.createWindowSurface(display,chosen,SDL_Metal_GetLayer(view),nullptr);
+    if (metalRendererBenchmark() && !direct)
+    {
+        int width, height;
+        drawable(&width, &height);
+        const EGLInt output[] = {0x3057,width,0x3056,height,end};
+        surface = egl.createPbufferSurface(display,chosen,output);
+        fprintf(stderr, "EDuke32 QA EGL pbuffer %dx%d\n", width, height);
+    }
+    else
+        surface = egl.createWindowSurface(display,chosen,SDL_Metal_GetLayer(view),nullptr);
     if (!context || !surface || !pbufferSurface || !egl.makeCurrent(display, surface, surface, context))
         fail("eglMakeCurrent (window)");
     directSurfaceCurrent = false;
@@ -206,7 +215,7 @@ SDL_GLContext makeContext(SDL_Window *target) {
         actualDevice = (__bridge id<MTLDevice>)(reinterpret_cast<void *>(metalDevice));
     fprintf(stderr,"EDuke32 Metal device via EGL: %s\n",actualDevice ? actualDevice.name.UTF8String : "not exposed");
     fprintf(stderr,"EDuke32 Metal compatibility surface: %s, GLES driver %s / %s\n",
-            direct ? "offscreen pbuffer" : "CAMetalLayer",renderer,rawString(0x1f02));
+            direct || metalRendererBenchmark() ? "offscreen pbuffer" : "CAMetalLayer",renderer,rawString(0x1f02));
 
     auto initialize = lookup<void (*)()>(compatLib,"initialize_gl4es");
     auto setDriver = lookup<void (*)(void *(*)(const char *))>(compatLib,"set_getprocaddress");
@@ -257,6 +266,13 @@ int setInterval(int value) {
 }
 int getInterval() { return swapInterval; }
 void swap(SDL_Window *target) {
+    if (metalRendererBenchmark())
+    {
+        // The GL paths have already converted the palette or blitted the UHD target.
+        glFlush();
+        metalRendererFrame();
+        return;
+    }
     auto before = lookup<void (*)(SDL_Window *)>(RTLD_DEFAULT,"ion_full_metal_before_present");
     auto after = lookup<const char *(*)(SDL_Window *,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)>(
         RTLD_DEFAULT,"ion_full_metal_after_present");

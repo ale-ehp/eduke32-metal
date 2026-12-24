@@ -2,6 +2,7 @@
 """Run the signed engine with fresh QA settings. Use only game data you can access."""
 import argparse
 import configparser
+import csv
 import filecmp
 import hashlib
 import os
@@ -9,6 +10,30 @@ from pathlib import Path
 import shutil
 import subprocess
 import time
+
+
+RENDERERS = {"classic": (0, 8), "polymost": (3, 32), "polymer": (4, 32)}
+
+
+def report_comparison(data, name):
+    rows = list(csv.DictReader(line for line in data.decode().splitlines() if not line.startswith("#")))
+    if len(rows) != 1:
+        raise SystemExit("Expected one renderer comparison")
+    try:
+        row = {k: int(v) for k, v in rows[0].items()}
+    except (TypeError, ValueError):
+        raise SystemExit("Invalid renderer comparison values")
+    if set(row) != set("renderer bpp width height frames elapsed_ns x0 y0 x1 y1 maxfps vsync".split()):
+        raise SystemExit("Invalid renderer comparison columns")
+    if (row["renderer"], row["bpp"]) != RENDERERS[name] or (row["width"], row["height"]) != (3840, 2160):
+        raise SystemExit("Unexpected renderer, color depth or internal resolution")
+    if row["maxfps"] != -2 or row["vsync"] != 0:
+        raise SystemExit("Renderer comparison requires uncapped motion with VSync off")
+    moved = (row["x0"], row["y0"]) != (row["x1"], row["y1"])
+    if not moved or row["frames"] <= 0 or row["elapsed_ns"] < 5_000_000_000:
+        raise SystemExit("Incomplete renderer motion")
+    seconds = row["elapsed_ns"] / 1e9
+    print(f"{name} 4K offscreen: {row['frames']} frames / {seconds:.6f} s, {row['frames'] / seconds:.2f} FPS")
 
 
 def complete_ppm(path, expected=None):
@@ -72,13 +97,19 @@ def main():
     parser.add_argument("--background", action="store_true",
                         help="Use a hidden, silent window with no input focus (default 960 by 540)")
     parser.add_argument("--offscreen", action="store_true",
-                        help="Measure uncapped native motion in --background using private GPU textures")
+                        help="Measure uncapped motion in --background without the display")
+    parser.add_argument("--compare-renderer", choices=RENDERERS,
+                        help="Measure 4K throughput over elapsed time including final GPU completion")
     parser.add_argument("--silent", action="store_true", help="Disable music and game sounds")
     parser.add_argument("--vsync", action="store_true", help="Enable VSync for this run")
     parser.add_argument("--maxfps", type=int, default=0, help="Frame cap (30–1000, default 0 disables the limiter)")
     args = parser.parse_args()
+    if args.compare_renderer:
+        if not args.offscreen or (args.window and args.window != [3840, 2160]):
+            parser.error("--compare-renderer requires --offscreen at 3840 by 2160")
+        args.window = (3840, 2160)
     if args.offscreen and (not args.background or args.angle or args.feature or args.vsync or args.maxfps):
-        parser.error("--offscreen requires --background native motion without VSync or a frame cap")
+        parser.error("--offscreen requires --background motion without VSync or a frame cap")
     if args.background:
         if args.angle:
             parser.error("ANGLE comparisons require manual capture in a visible window")
@@ -101,6 +132,8 @@ def main():
         parser.error("this engine has no hidden-window support, use 0.1.19 or newer")
     if args.offscreen and b"EDUKE32_METAL_QA_OFFSCREEN" not in engine:
         parser.error("this engine has no offscreen benchmark support")
+    if args.compare_renderer and b"EDUKE32_METAL_QA_COMPARE" not in engine:
+        parser.error("this engine has no renderer comparison support")
     output = args.output.resolve()
     output.mkdir(parents=True)
     profile = output / "profile"
@@ -110,6 +143,8 @@ def main():
     cfg.read(Path(__file__).with_name("qa-default.cfg"))
     screen = cfg["Screen Setup"]
     screen["MetalRenderer"] = "5" if args.angle else "3"
+    if args.compare_renderer:
+        screen["MetalRenderer"], screen["ScreenBPP"] = map(str, RENDERERS[args.compare_renderer])
     if args.window:
         screen["ScreenMode"] = "0"
         screen["ScreenWidth"], screen["ScreenHeight"] = map(str, args.window)
@@ -130,6 +165,8 @@ def main():
         env.update(EDUKE32_METAL_QA_HIDDEN="1", SDL_MAC_BACKGROUND_APP="1", EDUKE32_AUDIO_DISABLED="1")
     if args.offscreen:
         env["EDUKE32_METAL_QA_OFFSCREEN"] = "1"
+    if args.compare_renderer:
+        env["EDUKE32_METAL_QA_COMPARE"] = "1"
     params = ["-usecwd", "-metal-profile", "-nosetup", "-noautoload", "-nologo",
               "-j", str(grp.parent), "-gamegrp", grp.name]
     if args.silent:
@@ -149,7 +186,8 @@ def main():
         if args.trace:
             env.update(MTL_CAPTURE_ENABLED="1", EDUKE32_METAL_CAPTURE="1")
     else:
-        env["EDUKE32_METAL_BENCH"] = str(output / "native.csv")
+        results = output / ("renderer.csv" if args.compare_renderer else "native.csv")
+        env["EDUKE32_METAL_BENCH"] = str(results)
     (output / "build-sha256.txt").write_text(hashlib.sha256(engine).hexdigest() + "\n")
 
     with (output / "boot.log").open("w") as log:
@@ -172,12 +210,14 @@ def main():
                     subprocess.run(["sips", "-s", "format", "png", str(image), "--out", str(output / "game.png")], check=True)
                     break
             else:
-                csv = output / "native.csv"
-                data = csv.read_bytes() if csv.exists() else b""
+                data = results.read_bytes() if results.exists() else b""
                 if data.endswith(b"# complete\n"):
+                    if args.compare_renderer:
+                        report_comparison(data, args.compare_renderer)
+                        break
                     if args.offscreen and b"# offscreen,1\n" not in data:
                         raise SystemExit("Engine did not confirm offscreen rendering")
-                    subprocess.run(["python3", str(Path(__file__).resolve().parents[1] / "metal-motion-report.py"), str(csv)], check=True)
+                    subprocess.run(["python3", str(Path(__file__).resolve().parents[1] / "metal-motion-report.py"), str(results)], check=True)
                     break
             time.sleep(0.15)
         else:
@@ -185,9 +225,15 @@ def main():
         if args.background:
             log = (output / "boot.log").read_text(errors="replace")
             verify_background(log, engine_maxfps, vsync)
-            if args.offscreen and ("Metal room offscreen" not in log or "Metal room presented" in log
-                                   or "Metal room command:" in log):
+            marker = ("EDuke32 QA EGL pbuffer 3840x2160" if args.compare_renderer in ("classic", "polymer")
+                      else "Metal room offscreen")
+            if args.offscreen and (marker not in log or "Metal room presented" in log or "Metal room command:" in log):
                 raise SystemExit("Offscreen benchmark failed or used the display path")
+            if args.compare_renderer:
+                if args.save and "ION BENCH SAVE loaded:" not in log:
+                    raise SystemExit("Benchmark save was not loaded")
+                if "ANGLE GLES validation:" in log or "ERROR|" in log:
+                    raise SystemExit("Renderer comparison logged an error")
     finally:
         if p.poll() is None:
             p.terminate()

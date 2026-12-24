@@ -1189,7 +1189,7 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
             yax_preparedrawrooms();
 #if defined(__APPLE__)
 #ifdef EDUKE32_METAL_BACKEND
-            if (polymostMetalEnabled())
+            if (polymostMetalEnabled() || metalRendererBenchmark())
                 polymostMetalBenchmarkPose(CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z), CAMERA(q16ang),
                                             CAMERA(q16horiz), CAMERA(sect));
 #endif
@@ -7243,7 +7243,7 @@ MAIN_LOOP_RESTART:
         g_quickload = &g_freshload;
         LOG_F(INFO, "ION BENCH SAVE loaded: save0001.esv");
 #ifdef EDUKE32_METAL_BACKEND
-        if (polymostMetalEnabled())
+        if (polymostMetalEnabled() || metalRendererBenchmark())
             polymostMetalBenchmarkLoaded();
 #endif
         if (compareInitialFrame)
@@ -7260,7 +7260,7 @@ MAIN_LOOP_RESTART:
     }
 
 #ifdef EDUKE32_METAL_BACKEND
-    if (!loadBenchmarkSave && ud.warp_on && polymostMetalEnabled() && Bgetenv("EDUKE32_METAL_BENCH"))
+    if (!loadBenchmarkSave && ud.warp_on && (polymostMetalEnabled() || metalRendererBenchmark()) && Bgetenv("EDUKE32_METAL_BENCH"))
         polymostMetalBenchmarkLoaded();
 #endif
     ud.warp_on = 0;

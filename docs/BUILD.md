@@ -54,7 +54,22 @@ python3 scripts/qa-metal.py ./eduke32 /path/to/DUKE3D.GRP ./dist/qa-control --ba
 python3 scripts/qa-metal.py ./eduke32 /path/to/DUKE3D.GRP ./dist/qa-offscreen --background --window 3840 2160 --offscreen
 ```
 
-For Aftershock, supply the local `fury.grp` and add `--save /path/to/save0001.esv` to both commands. Use new output directories. The offscreen option requires hidden native motion with VSync and the engine limiter disabled. It keeps scene rendering, the UHD compositor and the three frames in flight. A private Metal texture in each frame slot replaces the display surface. The GPU still completes the command buffers. The report checks for consecutive frame IDs, zero drawable acquisition time and no presentation callbacks. The [measurements](TESTING.md#offscreen-4k-throughput) describe rendering capacity under those conditions. They cannot establish visible FPS or input latency.
+For Aftershock, supply the local `fury.grp` and add `--save /path/to/save0001.esv` to both commands. Use new output directories. The offscreen option requires hidden motion with VSync and the engine limiter disabled. By default it runs native Polymost, keeping scene rendering, the UHD compositor and the three frames in flight. A private Metal texture in each frame slot replaces the display surface. The GPU still completes the command buffers. The report checks for consecutive frame IDs, zero drawable acquisition time and no presentation callbacks. The [measurements](TESTING.md#offscreen-4k-throughput) describe rendering capacity under those conditions. They cannot establish visible FPS or input latency.
+
+### Compare Classic, Polymost and Polymer
+
+Run the current build with `--background --offscreen --compare-renderer` to time the same route at 3840 × 2160. The comparison uses a different output directory for each run. Keep the temporary profiles and any save copies private.
+
+```sh
+for renderer in classic polymost polymer; do
+    python3 scripts/qa-metal.py ./eduke32 /path/to/DUKE3D.GRP "./dist/qa-$renderer" \
+        --background --offscreen --compare-renderer "$renderer" || break
+done
+```
+
+For Aftershock, replace the game archive and add `--save` as above. Classic renders at 8 bits per pixel and converts the palette for output. Polymer uses GL4ES and ANGLE Metal. Both draw to an EGL pixel buffer instead of swapping a window surface. Polymost renders to private Metal textures.
+
+Each comparison waits for queued work to finish after a three-second warmup, runs the same five-second motion script, then waits for the last frame to finish. The runner divides the frame count by the actual elapsed time, including the final wait. It checks the active renderer, color depth, internal size, motion and timing settings in `renderer.csv`. The [comparison results](TESTING.md#three-renderers-at-4k) cover whole frames including CPU work. Use the default Polymost benchmark for individual Metal command timings.
 
 ## Package the app as a ZIP
 

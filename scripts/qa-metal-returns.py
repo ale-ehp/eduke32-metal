@@ -202,6 +202,16 @@ def build(directory, sw):
     return binary
 
 
+def check_sw_border(frame):
+    # glReadPixels starts at the bottom. At 4K the default 4:3 status bar
+    # leaves a 480-pixel tiled strip on either side of the screen.
+    for side, x in (("left", 96), ("right", 3840 - 384)):
+        start = (216 * 3840 + x) * 4
+        colors = {frame[i:i + 3] for i in range(start, start + 288 * 4, 4)}
+        if len(colors) < 2:
+            raise RuntimeError(f"Missing {side} Shadow Warrior status-bar border")
+
+
 def verify(directory, renderer, expected, texture_filter):
     log = (directory / "boot.log").read_text(errors="replace")
     marker = "Metal room offscreen" if renderer == "native" else "EDuke32 QA EGL pbuffer 3840x2160"
@@ -225,11 +235,15 @@ def verify(directory, renderer, expected, texture_filter):
     first = paths[0].read_bytes()
     if first != paths[3].read_bytes():
         raise RuntimeError(f"Return frame differs for {expected} in {renderer}, filter {texture_filter}")
-    initial = hashlib.sha256(first).hexdigest()
-    digests = {initial, *(hashlib.sha256(p.read_bytes()).hexdigest() for p in paths[1:3])}
-    if len(digests) != 3:
+    digests = []
+    for path in paths[:3]:
+        frame = first if path == paths[0] else path.read_bytes()
+        if renderer == "sw":
+            check_sw_border(frame)
+        digests.append(hashlib.sha256(frame).hexdigest())
+    if len(set(digests)) != 3:
         raise RuntimeError("The three camera angles did not yield three distinct images")
-    return initial
+    return digests[0]
 
 
 def capture(probe, data, renderer, level, texture_filter):
@@ -251,7 +265,7 @@ def capture(probe, data, renderer, level, texture_filter):
             cfg["Setup"] = {"ForceSetup": "0"}
             cfg["Sound Setup"] = {"MusicToggle": "0", "FXToggle": "0"}
             env["SWGRP"] = "SW.GRP"
-            expected = "QA SW game $" + ("bullet", "dozer", "shrine")[level-1] + ".map"
+            expected = "QA SW game $" + ("bullet", "dozer", "shrine", "woods")[level-1] + ".map"
             args += ["-nosetup", "-metal", "-nologo", f"-level{level}", "-s1", "-j" + str(data / "sw")]
         else:
             name = "eduke32.cfg"
@@ -291,7 +305,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="metal-returns-") as tmp:
         for sw in (True, False):
             probe = build(Path(tmp) / ("sw" if sw else "duke"), sw)
-            cases = [("sw", i, 0) for i in (1, 2, 3)] if sw else [
+            cases = [("sw", i, 0) for i in range(1, 5)] if sw else [
                 ("polymer", "platoon", 0), ("native", "aftershock", 0),
                 ("native", "aftershock", 5), ("polymer", "aftershock", 0)]
             for case in cases:

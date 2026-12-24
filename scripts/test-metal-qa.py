@@ -30,12 +30,13 @@ class MetalQA(unittest.TestCase):
 
     def test_camera_return_requires_exact_pixels_and_distinct_views(self):
         (self.root / "boot.log").write_text(
-            "EDuke32 QA EGL pbuffer 3840x2160\nno input focus\nQA SW game $bullet.map\n" +
+            "Metal room offscreen\nno input focus\nTest map\nAudio output disabled for this session.\n"
+            "'r_vsync' is '0'\n'r_maxfps' is '-2'\n'r_texfilter' is '0'\n" +
             "".join(f"QA cam {i} 1 2 3 {angle} 5 6 mode 3\n" for i, angle in enumerate((0, 256, -256, 0))))
         with patch.object(returns, "SIZE", 16):
             for i, value in enumerate((1, 2, 3, 1)):
                 (self.root / f"capture.{i:02d}.raw").write_bytes(bytes([value]) * 16)
-            args = (self.root, "sw", "QA SW game $bullet.map", 0)
+            args = (self.root, "native", "Test map", 0)
             self.assertEqual(len(returns.verify(*args)), 64)
             end = self.root / "capture.03.raw"
             end.write_bytes(b"\x01" * 15 + b"\x00")
@@ -45,6 +46,19 @@ class MetalQA(unittest.TestCase):
             (self.root / "capture.01.raw").write_bytes(end.read_bytes())
             with self.assertRaisesRegex(RuntimeError, "distinct images"):
                 returns.verify(*args)
+
+    def test_sw_border_must_survive_on_both_sides(self):
+        # A stable black strip will pass a first vs last frame comparison.
+        row = 3840 * 4
+        tiled = bytes((0, 0, 0, 255, 96, 65, 53, 255)) * 240
+        blank = bytes((0, 0, 0, 255)) * 480
+        prefix = bytes(216 * row)
+        bar = bytes(2880 * 4)
+        returns.check_sw_border(prefix + tiled + bar + tiled)
+        with self.assertRaisesRegex(RuntimeError, "Missing left"):
+            returns.check_sw_border(prefix + blank + bar + tiled)
+        with self.assertRaisesRegex(RuntimeError, "Missing right"):
+            returns.check_sw_border(prefix + tiled + bar + blank)
 
     def test_ppm_sizes(self):
         path = self.root / "frame.ppm"

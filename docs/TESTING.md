@@ -37,15 +37,17 @@ Keep asset diagnostics separate from render checks. The strict log check flags 2
 
 ### Exact return frames
 
-After running `./build-metal.sh` for both games, use `python3 -B scripts/qa-metal-returns.py /path/to/data`. This check runs the seven combinations that previously changed when the camera returned to its starting position. It needs the following local data directories.
+After running `./build-metal.sh` for both games, use `python3 -B scripts/qa-metal-returns.py /path/to/data`. The eight cases cover the seven previous camera-return differences and a fourth Shadow Warrior level for the [status-bar border regression](https://github.com/ale-ehp/eduke32-metal/issues/31). Use the following local data directories.
 
 | Directory | Files | Profiles |
 | --- | --- | --- |
-| `sw/` | `SW.GRP` and `SW.RTS` from Shadow Warrior shareware | Polymost ANGLE in levels 1–3 |
+| `sw/` | `SW.GRP` and `SW.RTS` from Shadow Warrior shareware | Polymost ANGLE in levels 1–4 |
 | `atomic/` | `duke3d.grp`, `PLATOON.GRP`, `PLATOON.GAM` | Polymer in Platoon E1L2 |
 | `fury/` | `fury.grp` and `fury.grpinfo` with Aftershock | Native Polymost filters 0 and 5, plus Polymer in Not From These Parts |
 
 The runner compiles camera and readback probes in a temporary directory, linking the existing renderer objects. Each case uses a fresh hidden profile and captures four 3840 × 2160 images offscreen. The first three camera poses and their images must be distinct. The fourth pose must match the first and all 33,177,600 bytes must agree, including alpha. The runner prints a digest for each successful return and removes its temporary files.
+
+Shadow Warrior draws the tiled strips on both sides of the status bar before the 3D view. A full-screen clear can erase both strips and still produce identical return frames. At 4K the runner samples a row inside each 480-pixel strip and rejects a uniform color on either side. For a manual check, look for the tiles at both bottom corners with the default status bar.
 
 The Aftershock script draws the background in `EVENT_DISPLAYROOMS`. Apply its fixed camera before the event and again before drawing the main world. Applying the camera only after the event lets the background use a different view. The camera override is confined to the test probe. Relative turns are applied once.
 

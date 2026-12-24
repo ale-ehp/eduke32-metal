@@ -9493,8 +9493,18 @@ int32_t renderDrawRoomsQ16(int32_t daposx, int32_t daposy, int32_t daposz,
     if (beforedrawrooms && !offscreenrendering && !editstatus && videoGetRenderMode() == REND_POLYMOST &&
         metalBackendActive() && !polymostMetalEnabled())
     {
+        // Shadow Warrior draws its status-bar surround before the rooms.
+        // glClear ignores the viewport, so clip it to the 3D view.
+        const bool inset = xdimen != xdim || ydimen != ydim;
+        if (inset)
+        {
+            buildgl_setEnabled(GL_SCISSOR_TEST);
+            glScissor(windowxy1.x, ydim - windowxy2.y - 1, xdimen, ydimen);
+        }
         glClearColor(0.f, 0.f, 0.f, 1.f);
         glClear(GL_COLOR_BUFFER_BIT);
+        if (inset)
+            buildgl_setDisabled(GL_SCISSOR_TEST);
     }
 #endif
     beforedrawrooms = 0;

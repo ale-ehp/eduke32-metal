@@ -686,9 +686,11 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     {
         depth = transientAttachment(MTLPixelFormatDepth32Float, renderWidth, renderHeight);
     }
-    // With a 1:1 UHD drawable the color attachment already has the required
-    // size and format. Keep the extra pass only for scaling or letterboxing.
-    const bool composite = !thumbnail && uhd && (w != renderWidth || h != renderHeight);
+    // The drawable can replace the UHD target at 1:1. Keep uncapped,
+    // unsynchronized rendering on the original path: the direct path
+    // showed long drawable waits in that mode during pacing tests.
+    const bool paced = directSwapInterval != 0 || r_maxfps == -1 || r_maxfps > 0;
+    const bool composite = !thumbnail && uhd && (!paced || w != renderWidth || h != renderHeight);
     if (!thumbnail && !composite)
         uhdColor = nil;
     if (composite && !uhdColor)

@@ -67,6 +67,20 @@ In addition to the eight return cases, the runner crosses the portal in The Wash
 
 In a separate 80-launch check with lights on and off, 26 of 30 lit views varied across launches on ea39d2b. All 30 repeated exactly after the change. With lighting disabled, all 30 repeated in both builds. In E2L7, switching the mirror order previously changed 41 pixels. Polymer now checks whether a light reached the sector before applying it to a wall or floor sprite drawn later. The two visit orders agree with lighting enabled, including when using VBOs.
 
+### Playable Ion Fury tour
+
+Use the directory containing the installed Aftershock edition of `fury.grp` and its matching `fury.grpinfo`. The launcher gets a separate profile under `dist/ion-tour/`. The script adds a temporary CON module on the command line and leaves the game files unchanged. Each play session keeps its own saves.
+
+```sh
+python3 -B scripts/ion-fury-tour.py --engine "dist/EDuke32 Metal Beta.app" --data /path/to/data/fury
+python3 -B scripts/ion-fury-tour.py --status
+python3 -B scripts/ion-fury-tour.py --jump 11
+```
+
+The visible tour runs in a 1600 × 900 window with music disabled. It starts with native Polymost. Use `--renderer polymer --start 11` to investigate The Washington Institute. The default `--seconds 20` counts 600 simulation ticks in single player. Esc pauses the tour throughout the menu. Page Up and Page Down go back and forward. A direct jump waits until gameplay resumes. The 28 campaign maps precede the 16 Aftershock maps, including Finito at slot 44. After the last interval the game remains open.
+
+Add `--check` to the launch command for a hidden, silent test of the menu pause, an accelerated tour and a direct jump. The test removes its own profiles and leaves the visible session alone.
+
 ## 0.1.20 Beta
 
 ### Native UHD and background audio

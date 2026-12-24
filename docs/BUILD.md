@@ -39,7 +39,9 @@ With `--background`, the engine uses a hidden 960×540 SDL window by default, sk
 
 Use `--feature replacements` to exercise the generated texture and model inputs. Native Metal uses its documented fallback for replacements. The manual ANGLE comparison requires a visible window and cannot run with `--background`.
 
-Hidden motion runs check that the scene moves and GPU commands finish. macOS can return zero presentation timestamps for hidden windows. Only use visible runs to evaluate presentation cadence. Omitting both `--background` and `--window` selects fullscreen. The `--vsync`, `--maxfps` and `--silent` options affect the temporary profile.
+For a 1:1 UHD check, use `--background --feature mirror --window 3840 2160 --maxfps 120`. The output log should show `composite=0` on this branch. Removing the cap with VSync off keeps the separate compositor (`composite=1`). A scaled UHD window also uses the compositor. The capture check requires both color images and the complete 3840 × 2160 depth buffer. At 1:1 it compares the two PPM files byte for byte.
+
+Hidden motion runs check that the scene moves and GPU commands finish. macOS can return zero presentation timestamps for hidden windows. The report counts frames without a timestamp. It only computes presentation intervals between consecutive frames with valid timestamps. It also shows GPU work and drawable waits for the longest GPU completion interval. Only use visible runs to evaluate presentation cadence. Omitting both `--background` and `--window` selects fullscreen. The `--vsync`, `--maxfps` and `--silent` options affect the temporary profile.
 
 ## Package the app as a ZIP
 

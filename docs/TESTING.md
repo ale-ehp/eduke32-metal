@@ -1,5 +1,30 @@
 # Compatibility and testing
 
+## Native UHD and background audio after 0.1.19
+
+The native Polymost renderer can draw directly into the Metal drawable when both sizes are 3840 × 2160 and VSync or a frame limit is active. It keeps the existing compositor for scaling, letterboxing and uncapped play with VSync off. Save thumbnails still use a private render target. The [background checks](BUILD.md#run-checks-in-the-background) also exercise the new audio guard.
+
+### Local comparison
+
+Apple M4 Pro, macOS 27.2.1, hidden 3840 × 2160 windows, five seconds of movement after warmup. Each pair uses the same scene on the published 0.1.19 app and the signed candidate. The GPU column measures median command-buffer duration. P95 measures the gaps between GPU completions. All times are in milliseconds.
+
+| Scene | Pacing | GPU duration, published → candidate | P95 gap, published → candidate |
+| --- | --- | ---: | ---: |
+| Duke shareware E1L1 | 120 FPS cap | 2.602 → 2.204 | 8.483 → 8.437 |
+| Duke shareware E1L1 | VSync | 2.614 → 2.209 | 9.399 → 9.299 |
+| Aftershock save | 120 FPS cap | 5.457 → 5.123 | 9.202 → 9.065 |
+| Aftershock save | VSync | 5.524 → 5.138 | 9.256 → 9.155 |
+
+Throughput remained near 120 GPU completions per second. Individual frames varied. For example, the Aftershock run with a 120 cap had a higher P95 command duration (6.156 → 6.531 ms) despite the lower median. Hidden windows returned no presentation timestamps. Visible frame pacing remains open in [#13](https://github.com/ale-ehp/eduke32-metal/issues/13).
+
+An earlier experiment also bypassed the compositor for uncapped play without VSync. Two hidden Duke runs recorded 25.252 and 21.949 ms gaps with long waits for a drawable. The candidate keeps that mode on the original path. Moving drawable acquisition later during scaled rendering also gave mixed results and was left out.
+
+### Correctness checks
+
+- A temporary diagnostic build drew the same captured commands twice, with the old and new paths, before advancing simulation. All 21 pairs of color, UHD source and depth files matched byte for byte across seven scenes and sizes. Comparing separate launches can include animation differences.
+- The runner selected the software mixer clock on the signed 0.1.19 app. The updated engine also selected it when launched hidden without the runner’s audio environment variable. The tests observed no CoreAudio output opening and did not exercise audible playback.
+- Ten offline tests covered process options, complete 4K readbacks, audio checks, older CSVs, absent callbacks, invalid timestamps and gaps in the callback sequence.
+
 ## 0.1.19 Beta
 
 Tested locally on an Apple M4 Pro. The [build guide](BUILD.md#run-checks-in-the-background) includes the commands for silent checks with fresh profiles.

@@ -44,13 +44,16 @@ def complete_uhd_capture(output):
     return True
 
 
-def verify_background(log):
+def verify_background(log, maxfps, vsync):
     if "Hidden Metal QA window" not in log or "no input focus" not in log:
         raise SystemExit("Engine did not confirm hidden, unfocused operation")
     if "Using CoreAudio " in log:
         raise SystemExit("Background test opened a CoreAudio output")
     if "Audio output disabled for this session." not in log:
         raise SystemExit("Engine did not confirm software audio timing")
+    for name, value in (("r_maxfps", maxfps), ("r_vsync", vsync)):
+        if f"'{name}' is '{value}'" not in log:
+            raise SystemExit(f"Engine did not confirm {name} {value}")
 
 
 def main():
@@ -70,7 +73,7 @@ def main():
                         help="Use a hidden, silent window with no input focus (default 960 by 540)")
     parser.add_argument("--silent", action="store_true", help="Disable music and game sounds")
     parser.add_argument("--vsync", action="store_true", help="Enable VSync for this run")
-    parser.add_argument("--maxfps", type=int, default=0, help="Frame cap (0 for unlimited, or 30–1000)")
+    parser.add_argument("--maxfps", type=int, default=0, help="Frame cap (30–1000, default 0 disables the limiter)")
     args = parser.parse_args()
     if args.background:
         if args.angle:
@@ -106,7 +109,13 @@ def main():
         screen["ScreenWidth"], screen["ScreenHeight"] = map(str, args.window)
     with (profile / "eduke32.cfg").open("w") as config:
         cfg.write(config)
-    (profile / "autoexec.cfg").write_text(f"r_vsync {int(args.vsync)}\nr_maxfps {args.maxfps}\nr_showfps 1\n")
+    # EDuke32 treats r_maxfps 0 as 1000 FPS. Only -2 bypasses engineFPSLimit.
+    engine_maxfps = -2 if args.maxfps == 0 else args.maxfps
+    vsync = int(args.vsync)
+    # Query both settings after assignment so boot.log records what the engine accepted.
+    (profile / "autoexec.cfg").write_text(
+        f"r_vsync {vsync}\nr_maxfps {engine_maxfps}\nr_showfps 1\nr_maxfps\nr_vsync\n"
+    )
     env = dict(os.environ)
     for key in list(env):
         if key.startswith(("EDUKE32_METAL_", "ION_", "DYLD_")) or key == "SDL_AUDIODRIVER":
@@ -163,7 +172,7 @@ def main():
         else:
             raise SystemExit(f"Test incomplete. See {output / 'boot.log'}")
         if args.background:
-            verify_background((output / "boot.log").read_text(errors="replace"))
+            verify_background((output / "boot.log").read_text(errors="replace"), engine_maxfps, vsync)
     finally:
         if p.poll() is None:
             p.terminate()

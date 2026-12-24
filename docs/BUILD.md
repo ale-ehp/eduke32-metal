@@ -31,15 +31,17 @@ Run `python3 scripts/test-metal-qa.py` for offline checks of the image reader, t
 ```sh
 app="./dist/EDuke32 Metal Beta.app"
 python3 scripts/qa-metal.py "$app" /path/to/DUKE3D.GRP ./dist/qa-mirror --background --feature mirror --window 1024 768
-python3 scripts/qa-metal.py "$app" /path/to/DUKE3D.GRP ./dist/qa-motion --background --maxfps 60
+python3 scripts/qa-metal.py "$app" /path/to/DUKE3D.GRP ./dist/qa-motion --background --window 3840 2160
 python3 scripts/qa-metal.py "$app" /path/to/fury.grp ./dist/qa-aftershock --background --save /path/to/save0001.esv
 ```
 
 With `--background`, the engine uses a hidden 960×540 SDL window by default, skips Setup and leaves the mouse free. The runner mutes music and effects and sets `EDUKE32_AUDIO_DISABLED=1` for the child process. The mixer uses a software clock and leaves the Mac’s audio output closed. This also works with the released 0.1.19 engine. It refuses fullscreen fallback. The runner checks for hidden-window support before starting the process and checks `boot.log` for an unfocused window and the silent driver. Opening a CoreAudio output fails the test. It terminates the child after collecting the result, so the log may end with `SIGTERM`. The output contains a temporary profile, including a copy of any supplied save. Keep these files private.
 
+By default the runner disables the engine frame limiter and VSync. The CLI option `--maxfps 0` selects the same mode. Both write `r_maxfps -2` to the temporary profile because EDuke32 interprets `r_maxfps 0` as a 1,000 FPS cap. Background checks read both settings back from the engine at startup and fail if either value is missing or different. Use `--maxfps 30` through `--maxfps 1000` for a specific cap and `--vsync` to request synchronization.
+
 Use `--feature replacements` to exercise the generated texture and model inputs. Native Metal uses its documented fallback for replacements. The manual ANGLE comparison requires a visible window and cannot run with `--background`.
 
-For a 1:1 UHD check, use `--background --feature mirror --window 3840 2160 --maxfps 120`. The output log should show `composite=0` on this branch. Removing the cap with VSync off keeps the separate compositor (`composite=1`). A scaled UHD window also uses the compositor. The capture check requires both color images and the complete 3840 × 2160 depth buffer. At 1:1 it compares the two PPM files byte for byte.
+For a 1:1 UHD check, use `--background --feature mirror --window 3840 2160`. The output log should show `composite=1` by default. To exercise direct rendering at 1:1, explicitly enable VSync or a positive frame cap and check for `composite=0`. A scaled UHD window always uses the compositor. The capture check requires both color images and the complete 3840 × 2160 depth buffer. At 1:1 it compares the two PPM files byte for byte.
 
 Hidden motion runs check that the scene moves and GPU commands finish. macOS can return zero presentation timestamps for hidden windows. The report counts frames without a timestamp. It only computes presentation intervals between consecutive frames with valid timestamps. It also shows GPU work and drawable waits for the longest GPU completion interval. Only use visible runs to evaluate presentation cadence. Omitting both `--background` and `--window` selects fullscreen. The `--vsync`, `--maxfps` and `--silent` options affect the temporary profile.
 

@@ -109,14 +109,51 @@ class MetalQA(unittest.TestCase):
     def test_background_requires_silent_driver(self):
         window = "Hidden Metal QA window 960x540, no input focus.\n"
         silent = "Audio output disabled for this session.\n"
-        qa.verify_background(window + silent)
+        timing = "'r_maxfps' is '-2'\n'r_vsync' is '0'\n"
+        valid = window + silent + timing
+        qa.verify_background(valid, -2, 0)
         for driver in ("HAL", "AudioQueue"):
             with self.subTest(driver=driver), self.assertRaisesRegex(SystemExit, "CoreAudio"):
-                qa.verify_background(window + silent + f"Using CoreAudio {driver} output only on speakers")
+                qa.verify_background(valid + f"Using CoreAudio {driver} output only on speakers", -2, 0)
         with self.assertRaisesRegex(SystemExit, "software audio"):
-            qa.verify_background(window)
+            qa.verify_background(window + timing, -2, 0)
         with self.assertRaisesRegex(SystemExit, "unfocused"):
-            qa.verify_background(silent)
+            qa.verify_background(silent + timing, -2, 0)
+
+    def test_background_requires_timing_confirmation(self):
+        log = ("Hidden Metal QA window 960x540, no input focus.\n"
+               "Audio output disabled for this session.\n"
+               "'r_maxfps' is '120'\n'r_vsync' is '1'\n")
+        qa.verify_background(log, 120, 1)
+        with self.assertRaisesRegex(SystemExit, "r_maxfps"):
+            qa.verify_background(log, -2, 1)
+        with self.assertRaisesRegex(SystemExit, "r_vsync"):
+            qa.verify_background(log, 120, 0)
+        with self.assertRaisesRegex(SystemExit, "r_vsync"):
+            qa.verify_background(log.split("'r_vsync'")[0], 120, 1)
+
+    def test_background_timing_config_at_launch(self):
+        engine = self.root / "engine"
+        engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN")
+        cases = (
+            ("default", [], "-2", "0"),
+            ("unlimited", ["--maxfps", "0"], "-2", "0"),
+            ("capped", ["--maxfps", "120", "--vsync"], "120", "1"),
+        )
+        for name, options, maxfps, vsync in cases:
+            with self.subTest(name=name):
+                output = self.root / name
+                args = ["qa-metal.py", str(engine), str(engine), str(output), "--background", *options]
+                with patch.object(sys, "argv", args), \
+                        patch.object(qa.subprocess, "Popen", side_effect=OSError("mock launch")) as launch:
+                    with self.assertRaisesRegex(OSError, "mock launch"):
+                        qa.main()
+                launch.assert_called_once()
+                profile = launch.call_args.kwargs["cwd"]
+                self.assertEqual(profile, output.resolve() / "profile")
+                commands = (profile / "autoexec.cfg").read_text().splitlines()
+                for key, value in (("r_maxfps", maxfps), ("r_vsync", vsync)):
+                    self.assertLess(commands.index(f"{key} {value}"), commands.index(key))
 
     def report(self, extended, presentation):
         path = self.root / "sample.csv"

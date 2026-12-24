@@ -21,7 +21,7 @@ MAPS.append("maps/dlc/finito.map")
 TICKS = 30  # REALGAMETICSPERSEC in duke3d.h
 
 
-def module(seconds):
+def module(seconds, god=False):
     # EVENT_WORLD runs once per simulation tick, never while a single-player menu is open.
     lines = ["""gamevar ITpos 0 GAMEVAR_NORESET
 gamevar ITgoal 0 GAMEVAR_NORESET
@@ -37,6 +37,8 @@ definequote 15991 ion-time.bin
 definequote 15992 Tour completato - puoi continuare a giocare
 definequote 15993 Prossimo livello tra 3 secondi
 """]
+    if god:
+        lines.append("definequote 15994 God mode attiva")
     for i in range(1, 45):
         title = f"Ion Fury {i}/28" if i <= 28 else f"Aftershock {i-28}/16"
         lines.append(f"definequote {15900+i} Tour {i}/44 - {title}")
@@ -68,6 +70,7 @@ defstate ITwarp
 ends
 
 appendevent EVENT_ENTERLEVEL
+    {"setu[].god 1" if god else ""}
     setvar ITjump 0
     setvar ITpos 0
     ifvare VOLUME EP_MAIN {{ setvarvar ITpos LEVEL addvar ITpos 1 }}
@@ -97,6 +100,7 @@ appendevent EVENT_WORLD
         setvarvar ITmod ITpos
         addvar ITmod 15900
         userquote ITmod
+        {"ife userdef[].god 1 userquote 15994" if god else ""}
     }}
     ifvarl ITticks {seconds*TICKS} addvar ITticks 1
     addvar ITpoll 1
@@ -172,7 +176,7 @@ def status(profile):
     return 0, 0
 
 
-def command(engine, data, session, start, seconds, hidden=False, menu=False, renderer=3):
+def command(engine, data, session, start, seconds, hidden=False, menu=False, renderer=3, god=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("EDUKE32_", "ION_", "DYLD_", "SDL_"))}
     profile = session
     if engine.suffix == ".app" and not hidden:
@@ -192,7 +196,7 @@ def command(engine, data, session, start, seconds, hidden=False, menu=False, ren
         if menu:
             env["EDUKE32_METAL_EVIDENCE_MENU"] = "1"
         cmd.append("-ns")
-    (profile / "tour.con").write_text(module(seconds))
+    (profile / "tour.con").write_text(module(seconds, god))
     (profile / "ion-jump.bin").write_bytes(struct.pack("<hh", 0, 0))
     width, height = (960, 540) if hidden else (1600, 900)
     (profile / "eduke32.cfg").write_text(
@@ -204,8 +208,8 @@ def command(engine, data, session, start, seconds, hidden=False, menu=False, ren
     return cmd, env
 
 
-def run(session, engine, data, start, seconds, hidden=False, menu=False, renderer=3):
-    cmd, env = command(engine, data, session, start, seconds, hidden, menu, renderer)
+def run(session, engine, data, start, seconds, hidden=False, menu=False, renderer=3, god=False):
+    cmd, env = command(engine, data, session, start, seconds, hidden, menu, renderer, god)
     with (session / "tour.log").open("w") as log:
         proc = subprocess.Popen(cmd, cwd=session, env=env, stdin=subprocess.DEVNULL, stdout=log,
                                 stderr=subprocess.STDOUT, start_new_session=True)
@@ -213,11 +217,11 @@ def run(session, engine, data, start, seconds, hidden=False, menu=False, rendere
     return proc
 
 
-def check(engine, data, menu):
+def check(engine, data, menu, god=False):
     """Use the same module. Hidden runs never take over the active tour."""
     with tempfile.TemporaryDirectory(prefix="fury-test-") as name:
         session = Path(name)
-        proc = run(session, engine, data, 1, 6 if menu else 1, True, menu)
+        proc = run(session, engine, data, 1, 6 if menu else 1, True, menu, god=god)
         try:
             deadline = time.monotonic() + 100
             while time.monotonic() < deadline:
@@ -241,6 +245,8 @@ def check(engine, data, menu):
                     steps = [int(n) for n in re.findall(r"Tour (\d+)/44", log)]
                     if steps != list(range(1, 45)) or status(session) != (44, TICKS):
                         raise SystemExit(f"Unexpected tour sequence {steps}")
+                    if god and log.count("God mode attiva") != len(MAPS):
+                        raise SystemExit("God mode did not persist across all 44 levels")
                     jump(session, 12)
                     time.sleep(2)
                     if status(session)[0] not in (12, 13):
@@ -264,6 +270,7 @@ def main():
     parser.add_argument("--engine", type=Path, default=ROOT / "eduke32", help="Metal .app or engine executable")
     parser.add_argument("--data", type=Path, help="Local Aftershock installation directory")
     parser.add_argument("--renderer", choices=("polymost", "polymer"), default="polymost")
+    parser.add_argument("--god", action="store_true", help="Enable god mode on entry to each tour level")
     parser.add_argument("--seconds", type=int, default=20)
     parser.add_argument("--start", type=int, choices=range(1, 45), default=1, metavar="1-44")
     action = parser.add_mutually_exclusive_group()
@@ -290,12 +297,13 @@ def main():
         if missing:
             parser.error(f"Missing campaign data including {sorted(missing)[0]}")
     if args.check:
-        check(engine, data, True)
-        check(engine, data, False)
+        check(engine, data, True, args.god)
+        check(engine, data, False, args.god)
         return
     RUNS.mkdir(parents=True, exist_ok=True)
     session = Path(tempfile.mkdtemp(prefix="play-", dir=RUNS))
-    proc = run(session, engine, data, args.start, args.seconds, renderer=4 if args.renderer == "polymer" else 3)
+    proc = run(session, engine, data, args.start, args.seconds,
+               renderer=4 if args.renderer == "polymer" else 3, god=args.god)
     print(session, flush=True)
     for _ in range(120):
         if proc.poll() is not None:

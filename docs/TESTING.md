@@ -1,5 +1,23 @@
 # Compatibility and testing
 
+## Unreleased renderer checks
+
+These checks use Duke Nukem 3D shareware E1L1 (GRP checksum `983ad923`). Start each case with a fresh profile. Coordinates below are Build camera positions. The local readback probe froze the simulation after 90 game ticks and sampled the 3840 × 2160 output every 12 frames on an Apple M4 Pro.
+
+| Case | How to repeat | Expected result |
+| --- | --- | --- |
+| [Native Polymost filtering](https://github.com/ale-ehp/eduke32-metal/issues/22) | Compare `r_texfilter 0` and `r_texfilter 5` on the rooftop and in the bathroom. Face the mirror from (28032, 39744, −5500), sector 313, angle 1536, horizon 100. | Filtering smooths the tiles while retaining the dark walls and ceiling. The same check applies to the orange panels in Aftershock's *The All-Seeing Eye*. |
+| [Polymer reflections](https://github.com/ale-ehp/eduke32-metal/issues/23) | At the same position, set horizon 55 and leave dynamic lighting enabled. Hold still and repeat across several launches. | The reflection shows red carpet below the enemy without intermittent grey bands. |
+| [Polymer model startup](https://github.com/ale-ehp/eduke32-metal/issues/24) | Start directly in Polymer with the DEF below. Use (16700, 46300, −1536), sector 263, angle 0, horizon 55. | With `r_models 1` the checker tetrahedron replaces the bin by the security panel. With `r_models 0` the original bin returns. |
+
+Generate the test assets with `python3 scripts/make-duke-fixtures.py <test-directory>`. Save the following line as `bin.def` next to the generated files and use `-h bin.def` with that directory on the game search path.
+
+```text
+model "beta-tetrahedron.md3" { scale 0.8 skin { pal 0 file "beta-checker.png" } frame { name "fixture" tile 1062 } }
+```
+
+In the bathroom wall sample (850 × 860 pixels from the top-left offset 200, 600), the mean RGB channel value was 31.31 with nearest sampling and 31.40 with bilinear filtering. The filtered 0.1.20 result was 89.50. Native Metal uses the filter's nearest or linear setting on the base ART level. It does not generate mipmaps. Use Polymost ANGLE for replacement textures, models and custom skies.
+
 ## 0.1.20 Beta
 
 ### Native UHD and background audio

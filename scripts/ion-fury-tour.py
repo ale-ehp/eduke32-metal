@@ -55,6 +55,17 @@ onevent EVENT_SCREEN
 endevent
 
 defstate ITwarp
+    // startlevel bypasses Ion Fury's normal exit. Invalidate the outgoing
+    // wall origins so the destination builds its own on first entry.
+    // On a revisit, loadmapstate restores the destination's saved origins.
+    for ITmod range NUMWALLS
+    {{
+        setarray walls_x[ITmod] 0
+        setarray walls_y[ITmod] 0
+    }}
+    // Reset the per-sector flags and Ion Fury's palette cache marker.
+    for ITmod range NUMSECTORS setarray tainted[ITmod] 0
+    setarray sectpal[8192] 0
     // A timed or manual warp can interrupt a native hub transfer. Its
     // destination tag belongs to the old map and would suppress input.
     ifvarn p_nextlevel -1
@@ -157,8 +168,32 @@ HUB_CHECK = """
 // Only the hidden one-second-per-map check loads this fixture.
 gamevar ITtestStep 0 GAMEVAR_NORESET
 gamevar ITtestX 0 0
+gamevar ITqaWall 0 0
+gamevar ITqaStale 0 0
 definequote 15995 Tour QA movement OK 9
 definequote 15996 Tour QA movement OK 11
+definequote 15997 Tour QA wall origins OK
+definequote 15998 Tour QA stale wall origins
+
+// Check every wall before moving sectors can alter the map. A native
+// backtrack with time left restores a visited map and is not a fresh entry.
+appendevent EVENT_ENTERLEVEL
+    ifvare ITticks 0
+    {
+        setvar ITqaStale 0
+        for ITqaWall range NUMWALLS
+        {
+            ifn walls_x[ITqaWall] wall[ITqaWall].x addvar ITqaStale 1
+            ifn walls_y[ITqaWall] wall[ITqaWall].y addvar ITqaStale 1
+        }
+        ifvare ITqaStale 0 userquote 15997
+        else
+        {
+            userquote 15998
+            addlogvar ITqaStale
+        }
+    }
+endevent
 
 onevent EVENT_WORLD
     ifvare ITpos 10 ifvare ITticks 10 ifvare ITtestStep 0
@@ -279,6 +314,8 @@ def check(engine, data, menu, god=False):
                 log = (session / "tour.log").read_text(errors="replace")
                 if proc.poll() is not None or "ERROR|" in log or "fullscreen=1" in log:
                     raise SystemExit(log[-1500:])
+                if "Tour QA stale wall origins" in log:
+                    raise SystemExit("Incorrect wall coordinates on level entry\n" + log[-900:])
                 if "no input focus" not in log:
                     time.sleep(0.2)
                     continue
@@ -298,6 +335,9 @@ def check(engine, data, menu, god=False):
                         raise SystemExit(f"Unexpected tour sequence {steps}")
                     if god and log.count("God mode attiva") != len(MAPS):
                         raise SystemExit("God mode did not persist across all 44 levels")
+                    if log.count("Tour QA wall origins OK") != len(MAPS):
+                        raise SystemExit("Missing wall origin checks on one or more maps")
+                    print("PASS wall coordinates on all 44 maps")
                     if log.count("Entering: Nukage Nightmare") != 1:
                         raise SystemExit("Unexpected forced return to Nukage Nightmare")
                     if re.findall(r"Tour QA movement OK (\d+)", log) != ["9", "11"]:

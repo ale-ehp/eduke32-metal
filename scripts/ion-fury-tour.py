@@ -96,16 +96,15 @@ appendevent EVENT_WORLD
     ifvarl ITpos 1 return
     ifvarg ITpos 44 return
     ifvare ITgoal 0 setvarvar ITgoal ITpos
-    // A native hub exit can lead back to a map already sampled. Return to
-    // the selected level with its remaining time, unless the tour finished.
-    ifvarvarn ITgoal ITpos
+    // ITpos follows the player's actual sector. A backtrack must neither
+    // bounce the player nor rewind the schedule. Entering the next tour
+    // map naturally starts its own interval without reloading it.
+    setvarvar ITmod ITgoal
+    addvar ITmod 1
+    ifvarvare ITpos ITmod ifvarl ITticks {seconds*TICKS}
     {{
-        ifvarg ITticks {seconds*TICKS} return
-        // Let Ion Fury finish placing the player on the second hub tick.
-        ifvarn p_nextlevel -1 ifvarl p_nl_counter 2 return
-        setvarvar ITjump ITgoal
-        state ITwarp
-        return
+        setvarvar ITgoal ITpos
+        setvar ITticks 0
     }}
     ifvare ITticks 0
     {{
@@ -134,11 +133,11 @@ appendevent EVENT_WORLD
         setarray ITstatus[1] ITticks
         writearraytofile ITstatus 15991
     }}
-    ifvare ITticks {(seconds-3)*TICKS} ifvarl ITpos 44 userquote 15993
+    ifvare ITticks {(seconds-3)*TICKS} ifvarl ITgoal 44 userquote 15993
     ifvare ITticks {seconds*TICKS}
     {{
-        ifvare ITpos 44 userquote 15992
-        ifvare ITjump 0 ifvarl ITpos 44 {{ setvarvar ITjump ITpos addvar ITjump 1 }}
+        ifvare ITgoal 44 userquote 15992
+        ifvare ITjump 0 ifvarl ITgoal 44 {{ setvarvar ITjump ITgoal addvar ITjump 1 }}
         addvar ITticks 1
     }}
     ifvare ITjump -1 {{ setvarvar ITjump ITpos subvar ITjump 1 }}
@@ -158,7 +157,7 @@ HUB_CHECK = """
 // Only the hidden one-second-per-map check loads this fixture.
 gamevar ITtestStep 0 GAMEVAR_NORESET
 gamevar ITtestX 0 0
-definequote 15995 Tour QA movement OK 10
+definequote 15995 Tour QA movement OK 9
 definequote 15996 Tour QA movement OK 11
 
 onevent EVENT_WORLD
@@ -172,19 +171,19 @@ onevent EVENT_WORLD
         return
     }
     ifvare ITpos 9 ifvare ITtestStep 1 setvar ITtestStep 2
-    ifvare ITtestStep 2 ifvarg ITpos 9 ifvarl ITpos 12
+    ifvare ITtestStep 2 ifvarn ITpos 10 ifvarl ITpos 12
     {
         ifvare ITticks 12 getp[myconnectindex].posx ITtestX
         ifvare ITticks 22 ifvare p_nextlevel -1 ifn ITtestX player[myconnectindex].posx
         {
-            ifvare ITpos 10 userquote 15995
+            ifvare ITpos 9 userquote 15995
             ifvare ITpos 11 userquote 15996
         }
     }
 endevent
 
 onevent EVENT_PROCESSINPUT
-    ifvare ITtestStep 2 ifvarg ITpos 9 ifvarl ITpos 12
+    ifvare ITtestStep 2 ifvarn ITpos 10 ifvarl ITpos 12
         ifvarg ITticks 11 ifvarl ITticks 22 setinput[].fvel -1600
 endevent
 """
@@ -299,9 +298,11 @@ def check(engine, data, menu, god=False):
                         raise SystemExit(f"Unexpected tour sequence {steps}")
                     if god and log.count("God mode attiva") != len(MAPS):
                         raise SystemExit("God mode did not persist across all 44 levels")
-                    if re.findall(r"Tour QA movement OK (\d+)", log) != ["10", "11"]:
+                    if log.count("Entering: Nukage Nightmare") != 1:
+                        raise SystemExit("Unexpected forced return to Nukage Nightmare")
+                    if re.findall(r"Tour QA movement OK (\d+)", log) != ["9", "11"]:
                         raise SystemExit("Movement failed after the Nukage Nightmare hub return")
-                    print("PASS sector return and movement on levels 10 and 11")
+                    print("PASS native 10 -> 9 without a bounce, movement on 9 and 11")
                     jump(session, 12)
                     time.sleep(2)
                     if status(session)[0] not in (12, 13):

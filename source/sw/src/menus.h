@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-24.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 1997, 2005 - 3D Realms Entertainment
@@ -197,7 +199,6 @@ typedef enum
 #define SLDR_PLAYERCOLORMAX             8   // Up to 8 players different colors
 
 
-#define MOUSE_SENS_MAX_VALUE (1<<16)
 #define MUSIC_VOL_MAX_VALUE 255
 #define FX_VOL_MAX_VALUE 255
 

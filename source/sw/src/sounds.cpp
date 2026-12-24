@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-24.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 1997, 2005 - 3D Realms Entertainment
@@ -350,8 +352,9 @@ InitFX(void)
     // Select which cards to use
     SoundStartup();
 
-    // Get the current volume of the music and sound fx
-    gs.SoundVolume = FX_GetVolume();
+    // An inactive mixer has no profile volume to report.
+    if (FxInitialized)
+        gs.SoundVolume = FX_GetVolume();
 
     for (vp = voc; vp < &voc[SIZ(voc)]; vp++)
     {
@@ -1249,6 +1252,7 @@ SoundShutdown(void)
         return;
 
     int status = FX_Shutdown();
+    FxInitialized = FALSE;
     if (status != FX_Ok)
     {
         LOG_F(ERROR, "Sound error: %s", FX_ErrorString(status));

@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-24.
 
 // "Build Engine & Tools" Copyright (c) 1993-1997 Ken Silverman
 // Ken Silverman's official web site: "http://www.advsys.net/ken"
@@ -12078,7 +12078,8 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
 #endif
 
 #if defined(__APPLE__) && defined(RENDERTYPESDL) && defined(USE_OPENGL) && defined(POLYMER)
-    if (!videoConfigureUhdTarget(dabpp > 8 && davidoption && (rendmode == REND_POLYMER || metalBackendActive())))
+    // Metal exposes the same format choice in windowed and fullscreen modes.
+    if (!videoConfigureUhdTarget(dabpp > 8 && (metalBackendActive() || (davidoption && rendmode == REND_POLYMER))))
         return -1;
     if (videoUhdFramebuffer())
     {
@@ -12098,10 +12099,10 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
             daupscaledydim = height;
         }
     }
-    if (g_metalUhd && (polymostMetalEnabled() || (metalBackendActive() && davidoption && dabpp == 8)))
+    if (g_metalUhd && (polymostMetalEnabled() || (metalBackendActive() && dabpp == 8)))
     {
-        daupscaledxdim = 3840;
-        daupscaledydim = 2160;
+        daupscaledxdim = videoUhdWidth;
+        daupscaledydim = videoUhdHeight;
     }
 #endif
 

@@ -162,6 +162,7 @@ struct BenchRow {
     uint64_t frame, completion, cpuScene, cpuEncode, submitted;
     double gpuStart, gpuEnd;
     BenchPose pose;
+    uint64_t acquire, reuse;
 };
 struct BenchPresentation { uint64_t frame, callback; double presentation; };
 std::atomic<uint64_t> loadedAt{0}, motionStart{0};
@@ -200,11 +201,12 @@ void benchmarkComplete(BenchRow row)
     if (!file) return;
     std::fprintf(file, "# motion-start,%llu\n# motion-end,%llu\n",
                  motionStart.load(), motionStart.load() + MotionDuration);
-    std::fprintf(file, "frame,completion_ns,gpu_start_s,gpu_end_s,cpu_scene_ns,cpu_encode_ns,submit_ns,x,y,z,angle,horizon,sector\n");
+    std::fprintf(file, "frame,completion_ns,gpu_start_s,gpu_end_s,cpu_scene_ns,cpu_encode_ns,submit_ns,x,y,z,angle,horizon,sector,acquire_ns,reuse_ns\n");
     for (const auto &value : benchmarkRows)
-        std::fprintf(file, "%llu,%llu,%.9f,%.9f,%llu,%llu,%llu,%d,%d,%d,%d,%d,%d\n",
+        std::fprintf(file, "%llu,%llu,%.9f,%.9f,%llu,%llu,%llu,%d,%d,%d,%d,%d,%d,%llu,%llu\n",
             value.frame, value.completion, value.gpuStart, value.gpuEnd, value.cpuScene, value.cpuEncode,
-            value.submitted, value.pose.x, value.pose.y, value.pose.z, value.pose.angle, value.pose.horizon, value.pose.sector);
+            value.submitted, value.pose.x, value.pose.y, value.pose.z, value.pose.angle, value.pose.horizon, value.pose.sector,
+            value.acquire, value.reuse);
     for (const auto &shown : benchmarkPresentations)
         std::fprintf(file, "# presented,%llu,%llu,%.9f\n", shown.frame, shown.callback, shown.presentation);
     std::fprintf(file, "# complete\n");
@@ -398,6 +400,18 @@ id<MTLTexture> texture(id<MTLDevice> device, MTLPixelFormat format, int width, i
     descriptor.usage = usage;
     descriptor.storageMode = storage;
     return [device newTextureWithDescriptor:descriptor];
+}
+
+// Depth and stencil are cleared at the start of each encoder and never stored.
+// On Apple GPUs their contents can stay in tile memory for the entire pass.
+id<MTLTexture> transientAttachment(MTLPixelFormat format, int width, int height)
+{
+    if ([device supportsFamily:MTLGPUFamilyApple1])
+    {
+        auto result = texture(device, format, width, height, MTLTextureUsageRenderTarget, MTLStorageModeMemoryless);
+        if (result) return result;
+    }
+    return texture(device, format, width, height, MTLTextureUsageRenderTarget, MTLStorageModePrivate);
 }
 
 MTLRenderPipelineDescriptor *roomPipelineDescriptor(bool batch, bool evidence, bool mirror = false)
@@ -649,11 +663,17 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     SDL_Metal_GetDrawableSize(metalWindow, &w, &h);
     if (w <= 0 || h <= 0)
         return false;
+    const bool measure = !thumbnail && benchmarkPath();
+    uint64_t acquire = 0;
     id<CAMetalDrawable> drawable = nil;
     if (!thumbnail)
     {
-        metalLayer.drawableSize = CGSizeMake(w, h);
+        const auto size = CGSizeMake(w, h);
+        if (!CGSizeEqualToSize(metalLayer.drawableSize, size))
+            metalLayer.drawableSize = size;
+        const auto started = measure ? rawTime() : 0;
         drawable = [metalLayer nextDrawable];
+        if (measure) acquire = rawTime() - started;
         if (!drawable)
             return false;
         w = int(drawable.texture.width);
@@ -664,8 +684,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     const int renderHeight = thumbnail ? capture.height : uhd ? 2160 : h;
     if (!depth || depth.width != NSUInteger(renderWidth) || depth.height != NSUInteger(renderHeight))
     {
-        depth = texture(device, MTLPixelFormatDepth32Float, renderWidth, renderHeight,
-                        MTLTextureUsageRenderTarget, MTLStorageModePrivate);
+        depth = transientAttachment(MTLPixelFormatDepth32Float, renderWidth, renderHeight);
     }
     if (!thumbnail && uhd && !uhdColor)
         uhdColor = texture(device, MTLPixelFormatBGRA8Unorm, 3840, 2160,
@@ -679,10 +698,12 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
         visibleDepth = texture(device, MTLPixelFormatR32Float, renderWidth, renderHeight,
                                MTLTextureUsageRenderTarget, MTLStorageModeShared);
 
+    const auto reuseStart = measure ? rawTime() : 0;
     auto &slot = inFlight[nextSlot];
     nextSlot = (nextSlot + 1) % inFlight.size();
     if (slot.command && slot.command.status < MTLCommandBufferStatusCompleted)
         [slot.command waitUntilCompleted];
+    const auto reuse = measure ? rawTime() - reuseStart : 0;
     const auto bytes = capture.vertices.size() * sizeof(Vertex);
     if (slot.vertices.length < bytes)
     {
@@ -727,7 +748,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     }
 
     NSString *directory = evidence ? @(evidenceDirectory()) : nil;
-    MTLCaptureManager *manager = [MTLCaptureManager sharedCaptureManager];
+    MTLCaptureManager *manager = evidence ? [MTLCaptureManager sharedCaptureManager] : nil;
     bool tracing = false;
     if (evidence && std::getenv("EDUKE32_METAL_CAPTURE") &&
         [manager supportsDestination:MTLCaptureDestinationGPUTraceDocument])
@@ -749,8 +770,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
         });
     if (usesMirror && (!mirrorStencil || mirrorStencil.width != NSUInteger(renderWidth) ||
         mirrorStencil.height != NSUInteger(renderHeight)))
-        mirrorStencil = texture(device, MTLPixelFormatStencil8, renderWidth, renderHeight,
-                                MTLTextureUsageRenderTarget, MTLStorageModePrivate);
+        mirrorStencil = transientAttachment(MTLPixelFormatStencil8, renderWidth, renderHeight);
 
     if (usesMirror && (!mirrorStencil || !stencilMask || !stencilReflection[0] ||
                        !stencilReflection[1] || !stencilReflection[2] || !stencilReflection[3]))
@@ -1070,7 +1090,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     {
         const uint64_t submission = rawTime();
         const BenchRow row{frames, 0, encodeStart - capture.start, submission - encodeStart, submission,
-                           0., 0., benchmarkPose};
+                           0., 0., benchmarkPose, acquire, reuse};
         [command addCompletedHandler:^(id<MTLCommandBuffer> finished)
         {
             if (finished.status != MTLCommandBufferStatusCompleted)
@@ -1197,6 +1217,7 @@ bool polymostMetalWantsEvidence()
 
 void polymostMetalSetWindow(SDL_Window *window)
 {
+    polymostMetalEndRoom(false);
     polymostMetalFinishWork();
     metalWindow = window;
     metalLayer = nil;
@@ -1217,7 +1238,8 @@ void polymostMetalSetWindow(SDL_Window *window)
         metalLayer.pixelFormat = MTLPixelFormatBGRA8Unorm;
         metalLayer.framebufferOnly = polymostMetalEnabled() && evidenceDirectory() == nullptr;
         metalLayer.opaque = YES;
-        metalLayer.displaySyncEnabled = directSwapInterval != 0;
+        if (polymostMetalEnabled())
+            metalLayer.displaySyncEnabled = directSwapInterval != 0;
     }
 }
 
@@ -1415,14 +1437,14 @@ bool polymostMetalReadSaveThumbnail(PolymostMetalSaveCheckpoint checkpoint, unsi
     return ok;
 }
 
-void polymostMetalEndRoom()
+void polymostMetalEndRoom(bool present)
 {
     if (!capture.active)
         return;
     capture.active = false;
     @autoreleasepool
     {
-        if (!capture.draws.empty())
+        if (present && !capture.draws.empty())
             render();
     }
     capture.vertices.clear();

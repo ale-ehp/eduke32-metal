@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-24.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 2016 EDuke32 developers and contributors
@@ -25,6 +27,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "demo.h"
 #include "duke3d.h"
 #include "menus.h"
+#include "metal_backend.h"
 #include "savegame.h"
 #include "sbar.h"
 
@@ -494,6 +497,8 @@ void G_CacheMapData(void)
     }
 
     int cnt = 0;
+    bool const metal = metalBackendActive();
+    uint32_t lastProgressEnd = cacheStartTime;
     int cntDisplayed = -1;
     int pctDisplayed = -1;
     int i = 0;
@@ -524,13 +529,20 @@ void G_CacheMapData(void)
         }
         i++;
 
+        // A synchronized present can consume an entire frame. Give the loader
+        // time to make progress after it returns, even on sparse tile lists.
+        if (metal && (cnt == cntDisplayed || timerGetTicks() - lastProgressEnd < 33u))
+            continue;
+
         if (cntDisplayed+(i&7) < cnt-(i&7) && engineFPSLimit(true))
         {
-            int const percentComplete = min(100, tabledivide32(100 * cntDisplayed, g_precacheCount));
-            cntDisplayed = logapproach(cntDisplayed, cnt);
-            pctDisplayed = logapproach(pctDisplayed, percentComplete);
+            int const percentComplete = min(100, tabledivide32(100 * (metal ? cnt : cntDisplayed), g_precacheCount));
+            cntDisplayed = metal ? cnt : logapproach(cntDisplayed, cnt);
+            pctDisplayed = metal ? percentComplete : logapproach(pctDisplayed, percentComplete);
             Bsprintf(tempbuf, "Loaded %d%% (%d/%d textures)\n", pctDisplayed, cntDisplayed, g_precacheCount);
             G_DoLoadScreen(tempbuf, pctDisplayed);
+            if (metal)
+                lastProgressEnd = timerGetTicks();
         }
     }
 

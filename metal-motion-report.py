@@ -24,6 +24,25 @@ print(f"Within 4.166667 ms: {within}/{len(ms)} ({within/len(ms):.1%}).")
 scene = statistics.median(int(r["cpu_scene_ns"]) for r in window) / 1e6
 encode = statistics.median(int(r["cpu_encode_ns"]) for r in window) / 1e6
 gpu = statistics.median((float(r["gpu_end_s"]) - float(r["gpu_start_s"])) * 1000 for r in window)
-print(f"Median scene preparation {scene:.3f}, CPU submission {encode:.3f}, GPU command buffer {gpu:.3f} ms.")
+print(f"Median scene preparation {scene:.3f}, encoding including waits {encode:.3f}, GPU command buffer {gpu:.3f} ms.")
 present = [float(l.split(",")[3]) for l in lines if l.startswith("# presented,") and float(l.split(",")[3]) > 0]
 print(f"Drawable present callbacks with timestamp: {len(present)}; pose {poses[0]} -> {poses[-1]}.")
+
+if "acquire_ns" in window[0] and "reuse_ns" in window[0]:
+    acquire = [int(r["acquire_ns"]) for r in window]
+    reuse = [int(r["reuse_ns"]) for r in window]
+    total = sum(int(r["cpu_encode_ns"]) for r in window)
+    print(f"Median nextDrawable {statistics.median(acquire)/1e6:.3f} ms, "
+          f"frame slot check and wait {statistics.median(reuse)/1e6:.4f} ms.")
+    if total:
+        print(f"Share of total encoding time in nextDrawable: {sum(acquire)/total:.1%}.")
+if len(present) >= 2:
+    intervals = sorted((b - a) * 1000 for a, b in zip(present, present[1:]))
+    if intervals[0] > 0:
+        print(f"Metal presentation timestamps: median {statistics.median(intervals):.3f} ms, "
+              f"P95 {intervals[math.ceil(.95 * len(intervals))-1]:.3f} ms, "
+              f"P99 {intervals[math.ceil(.99 * len(intervals))-1]:.3f} ms.")
+    else:
+        print("Non-increasing Metal presentation timestamps. Check the capture.")
+else:
+    print("Presentation cadence unavailable. GPU timings alone do not measure display cadence.")

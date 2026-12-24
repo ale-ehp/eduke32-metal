@@ -929,10 +929,15 @@ void realize_textures(int drawing) {
                 tex->mipmap_need = 0;
             else
                 tex->mipmap_need = (is_mipmap_needed(&tex->sampler) && (hardext.esversion!=1) && !tex->npot)?1:0;
-            if(tex->mipmap_need && !tex->mipmap_done) {
+            // An uninitialized texture has no base image to generate from.
+            if(tex->valid && tex->mipmap_need && !tex->mipmap_done) {
                 if(!tex->mipmap_auto) {
                     // should check if glGenerateMipmap exist, and fall back to no mipmap if not
                     LOAD_GLES2_OR_OES(glGenerateMipmap);
+                    if (glstate->gleshard->active != i) {
+                        glstate->gleshard->active = i;
+                        gles_glActiveTexture(GL_TEXTURE0 + i);
+                    }
                     gles_glGenerateMipmap(GL_TEXTURE_2D);
                 }
                 tex->mipmap_done = 1;

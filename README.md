@@ -1,8 +1,8 @@
-# EDuke32 Metal Beta 0.1.18
+# EDuke32 Metal Beta 0.1.19
 
 EDuke32 Metal is an independent community port of the EDuke32 engine for Apple silicon Macs. Based on upstream **r10673-0baaeaab4**, this free beta adds native Metal rendering for Polymost and a Metal compatibility path for Polymost and Polymer. It runs supported games and compatible user maps and mods. Bring your own game data. [Official EDuke32 website](https://www.eduke32.com/) · [Upstream source](https://voidpoint.io/terminx/eduke32) · [Quick start](docs/QUICKSTART.md)
 
-[**Download 0.1.18 Beta for Apple silicon · macOS 14 or later**](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.18-beta) · [All releases](https://github.com/ale-ehp/eduke32-metal/releases)
+[**Download 0.1.19 Beta for Apple silicon · macOS 14 or later**](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.19-beta) · [All releases](https://github.com/ale-ehp/eduke32-metal/releases)
 
 ![Duke Nukem 3D: Plutonium Pak, Hollywood Holocaust cinema street in Polymer (ANGLE Metal)](docs/images/duke3d-hollywood-holocaust-polymer.jpg)
 
@@ -10,12 +10,12 @@ EDuke32 Metal is an independent community port of the EDuke32 engine for Apple s
 
 **Requirements:** An Apple silicon Mac running macOS 14 or later and the data required by the game or mod you want to run.
 
-1. Download the [macOS app ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.18-beta/EDuke32-Metal-0.1.18-beta-macOS-app.zip).
+1. Download the [macOS app ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.19-beta/EDuke32-Metal-0.1.19-beta-macOS-app.zip).
 2. Double-click the ZIP in Finder, then open **EDuke32 Metal Beta.app**. The app and offline HTML guide appear together. The app is ad hoc signed. It has no Developer ID signature or Apple notarization. If Gatekeeper blocks it, the bundled **1 - EDuke32 Metal Beta Guide.html** explains the macOS confirmation flow. Continue only if you trust the source. [Apple’s guidance for opening apps](https://support.apple.com/en-us/102445)
 3. **Game files are not included.** In the first-launch picker, select your own game’s installation folder or a supported archive from that installation. For Duke Nukem 3D, including shareware, select `DUKE3D.GRP`. For Ion Fury or Ion Fury: Aftershock, select the archive from your installation, such as `fury.grp`. For Shadow Warrior via bundled VoidSW, select `SW.GRP`. If your game or mod includes a `.grpinfo` file, keep it next to the archive.
 4. Choose a renderer in the **Setup** window and select **Start**. To switch titles, use **Choose Game…** in Setup. Hold **⌥ Option** while opening the app to reopen Setup, change the audio output, or view the runtime dependency check.
 
-**Optional checksum.** Download the matching `.zip.sha256` file from the [release page](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.18-beta). Keep it beside the ZIP and run `shasum -c EDuke32-Metal-0.1.18-beta-macOS-app.zip.sha256` from that folder in Terminal.
+**Optional checksum.** Download the matching `.zip.sha256` file from the [release page](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.19-beta). Keep it beside the ZIP and run `shasum -c EDuke32-Metal-0.1.19-beta-macOS-app.zip.sha256` from that folder in Terminal.
 
 The app keeps each game’s settings and saves in its own folder under `~/Library/Application Support/EDuke32 Metal Beta/Profiles`. The app reads game archives from the selected location. The included game data wizard and dependency repair operate without Homebrew or Xcode.
 
@@ -40,6 +40,8 @@ In EDuke32, you can also change the renderer and display format in **Options →
 
 ## What was tested
 
+The [0.1.19 Beta checks](docs/TESTING.md#0119-beta) cover VoidSW settings, windowed 4K, renderer changes and Aftershock loading. The [QA runner](docs/BUILD.md#run-checks-in-the-background) can now run silently in a hidden window.
+
 - **0.1.12:** Duke Nukem 3D Shareware and Ion Fury: Aftershock. Checks also covered renderer selection, windowed and fullscreen presentation, and 16:9 4K rendering.
 - **0.1.15:** Duke Nukem 3D Shareware, the Platoon mod, the Retaliation map, and Shadow Warrior Shareware via bundled VoidSW. Each had a timed gameplay pass of at least one minute.
 - **0.1.18:** Tested Polymer in Shadow Warrior Shareware, including renderer changes during play and mouse input.
@@ -51,7 +53,7 @@ See the [full testing matrix](docs/TESTING.md) for renderer, route, duration, an
 
 ## Build from source
 
-Download the matching `-source.tar.gz` asset from the [release page](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.18-beta) or check out the [v0.1.18-beta source tag](https://github.com/ale-ehp/eduke32-metal/tree/v0.1.18-beta).
+Download the matching `-source.tar.gz` asset from the [release page](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.19-beta) or check out the [v0.1.19-beta source tag](https://github.com/ale-ehp/eduke32-metal/tree/v0.1.19-beta).
 
 On an Apple silicon Mac, install the Xcode command-line tools, GNU make, CMake, pkg-config, and Python 3. Use a checkout path without spaces. The build downloads and checks the pinned Electron archive to extract the two ANGLE libraries; the other pinned source archives are included.
 

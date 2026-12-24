@@ -1,6 +1,32 @@
 # Compatibility and testing
 
-## Release status
+## 0.1.19 Beta
+
+Tested locally on an Apple M4 Pro. The [build guide](BUILD.md#run-checks-in-the-background) includes the commands for silent checks with fresh profiles.
+
+### Settings and rendering
+
+- **VoidSW** — Five temporary profiles covered default, custom, zero and out-of-range settings with Polymost and Polymer. A local probe redrew each mouse and volume slider five times, moved the mouse slider by one step, saved and restarted. A gain of 25 stayed at 25 during redraw. With only effects volume 77 set, music stayed at 128 and reverse stereo stayed off. Audio playback and physical mouse movement were outside this test.
+- **Video modes** — A local probe called the same apply function as the in-game video menu. Each sequence used native Polymost, Polymer, Classic and Polymost ANGLE at 1024×768 with 4K enabled. It returned to native Polymost at 960×540, disabled 4K at 1024×768 and switched to Polymer, Polymost ANGLE and Classic. It then enabled 4K at 960×540, switched through Polymer and both Polymost paths at 1104×900 and returned to 1024×768. The 1104×621 image leaves an odd number of rows for the letterbox bars.
+- **Checks** — The probe checked renderer selection, internal resolution and the mapped top-left, centre and bottom-right positions. The final sequence ran three times each in Duke shareware E1L1 and a local Aftershock save with ANGLE validation enabled. All 84 mode changes and 60 viewport checks completed with the window hidden. This covers simulated coordinates. Visual parity and physical clicks need separate checks.
+- **Packaged app** — The mirror and replacement fixtures produced complete 1024×768 and 960×540 captures. Duke and Aftershock each completed a five-second motion test. The app signature and all eight runtime files passed verification again after ZIP extraction.
+
+### Aftershock loading and presentation
+
+These earlier fullscreen comparisons used the same save on a 120 Hz display, native Polymost, a 3840×2160 target and a 1720×1440 drawable. Each run used a fresh profile and five seconds of motion after warmup. The development build measurements predate the final GL4ES and background QA changes. The cache column measures the engine's texture loading phase only.
+
+| Pacing | Cache time in ms, 0.1.18 → development build | Completed GPU frames/s, 0.1.18 → development build | Metal presentation P95 in ms, 0.1.18 → development build |
+| --- | ---: | ---: | ---: |
+| VSync off, uncapped | 168 → 142 | 118.4 → 116.8 | 10.192 → 10.083 |
+| VSync off, cap 120 | 154 → 131 | 113.6 → 113.2 | 10.367 → 10.258 |
+| VSync on, uncapped, run 1 | 18,302 → 260 | 59.8 → 59.8 | 16.669 → 16.669 |
+| VSync on, uncapped, run 2 | 18,296 → 96 | 59.8 → 59.8 | 16.669 → 16.669 |
+
+The large change was in synchronized loading. Limiting progress redraws gives the loader time to process tiles between presentations. These short runs show no sustained gameplay FPS gain. Median time in `nextDrawable` was 4.631 ms uncapped, 3.332 ms at the 120 cap and 11.117–11.413 ms with VSync. The CSV separates that wait from frame-slot reuse and GPU work. Metal presentation timestamps describe drawable presentation. Physical panel scanout was not measured.
+
+See the [QA tracker](https://github.com/ale-ehp/eduke32-metal/issues/1) and the [open frame pacing investigation](https://github.com/ale-ehp/eduke32-metal/issues/13).
+
+## Earlier releases
 
 The engine and bundled port checks used **0.1.15**, based on EDuke32 r10673-0baaeaab4. The tested build is available as a [GitHub prerelease](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.15-beta). Earlier checks used 0.1.12. The Polymer rendering evaluation used local development builds based on 0.1.15.
 

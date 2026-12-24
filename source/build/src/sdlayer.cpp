@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-24.
 
 // SDL interface layer for the Build Engine
 // Use SDL 1.2 or 2.0 from http://www.libsdl.org
@@ -178,6 +178,16 @@ HINSTANCE win_gethinstance(void)
 #endif
 
 
+static bool hiddenMetalQA()
+{
+#ifdef EDUKE32_METAL_BACKEND
+    static const bool hidden = Bgetenv("EDUKE32_METAL_QA_HIDDEN") != nullptr;
+    return hidden;
+#else
+    return false;
+#endif
+}
+
 int32_t wm_msgbox(const char *name, const char *fmt, ...)
 {
     char *buf = (char *)Balloca(MSGBOX_PRINTF_MAX);
@@ -189,6 +199,11 @@ int32_t wm_msgbox(const char *name, const char *fmt, ...)
     Bvsnprintf(buf,MSGBOX_PRINTF_MAX,fmt,va);
     va_end(va);
     buf[MSGBOX_PRINTF_MAX-1] = 0;
+    if (hiddenMetalQA())
+    {
+        fprintf(stderr, "%s\n", buf);
+        return 0;
+    }
 #if defined EDUKE32_OSX
     auto result = osx_msgbox(name, buf);
     return result;
@@ -236,6 +251,11 @@ int32_t wm_ynbox(const char *name, const char *fmt, ...)
     Bvsnprintf(buf,MSGBOX_PRINTF_MAX,fmt,va);
     va_end(va);
     buf[MSGBOX_PRINTF_MAX-1] = 0;
+    if (hiddenMetalQA())
+    {
+        fprintf(stderr, "%s\n", buf);
+        return 0;
+    }
 #if defined EDUKE32_OSX
     auto result = osx_ynbox(name, buf);
     return result;
@@ -573,7 +593,8 @@ int main(int argc, char *argv[])
 #ifdef EDUKE32_OSX
     osx_preopen();
 #endif
-    startwin_open();
+    if (!hiddenMetalQA())
+        startwin_open();
 #ifdef EDUKE32_OSX
     osx_postopen();
 #endif
@@ -1314,7 +1335,7 @@ static inline char grabmouse_low(char a)
 //
 void mouseGrabInput(bool grab)
 {
-    static const bool backgroundQA = Bgetenv("EDUKE32_QA_BACKGROUND") != nullptr;
+    static const bool backgroundQA = hiddenMetalQA() || Bgetenv("EDUKE32_QA_BACKGROUND") != nullptr;
     if (backgroundQA)
         grab = false;
 
@@ -1335,7 +1356,7 @@ void mouseGrabInput(bool grab)
 
 void mouseLockToWindow(char a)
 {
-    static const bool backgroundQA = Bgetenv("EDUKE32_QA_BACKGROUND") != nullptr;
+    static const bool backgroundQA = hiddenMetalQA() || Bgetenv("EDUKE32_QA_BACKGROUND") != nullptr;
     if (backgroundQA)
         a = 0;
 
@@ -1551,6 +1572,15 @@ static bool uhdRequested()
 #endif
     const char *option = getenv("ION_POLYMER_UHD16X9");
     return option && Bstrcmp(option, "1") == 0;
+}
+
+static bool classicUhdRequested()
+{
+#ifdef EDUKE32_METAL_BACKEND
+    if (metalBackendActive())
+        return uhdRequested();
+#endif
+    return fullscreen && uhdRequested();
 }
 
 uint32_t videoUhdFramebuffer()
@@ -1961,6 +1991,15 @@ int setvideomode_sdlcommonpost(int32_t x, int32_t y, int32_t c, int32_t fs, int3
     }
 
     SDL_FlushEvent(SDL_WINDOWEVENT);
+#ifdef EDUKE32_METAL_BACKEND
+    if (hiddenMetalQA())
+    {
+        const auto flags = SDL_GetWindowFlags(sdl_window);
+        if (!(flags & SDL_WINDOW_HIDDEN) || (flags & (SDL_WINDOW_SHOWN | SDL_WINDOW_INPUT_FOCUS)))
+            return -1;
+        LOG_F(INFO, "Hidden Metal QA window %dx%d, no input focus.", xres, yres);
+    }
+#endif
 #endif
 
     videoFadePalette(palfadergb.r, palfadergb.g, palfadergb.b, palfadedelta);
@@ -1980,6 +2019,10 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
 {
     int32_t regrab = 0, ret;
 
+    // A fullscreen fallback must never make a hidden QA window visible.
+    if (hiddenMetalQA() && fs)
+        return -1;
+
     ret = setvideomode_sdlcommon(&x, &y, c, fs, &regrab);
 
     if (ret != 1)
@@ -1998,6 +2041,7 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
         return setvideomode_sdlcommonpost(x, y, c, fs, regrab);
 
     int const display = r_displayindex < SDL_GetNumVideoDisplays() ? r_displayindex : 0;
+    Uint32 const visibility = hiddenMetalQA() ? SDL_WINDOW_HIDDEN : 0;
 
     SDL_DisplayMode desktopmode;
     SDL_GetDesktopDisplayMode(display, &desktopmode);
@@ -2040,7 +2084,7 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
 
         sdl_window = SDL_CreateWindow("", g_windowPosValid ? g_windowPos.x : (int)SDL_WINDOWPOS_CENTERED_DISPLAY(display),
                                           g_windowPosValid ? g_windowPos.y : (int)SDL_WINDOWPOS_CENTERED_DISPLAY(display), x, y,
-                                        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | borderless);
+                                        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | borderless | visibility);
 
         if (sdl_window)
             sdl_context = SDL_GL_CreateContext(sdl_window);
@@ -2084,7 +2128,7 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
         // init
         sdl_window = SDL_CreateWindow("", g_windowPosValid ? g_windowPos.x : (int)SDL_WINDOWPOS_CENTERED_DISPLAY(display),
                                           g_windowPosValid ? g_windowPos.y : (int)SDL_WINDOWPOS_CENTERED_DISPLAY(display), x, y,
-                                      SDL_WINDOW_RESIZABLE | borderless);
+                                      SDL_WINDOW_RESIZABLE | borderless | visibility);
         if (!sdl_window)
             SDL2_VIDEO_ERR("SDL_CreateWindow");
 
@@ -2093,9 +2137,10 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
             SDL2_VIDEO_ERR("SDL_GetWindowSurface");
     }
 
-    setvideomode_sdlcommonpost(x, y, c, fs, regrab);
+    if (setvideomode_sdlcommonpost(x, y, c, fs, regrab))
+        return -1;
 #ifdef EDUKE32_METAL_BACKEND
-    if (metalBackendActive())
+    if (metalBackendActive() && !hiddenMetalQA())
         metalActivateWindow(sdl_window);
 #endif
 
@@ -2230,7 +2275,13 @@ void videoShowFrame(int32_t w)
 
     // if we're minimized or about to resize, just throw away the frame
     if (sdl_resize.x || sdl_minimized)
+    {
+#ifdef EDUKE32_METAL_BACKEND
+        if (polymostMetalEnabled())
+            polymostMetalEndRoom(false);
+#endif
         return;
+    }
 
 #ifdef EDUKE32_METAL_BACKEND
     if (polymostMetalEnabled())
@@ -2263,7 +2314,7 @@ void videoShowFrame(int32_t w)
         else
         {
 #if defined(__APPLE__) && defined(RENDERTYPESDL) && defined(USE_OPENGL) && defined(POLYMER)
-            if (fullscreen && uhdRequested())
+            if (classicUhdRequested())
             {
                 int width, height;
                 SDL_GL_GetDrawableSize(sdl_window, &width, &height);
@@ -2555,7 +2606,7 @@ static void handleevents_updateMousePosition(int mouseX, int mouseY)
     if (uhdFramebuffer
 #ifdef EDUKE32_METAL_BACKEND
         || (polymostMetalEnabled() && g_metalUhd)
-        || (fullscreen && bpp == 8 && metalBackendActive() && g_metalUhd)
+        || (bpp == 8 && metalBackendActive() && classicUhdRequested())
 #endif
     )
     {
@@ -2565,7 +2616,12 @@ static void handleevents_updateMousePosition(int mouseX, int mouseY)
         const SDL_Rect rect = uhdPresentationRect(drawableWidth, drawableHeight);
         if (windowWidth > 0 && windowHeight > 0 && rect.w > 0 && rect.h > 0)
         {
-            const int top = drawableHeight - rect.y - rect.h;
+            // Metal uses a top-left origin. GL measures its viewport from the bottom.
+            int top = drawableHeight - rect.y - rect.h;
+#ifdef EDUKE32_METAL_BACKEND
+            if (polymostMetalEnabled())
+                top = rect.y;
+#endif
             const int x = scale(mouseX, drawableWidth, windowWidth) - rect.x;
             const int y = scale(mouseY, drawableHeight, windowHeight) - top;
             // Menu input normalizes these coordinates against xres/yres,
@@ -2574,8 +2630,8 @@ static void handleevents_updateMousePosition(int mouseX, int mouseY)
             g_mouseAbs.y = scale(y, yres, rect.h);
         }
     }
-}
 #endif
+}
 
 int32_t handleevents_sdlcommon(SDL_Event *ev)
 {

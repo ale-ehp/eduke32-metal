@@ -96,6 +96,7 @@ GLuint prbasepalmaps[MAXBASEPALS];
 GLuint prlookups[MAXPALOOKUPS];
 
 GLuint   prmapvbo;
+static GLuint prplanevbo;
 GLintptr prwalldataoffset;
 
 // A wall or sector can recompute its material without changing its vertices.
@@ -790,9 +791,7 @@ _prmirror       mirrors[10];
 
 TESStesselator*  prtess;
 
-static int16_t  cursky;
-static char     curskypal;
-static int8_t   curskyshade;
+static PolymerSkyState currentSky{ -1, 0, 0, 0, 0 };
 static float    curskyangmul = 1;
 
 _pranimatespritesinfo asi;
@@ -1099,6 +1098,10 @@ void                polymer_loadboard(void)
     int32_t         i;
 
     polymer_freeboard();
+    // Tile zero is valid artwork. Do not use it as an implicit backdrop
+    // before discovering a sky, or retain one from the previous board.
+    currentSky = { -1, 0, 0, 0, 0 };
+    curskyangmul = 1.f;
 
     // in the big map buffer, sectors have floor and ceiling vertices for each wall first, then walls
     prwalldataoffset = numwalls * 2 * sizeof(_prvert);
@@ -1188,6 +1191,18 @@ void polymer_fillpolygon(int32_t npoints)
 // The parallaxed ART sky angle divisor corresponding to a horizfrac of 32768.
 #define DEFAULT_ARTSKY_ANGDIV 4.3027f
 
+template <typename Sector>
+static bool polymer_useFloorSky(Sector const &sec)
+{
+    if (!(sec.floorstat & 1))
+        return false;
+    if (!(sec.ceilingstat & 1))
+        return true;
+
+    int const tile = sec.floorpicnum;
+    return (unsigned)tile < MAXTILES && ((tilesiz[tile].x && tilesiz[tile].y) || hicfindskybox(tile, sec.floorpal));
+}
+
 void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t daang, fix16_t dahoriz, int16_t dacursectnum)
 {
     int16_t         cursectnum;
@@ -1236,10 +1251,12 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
     if ((unsigned)dacursectnum < (unsigned)numsectors)
     {
         auto const &sec = sector[dacursectnum];
-        if (sec.floorstat & 1)
-            polymer_getsky(sec.floorpicnum, sec.floorpal, sec.floorshade);
+        // Prefer the ceiling sky when the floor marks an overlapping room
+        // with no artwork of its own.
+        if (polymer_useFloorSky(sec))
+            polymer_getsky({ sec.floorpicnum, sec.floorpal, sec.floorshade, sec.floorxpanning, sec.floorypanning });
         else if (sec.ceilingstat & 1)
-            polymer_getsky(sec.ceilingpicnum, sec.ceilingpal, sec.ceilingshade);
+            polymer_getsky({ sec.ceilingpicnum, sec.ceilingpal, sec.ceilingshade, sec.ceilingxpanning, sec.ceilingypanning });
     }
 
     // hack for parallax skies
@@ -1248,7 +1265,7 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
         skyhoriz += 360.0f;
 
     drawingskybox = 1;
-    pth = texcache_fetch(cursky, 0, 0, DAMETH_NOMASK);
+    pth = currentSky.tile >= 0 ? texcache_fetch(currentSky.tile, 0, 0, DAMETH_NOMASK) : nullptr;
     drawingskybox = 0;
 
     // if it's not a skybox, make the sky parallax
@@ -1322,10 +1339,11 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
     if (dacursectnum > -1 && dacursectnum < numsectors)
         getzsofslope(dacursectnum, daposx, daposy, &cursectceilz, &cursectflorz);
 
-    // external view (editor)
+    // A scripted backdrop can place its camera beyond a parallax surface.
+    // Keep that view in its sector instead of drawing the entire board.
     if ((dacursectnum < 0) || (dacursectnum >= numsectors) ||
-            (daposz > cursectflorz) ||
-            (daposz < cursectceilz))
+            (daposz > cursectflorz && (editstatus || !(sector[dacursectnum].floorstat & 1))) ||
+            (daposz < cursectceilz && (editstatus || !(sector[dacursectnum].ceilingstat & 1))))
     {
         prcanbucket = 1;
 
@@ -1577,7 +1595,8 @@ void                polymer_inb4rotatesprite(int16_t tilenum, char pal, int8_t s
     if (sky)
         rotatespritematerial.visibility = 0;
     rotatespritematerialbits = polymer_bindmaterial(&rotatespritematerial, NULL, 0);
-    buildgl_bindSamplerObject(0, PTH_CLAMPED | ((rotatespritematerialbits & (1 << PR_BIT_ART_MAP)) ? PTH_INDEXED : PTH_HIGHTILE));
+    const int clampFlags = (!sky || (method & DAMETH_CLAMPED)) ? PTH_CLAMPED : 0;
+    buildgl_bindSamplerObject(0, clampFlags | ((rotatespritematerialbits & (1 << PR_BIT_ART_MAP)) ? PTH_INDEXED : PTH_HIGHTILE));
     polymost_resetVertexPointers();
 }
 
@@ -2158,6 +2177,7 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     GLfloat         localprojectionmatrix[16];
     float           frustum[5 * 4];
     int32_t         localspritesortcnt;
+    uint8_t         scannedSprites[bitmap_size(MAXSECTORS)]{};
     tspritetype     localtsprite[MAXSPRITESONSCREEN];
     int16_t         localmaskwall[MAXWALLSB];
     int16_t         localmaskwallcnt;
@@ -2191,11 +2211,11 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     cursectormasks = localsectormasks;
     cursectormaskcount = localsectormaskcount;
 
-    if (!depth || mirrors[depth - 1].plane)
+    if (currentSky.tile >= 0 && (!depth || mirrors[depth - 1].plane))
     {
         buildgl_setDisabled(GL_DEPTH_TEST);
         glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-        polymer_drawsky(cursky, curskypal, curskyshade);
+        polymer_drawsky(currentSky.tile, currentSky.palette, currentSky.shade);
         buildgl_setEnabled(GL_DEPTH_TEST);
     }
 
@@ -2247,7 +2267,11 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         polymer_drawsector(sectorqueue[front], FALSE);
         polymer_unbindretainedshader();
         polymerDrawBounds = nullptr;
-        polymer_scansprites(sectorqueue[front], localtsprite, &localspritesortcnt);
+        if (!bitmap_test(scannedSprites, sectorqueue[front]))
+        {
+            polymer_scansprites(sectorqueue[front], localtsprite, &localspritesortcnt);
+            bitmap_set(scannedSprites, sectorqueue[front]);
+        }
 
         doquery = 0;
 
@@ -2280,6 +2304,18 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
                     if ((w->mask.buffer[0].y >= w->mask.buffer[3].y) &&
                         (w->mask.buffer[1].y >= w->mask.buffer[2].y))
                     {
+                        // A zero-height sector under a shared sky can hold
+                        // scenery extending above the closed portal. Collect
+                        // its sprites once without opening the portal.
+                        auto const &edge = wall[sec->wallptr + i];
+                        int const next = edge.nextsector;
+                        auto const &other = sector[next];
+                        if (!(edge.cstat & 32) && (sec->ceilingstat & other.ceilingstat & 1) &&
+                            other.ceilingz == other.floorz && !bitmap_test(scannedSprites, next))
+                        {
+                            polymer_scansprites(next, localtsprite, &localspritesortcnt);
+                            bitmap_set(scannedSprites, next);
+                        }
                         i--;
                         continue;
                     }
@@ -2844,13 +2880,30 @@ static void         polymer_drawplane(_prplane* plane)
     GLuint planevbo;
     GLintptr geomfbooffset;
 
-    // GL4ES converts GL_QUADS to indexed draws. On ANGLE Metal that path can
-    // corrupt a reflected floor when the mirror's sprite pass follows it.
-    // Submit the same two triangles directly for reflected masks only.
-    bool const mirrorQuad = polymerMaskPass && depth && mirrors[depth-1].plane &&
-                            !plane->indices && plane->vertcount == 4 && metalBackendActive();
-    _prvert triangles[6];
-    if (mirrorQuad || polymer_useclientarrays())
+    // On ANGLE Metal, both GL4ES quad conversion and client-side indexed
+    // draws can leave stale geometry in later light passes and reflections.
+    // Upload one ordered triangle list per plane, shared by all light passes.
+    const int triangleVertices = metalBackendActive()
+        ? (plane->indices ? plane->indicescount : (plane->vertcount == 4 ? 6 : 0)) : 0;
+    if (triangleVertices > 0)
+    {
+        if (!prplanevbo)
+            glGenBuffers(1, &prplanevbo);
+        planevbo = prplanevbo;
+        geomfbooffset = 0;
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, planevbo);
+        buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+
+        static const GLushort quad[] = { 0, 1, 2, 0, 2, 3 };
+        const auto *indices = plane->indices ? plane->indices : quad;
+        static std::vector<_prvert> expanded;
+        if (expanded.size() < size_t(triangleVertices))
+            expanded.resize(triangleVertices);
+        for (int j = 0; j < triangleVertices; ++j)
+            expanded[j] = plane->buffer[indices[j]];
+        glBufferData(GL_ARRAY_BUFFER, triangleVertices * sizeof(_prvert), expanded.data(), GL_STREAM_DRAW);
+    }
+    else if (polymer_useclientarrays())
     {
         planevbo = 0;
         geomfbooffset = 0;
@@ -2873,18 +2926,10 @@ static void         polymer_drawplane(_prplane* plane)
         buildgl_bindBuffer(GL_ARRAY_BUFFER, planevbo);
         glVertexPointer(3, GL_FLOAT, sizeof(_prvert), (GLvoid *)(geomfbooffset));
         glTexCoordPointer(2, GL_FLOAT, sizeof(_prvert), (GLvoid *)(geomfbooffset + (3 * sizeof(GLfloat))));
-        if (plane->indices)
+        if (plane->indices && !triangleVertices)
             buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, plane->ivbo);
     } else {
         auto const *vertices = plane->buffer;
-        if (mirrorQuad)
-        {
-            triangles[0] = triangles[3] = vertices[0];
-            triangles[1] = vertices[1];
-            triangles[2] = triangles[4] = vertices[2];
-            triangles[5] = vertices[3];
-            vertices = triangles;
-        }
         glVertexPointer(3, GL_FLOAT, sizeof(_prvert), &vertices->x);
         glTexCoordPointer(2, GL_FLOAT, sizeof(_prvert), &vertices->u);
     }
@@ -2909,8 +2954,22 @@ static void         polymer_drawplane(_prplane* plane)
         }
     }
 
+    const bool depthOnly = plane->material.depthOnly && !plane->material.mirrormap &&
+                           !polymersearching && overridematerial != 0 && (!depth || mirrors[depth-1].plane);
+    const int32_t savedOverride = overridematerial;
+    if (depthOnly)
+    {
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        overridematerial = 0;
+    }
+
     curlight = 0;
     do {
+        if (depthOnly && curlight > 0)
+        {
+            prlights[plane->lights[curlight++]].flags.isinview = 1;
+            continue;
+        }
         if (testLightRange && curlight > 0)
         {
             auto &light = prlights[plane->lights[curlight]];
@@ -2936,14 +2995,15 @@ static void         polymer_drawplane(_prplane* plane)
             glVertexAttrib3fv(prprogram.attrib_N, &plane->tbn[2][0]);
         }
 
-        if (plane->indices)
+        if (triangleVertices > 0)
+            glDrawArrays(GL_TRIANGLES, 0, triangleVertices);
+        else if (plane->indices)
         {
             if (planevbo)
                 glDrawElements(GL_TRIANGLES, plane->indicescount, GL_UNSIGNED_SHORT, NULL);
             else
                 glDrawElements(GL_TRIANGLES, plane->indicescount, GL_UNSIGNED_SHORT, plane->indices);
-        } else if (mirrorQuad)
-            glDrawArrays(GL_TRIANGLES, 0, 6);
+        }
         else
             glDrawArrays(GL_QUADS, 0, 4);
 
@@ -2954,6 +3014,12 @@ static void         polymer_drawplane(_prplane* plane)
 
         curlight++;
     } while ((curlight < plane->lightcount) && (curlight < pr_maxlightpasses) && (!depth || mirrors[depth-1].plane));
+
+    if (depthOnly)
+    {
+        overridematerial = savedOverride;
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    }
 
     if (planevbo)
     {
@@ -3011,6 +3077,12 @@ static void         polymer_freeboard(void)
 {
     int32_t         i;
 
+    if (prplanevbo)
+    {
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
+        glDeleteBuffers(1, &prplanevbo);
+        prplanevbo = 0;
+    }
     if (prmapvbo)
     {
         buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
@@ -3618,9 +3690,9 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
         if (colorPass && (unsigned)sec->floorpicnum < MAXTILES)
         {
             setgotpic(sec->floorpicnum);
-            if (!prdidsky)
+            if (!prdidsky && polymer_useFloorSky(*sec))
             {
-                polymer_getsky(sec->floorpicnum, sec->floorpal, sec->floorshade);
+                polymer_getsky({ sec->floorpicnum, sec->floorpal, sec->floorshade, sec->floorxpanning, sec->floorypanning });
                 prdidsky = true;
             }
         }
@@ -3678,7 +3750,7 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
             setgotpic(sec->ceilingpicnum);
             if (!prdidsky)
             {
-                polymer_getsky(sec->ceilingpicnum, sec->ceilingpal, sec->ceilingshade);
+                polymer_getsky({ sec->ceilingpicnum, sec->ceilingpal, sec->ceilingshade, sec->ceilingxpanning, sec->ceilingypanning });
                 prdidsky = true;
             }
         }
@@ -4085,6 +4157,21 @@ static void         polymer_updatewall(int16_t wallnum)
 
             if ((wal->cstat & 16) || (wal->cstat & 32))
             {
+                // Clip a masked wall to the opening shared by both sectors
+                // before computing V. Parallax walls have no opaque overdraw
+                // to hide repeats extending above or below the opening.
+                if ((wal->cstat & 48) == 16)
+                {
+                    for (int end = 0; end < 2; ++end)
+                    {
+                        const int vertex = (end ? wal->point2 : wallnum) - sec->wallptr;
+                        auto &bottom = w->mask.buffer[end].y;
+                        auto &top = w->mask.buffer[3 - end].y;
+                        bottom = max(bottom, s->floor.buffer[vertex].y);
+                        top = max(bottom, min(top, s->ceil.buffer[vertex].y));
+                    }
+                }
+
                 const int botSwap = (wal->cstat & 4);
 
                 if (wal->cstat & 32)
@@ -4727,15 +4814,18 @@ void                polymer_updatesprite(int32_t snum)
 }
 
 // SKIES
-static void polymer_getsky(int16_t picnum, uint8_t pal, int8_t shade)
+static void polymer_getsky(PolymerSkyState sky)
 {
+    currentSky = sky;
+    if ((unsigned)sky.tile >= MAXTILES)
+    {
+        currentSky.tile = -1;
+        curskyangmul = 1.f;
+        return;
+    }
+
     int32_t horizfrac;
-
-    cursky = picnum;
-    curskypal = pal;
-    curskyshade = shade;
-
-    getpsky(cursky, &horizfrac, NULL, NULL, NULL);
+    getpsky(sky.tile, &horizfrac, NULL, NULL, NULL);
 
     switch (horizfrac)
     {
@@ -4756,12 +4846,12 @@ static void polymer_getsky(int16_t picnum, uint8_t pal, int8_t shade)
 
 PolymerSkyState polymer_sky_state()
 {
-    return { cursky, uint8_t(curskypal), curskyshade };
+    return currentSky;
 }
 
 void polymer_restore_sky(PolymerSkyState state)
 {
-    polymer_getsky(state.tile, state.palette, state.shade);
+    polymer_getsky(state);
 }
 
 void         polymer_drawsky(int16_t tilenum, char palnum, int8_t shade)
@@ -4806,7 +4896,8 @@ static void         polymer_initartsky(void)
 
 static inline void polymer_drawartskyquad(int32_t p1, int32_t p2, float top, float height, float u0, float u1)
 {
-    const float topY = max(top, height * .5f), bottomY = min(top - height, -height * .5f);
+    const float extent = max(height * .5f, 1.225f);
+    const float topY = max(top, extent), bottomY = min(top - height, -extent);
     const float v0 = (top - topY) / height, v1 = (top - bottomY) / height;
     const vec3f_t topLeft{artskydata[p1 * 2 + 1], topY, artskydata[p1 * 2]};
     const vec3f_t bottomLeft{topLeft.x, bottomY, topLeft.z};
@@ -4847,15 +4938,26 @@ static void         polymer_drawartsky(int16_t tilenum, char palnum, int8_t shad
     // The original cylinder spans 2.45 units for a 256-pixel sky at unit scale.
     const float skyScale = 2.45f * (yScale > 0 ? yScale : 65536) / (256.f * 65536.f);
     const float height = skyScale * tilesiz[tilenum].y;
-    const float top = height * .5f + yOffset * skyScale;
+    // BUILD stores panning in texels horizontally and fractions of the
+    // padded texture height vertically. Tiled skies repeat across the horizon.
+    bool singleTile = true;
+    for (int j = 1; j < tileCount; ++j)
+        singleTile &= skyOffsets[j] == skyOffsets[0];
+    const int paddedHeight = 1 << (picsiz[tilenum] >> 4);
+    const int panHeight = paddedHeight < tilesiz[tilenum].y ? 2 * paddedHeight : paddedHeight;
+    const bool pan = singleTile && r_parallaxskypanning;
+    const float panX = pan ? float(currentSky.xpanning) / tilesiz[tilenum].x : 0.f;
+    const float panY = pan ? float(currentSky.ypanning) * panHeight / 256.f : 0.f;
+    const float top = height * .5f + (yOffset + panY) * skyScale;
+    const bool repeat = singleTile && (height < 2.45f || panX != 0.f || panY != 0.f);
 
     buildgl_setEnabled(GL_TEXTURE_2D);
     for (int32_t i = 0, j = 0; i < PSKYOFF_MAX; i += increment, ++j)
     {
-        const float u0 = (j % sidesPerTile) * tileScale;
+        const float u0 = (j % sidesPerTile) * tileScale + panX;
         int16_t picnum = clamp<int32_t>(tilenum + skyOffsets[j / sidesPerTile], 0, MAXTILES - 1);
         tileUpdatePicnum(&picnum, 0);
-        polymer_inb4rotatesprite(picnum, palnum, shade, DAMETH_CLAMPED, true);
+        polymer_inb4rotatesprite(picnum, palnum, shade, repeat ? DAMETH_NOMASK : DAMETH_CLAMPED, true);
         polymer_drawartskyquad(i, (i + increment) & (PSKYOFF_MAX - 1), top, height, u0, u0 + tileScale);
         polymer_postrotatesprite();
     }
@@ -5392,6 +5494,7 @@ static void         polymer_getscratchmaterial(_prmaterial* material)
     // this function returns a material that won't validate any bits
     // make sure to keep it up to date with the validation logic in bindmaterial
 
+    material->depthOnly = false;
     // PR_BIT_ANIM_INTERPOLATION
     material->frameprogress = 0.0f;
     material->nextframedata = (float*)-1;
@@ -5511,9 +5614,6 @@ static void         polymer_setupartmap(int16_t tilenum, char pal, int32_t meth)
 
 static _prbucket*   polymer_getbuildmaterial(_prmaterial* material, int16_t tilenum, char pal, int8_t shade, int8_t vis, int32_t cmeth)
 {
-    // find corresponding bucket; XXX key that with pr_buckets later, need to be tied to restartvid
-    _prbucket *bucketptr = polymer_findbucket(tilenum, pal);
-
     polymer_getscratchmaterial(material);
 
     if (!waloff[tilenum])
@@ -5521,6 +5621,15 @@ static _prbucket*   polymer_getbuildmaterial(_prmaterial* material, int16_t tile
 
     // PR_BIT_DIFFUSE_MAP
     pthtyp *pth = texcache_fetch(tilenum, pal, 0, cmeth);
+
+    // Empty ART can be a depth mask for a scripted background. Keep an
+    // explicit high-resolution replacement if the texture cache found one.
+    if (metalBackendActive() && (!tilesiz[tilenum].x || !tilesiz[tilenum].y) &&
+        !(pth && (pth->flags & (PTH_HIGHTILE | PTH_SKYBOX))))
+    {
+        material->depthOnly = true;
+        return nullptr;
+    }
 
     if (pth)
     {
@@ -5644,6 +5753,9 @@ static _prbucket*   polymer_getbuildmaterial(_prmaterial* material, int16_t tile
     }
 
 done:
+    // find corresponding bucket; XXX key that with pr_buckets later, need to be tied to restartvid
+    _prbucket *bucketptr = polymer_findbucket(tilenum, pal);
+
     if (bucketptr->invalidmaterial != 0)
     {
         bucketptr->material = *material;

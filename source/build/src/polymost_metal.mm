@@ -13,6 +13,7 @@
 #include "baselayer.h"
 #include "build.h"
 #include "palette.h"
+#include "polymost.h"
 #include "polymost_metal.h"
 #include "metal_backend.h"
 
@@ -146,7 +147,11 @@ bool batchingAvailable;
 id<MTLDepthStencilState> depthState, depthReadState, depthWriteAlways, overlayState;
 id<MTLTexture> visibleDepth, depth, uhdColor, mirrorStencil;
 id<MTLDepthStencilState> stencilMask, stencilReflection[4];
-id<MTLRenderPipelineState> mirrorPipelines[2][2][3][NUMBLENDFACTORS][NUMBLENDFACTORS];
+struct RoomVariants
+{
+    id<MTLRenderPipelineState> states[2][2][3][NUMBLENDFACTORS][NUMBLENDFACTORS];
+};
+RoomVariants mirrorPipelines[2], filteredPipelines;
 bool presented, evidenceWritten;
 unsigned rooms, frames;
 uint64_t resourceFrame = 0;
@@ -273,6 +278,40 @@ vertex Varying room_vertex(uint n [[vertex_id]], const device Vertex *vertices [
 }
 
 struct Fragment { float4 color [[color(0)]]; float depth [[color(1)]]; };
+constant bool linearArt [[function_constant(0)]];
+
+static float4 shadeIndex(texture2d<float, access::read> palette, uint index, uint2 rows, float blend)
+{
+    return mix(palette.read(uint2(index, rows.x)), palette.read(uint2(index, rows.y)), blend);
+}
+
+// Coordinates have already been wrapped or clamped. Only the two neighbours
+// at a texture edge can be outside the tile, including on non-power-of-two ART.
+static float4 filteredArt(texture2d<uint, access::read> art, texture2d<float, access::read> palette,
+                          float2 uv, uint2 size, float2 clampAxes, uint2 rows, float blend)
+{
+    float2 pos = uv * float2(size) - 0.5;
+    float2 weight = fract(pos);
+    int2 base = int2(floor(pos));
+    uint2 lo = select(uint2(base), select(size - 1, uint2(0), clampAxes > 0.0), base < 0);
+    uint2 hi = select(uint2(base + 1), select(uint2(0), size - 1, clampAxes > 0.0), base + 1 >= int2(size));
+    // Keep nearest coverage for masked sprites and walls. Exclude transparent
+    // neighbours from the colour average so they cannot bleed into the edges.
+    float4 sum = 0.0;
+    float total = 0.0;
+    for (uint i = 0; i < 4; ++i)
+    {
+        uint2 coord = uint2((i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y);
+        uint index = art.read(coord).r;
+        float w = ((i & 1) ? weight.x : 1.0 - weight.x) * ((i & 2) ? weight.y : 1.0 - weight.y);
+        if (index != 255)
+        {
+            sum += w * shadeIndex(palette, index, rows, blend);
+            total += w;
+        }
+    }
+    return sum / max(total, 1e-6f);
+}
 
 static Fragment shadeRoom(Varying in, Material m, float4 correction,
     texture2d<uint, access::read> art, texture2d<float, access::read> palette)
@@ -297,9 +336,12 @@ static Fragment shadeRoom(Varying in, Material m, float4 correction,
         float shade = clamp(m.shading.x + clamp(m.shading.y * in.uvDistance.z
                            - 0.5 * m.shading.z, 0.0, rows), 0.0, rows - 1.0);
         uint row = uint(shade);
-        float4 a = palette.read(uint2(index, row));
-        float4 b = palette.read(uint2(index, min(row + 1, uint(rows) - 1)));
-        color = mix(a, b, fract(shade) * m.shading.z);
+        uint2 ramp(row, min(row + 1, uint(rows) - 1));
+        float blend = fract(shade) * m.shading.z;
+        if (linearArt && !voxel)
+            color = filteredArt(art, palette, uv.yx, size, m.address.yx, ramp, blend);
+        else
+            color = shadeIndex(palette, index, ramp, blend);
     }
     color *= m.color;
     if (any(correction.xyz != 1.0))
@@ -425,13 +467,22 @@ id<MTLTexture> transientAttachment(MTLPixelFormat format, int width, int height)
     return texture(device, format, width, height, MTLTextureUsageRenderTarget, MTLStorageModePrivate);
 }
 
-MTLRenderPipelineDescriptor *roomPipelineDescriptor(bool batch, bool evidence, bool mirror = false)
+MTLRenderPipelineDescriptor *roomPipelineDescriptor(bool batch, bool evidence, bool mirror = false, bool linear = false)
 {
     auto descriptor = [MTLRenderPipelineDescriptor new];
     descriptor.vertexFunction = [roomLibrary newFunctionWithName:batch ? @"room_batch_vertex" : @"room_vertex"];
     NSString *fragment = batch ? (evidence ? @"room_batch_evidence" : @"room_batch_fragment")
                                : (evidence ? @"room_evidence" : @"room_fragment");
-    descriptor.fragmentFunction = [roomLibrary newFunctionWithName:fragment];
+    // Specialize the filter so nearest sampling keeps the smaller shader.
+    auto constants = [MTLFunctionConstantValues new];
+    [constants setConstantValue:&linear type:MTLDataTypeBool atIndex:0];
+    NSError *error = nil;
+    descriptor.fragmentFunction = [roomLibrary newFunctionWithName:fragment constantValues:constants error:&error];
+    if (!descriptor.fragmentFunction)
+    {
+        std::fprintf(stderr, "Metal room fragment: %s\n", error.localizedDescription.UTF8String);
+        return nil;
+    }
     descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
     if (evidence)
         descriptor.colorAttachments[1].pixelFormat = MTLPixelFormatR32Float;
@@ -462,16 +513,19 @@ void configureBlend(MTLRenderPipelineColorAttachmentDescriptor *color, BlendFact
     color.destinationAlphaBlendFactor = alpha[blend.destination];
 }
 
-id<MTLRenderPipelineState> roomPipeline(const Draw &draw, bool evidence, bool batch, bool mirror)
+id<MTLRenderPipelineState> roomPipeline(const Draw &draw, bool evidence, bool batch, bool mirror, bool linear)
 {
-    if (mirror)
+    if (mirror || linear)
     {
         const auto factors = draw.blend ? draw.blendFactors : standardBlend;
         const int mode = !draw.colorWrite ? 2 : draw.blend ? 1 : 0;
-        auto &pipeline = mirrorPipelines[batch][evidence][mode][factors.source][factors.destination];
+        auto &variants = mirror ? mirrorPipelines[linear] : filteredPipelines;
+        auto &pipeline = variants.states[batch][evidence][mode][factors.source][factors.destination];
         if (!pipeline)
         {
-            auto descriptor = roomPipelineDescriptor(batch, evidence, true);
+            auto descriptor = roomPipelineDescriptor(batch, evidence, mirror, linear);
+            if (!descriptor)
+                return nil;
             auto color = descriptor.colorAttachments[0];
             color.writeMask = draw.colorWrite ? MTLColorWriteMaskAll : MTLColorWriteMaskNone;
             configureBlend(color, factors);
@@ -479,7 +533,7 @@ id<MTLRenderPipelineState> roomPipeline(const Draw &draw, bool evidence, bool ba
             NSError *error = nil;
             pipeline = [device newRenderPipelineStateWithDescriptor:descriptor error:&error];
             if (!pipeline)
-                std::fprintf(stderr, "EDuke32 Metal mirror pipeline: %s\n", error.localizedDescription.UTF8String);
+                std::fprintf(stderr, "EDuke32 Metal room variant: %s\n", error.localizedDescription.UTF8String);
         }
         return pipeline;
     }
@@ -492,6 +546,8 @@ id<MTLRenderPipelineState> roomPipeline(const Draw &draw, bool evidence, bool ba
     if (!pipeline)
     {
         auto descriptor = roomPipelineDescriptor(batch, evidence);
+        if (!descriptor)
+            return standard[1];
         configureBlend(descriptor.colorAttachments[0], factors);
         NSError *error = nil;
         pipeline = [device newRenderPipelineStateWithDescriptor:descriptor error:&error];
@@ -526,6 +582,8 @@ bool initializePipeline()
         for (unsigned evidence = 0; evidence != 2; ++evidence)
         {
             auto descriptor = roomPipelineDescriptor(batch, evidence);
+            if (!descriptor)
+                return false;
             if (batch && !batchArguments)
                 batchArguments = [descriptor.fragmentFunction newArgumentEncoderWithBufferIndex:1];
             auto &standard = batch ? batchPipelines[evidence] : pipelines[evidence];
@@ -840,6 +898,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
 
     const auto command = [queue commandBuffer];
     command.label = @"EDuke32 direct Metal frame and fullscreen presentation";
+    const bool linear = glfiltermodes[gltexfiltermode].mag == GL_LINEAR;
     auto openEncoder = [&] {
         const auto encoder = [command renderCommandEncoderWithDescriptor:pass];
         encoder.label = @"EDuke32 direct MSL | rooms, sprites, overlays and text";
@@ -900,7 +959,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
             continue;
         }
         sawMirror |= draw.mirror != PolymostMetalMirror::None;
-        const auto requiredPipeline = roomPipeline(draw, evidence, batch, inMirrorEncoder);
+        const auto requiredPipeline = roomPipeline(draw, evidence, batch, inMirrorEncoder, linear);
         if (!requiredPipeline)
         {
             ++i;

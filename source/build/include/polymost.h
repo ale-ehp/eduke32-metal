@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-10.
+// Modified for the EDuke32 Metal beta on 2026-12-10, 2026-12-24.
 // Modified for the EDuke32 Metal beta on 2026-12-06.
 
 #ifndef polymost_h_
@@ -153,6 +153,10 @@ static FORCE_INLINE int polymost_useindexedtextures(void)
     // indexed path for the native MSL renderer and desktop OpenGL.
     if (g_metalBackend == MetalBackendMode::Full)
         return false;
+    // Native Metal always samples the ART indices. It filters the resolved
+    // palette colours itself, so it still needs the shade and visibility data.
+    if (g_metalBackend == MetalBackendMode::Direct && !offscreenrendering)
+        return videoGetRenderMode() == REND_POLYMOST;
 #endif
     return videoGetRenderMode() == REND_POLYMOST && r_useindexedcolortextures && gltexfiltermode == 0;
 }

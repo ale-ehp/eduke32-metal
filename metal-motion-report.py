@@ -8,6 +8,13 @@ from pathlib import Path
 lines = Path(sys.argv[1]).read_text().splitlines()
 start, end = [int(line.split(",")[1]) for line in lines if line.startswith(("# motion-start,", "# motion-end,"))]
 rows = list(csv.DictReader(line for line in lines if not line.startswith("#")))
+offscreen = "# offscreen,1" in lines
+if offscreen:
+    if any(line.startswith("# presented,") for line in lines) or any(int(r["acquire_ns"]) for r in rows):
+        raise SystemExit("Offscreen capture includes display activity")
+    if any(int(b["frame"]) != int(a["frame"]) + 1 for a, b in zip(rows, rows[1:])):
+        raise SystemExit("Offscreen capture has missing or unordered GPU completions")
+    print("Offscreen rendering to private textures. FPS measures GPU completions only.")
 assert end - start == 5_000_000_000 and int(rows[-1]["completion_ns"]) >= end
 assert int(rows[0]["completion_ns"]) == start
 window = [r for r in rows if int(r["completion_ns"]) <= end]
@@ -37,8 +44,11 @@ if "frame" in window[0]:
 else:
     frames = sorted(shown)
 present = [(frame, shown[frame]) for frame in frames if shown.get(frame, 0) > 0]
-print(f"Drawable present callbacks with timestamp: {len(present)}; pose {poses[0]} -> {poses[-1]}.")
-if len(frames) != len(present):
+if offscreen:
+    print(f"Offscreen pose {poses[0]} -> {poses[-1]}.")
+else:
+    print(f"Drawable present callbacks with timestamp: {len(present)}; pose {poses[0]} -> {poses[-1]}.")
+if not offscreen and len(frames) != len(present):
     print(f"Frames without a presentation timestamp: {len(frames) - len(present)}/{len(frames)}.")
 
 if "acquire_ns" in window[0] and "reuse_ns" in window[0]:
@@ -54,6 +64,8 @@ if "acquire_ns" in window[0] and "reuse_ns" in window[0]:
               f"GPU work {gpu[slow]:.3f} ms.")
     if total:
         print(f"Share of total encoding time in nextDrawable: {sum(acquire)/total:.1%}.")
+if offscreen:
+    sys.exit(0)
 # A gap with a missing callback does not describe a single frame interval.
 intervals = sorted((b - a) * 1000 for (i, a), (j, b) in zip(present, present[1:]) if j == i + 1)
 if not intervals:

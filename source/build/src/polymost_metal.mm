@@ -112,6 +112,7 @@ struct ResidentPalette
 struct FrameSlot
 {
     id<MTLCommandBuffer> command = nil;
+    id<MTLTexture> benchmarkOutput = nil;
     id<MTLBuffer> vertices = nil;
     id<MTLBuffer> arguments = nil;
     id<MTLBuffer> materials = nil;
@@ -179,6 +180,13 @@ const char *benchmarkPath()
     return path;
 }
 
+bool offscreenBenchmark()
+{
+    static const bool enabled = benchmarkPath() && std::getenv("EDUKE32_METAL_QA_HIDDEN") &&
+        std::getenv("EDUKE32_METAL_QA_OFFSCREEN") && !std::getenv("EDUKE32_METAL_OUTPUT");
+    return enabled;
+}
+
 void benchmarkComplete(BenchRow row)
 {
     const uint64_t loaded = loadedAt.load();
@@ -201,6 +209,8 @@ void benchmarkComplete(BenchRow row)
     if (!file) return;
     std::fprintf(file, "# motion-start,%llu\n# motion-end,%llu\n",
                  motionStart.load(), motionStart.load() + MotionDuration);
+    if (offscreenBenchmark())
+        std::fprintf(file, "# offscreen,1\n");
     std::fprintf(file, "frame,completion_ns,gpu_start_s,gpu_end_s,cpu_scene_ns,cpu_encode_ns,submit_ns,x,y,z,angle,horizon,sector,acquire_ns,reuse_ns\n");
     for (const auto &value : benchmarkRows)
         std::fprintf(file, "%llu,%llu,%.9f,%.9f,%llu,%llu,%llu,%d,%d,%d,%d,%d,%d,%llu,%llu\n",
@@ -664,9 +674,10 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     if (w <= 0 || h <= 0)
         return false;
     const bool measure = !thumbnail && benchmarkPath();
+    const bool offscreen = measure && offscreenBenchmark();
     uint64_t acquire = 0;
     id<CAMetalDrawable> drawable = nil;
-    if (!thumbnail)
+    if (!thumbnail && !offscreen)
     {
         const auto size = CGSizeMake(w, h);
         if (!CGSizeEqualToSize(metalLayer.drawableSize, size))
@@ -696,9 +707,6 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     if (composite && !uhdColor)
         uhdColor = texture(device, MTLPixelFormatBGRA8Unorm, 3840, 2160,
                            MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
-    const auto sceneTexture = thumbnail ? texture(device, MTLPixelFormatBGRA8Unorm, renderWidth, renderHeight,
-                                                  MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate)
-                                        : composite ? uhdColor : drawable.texture;
     const bool evidence = !thumbnail && polymostMetalWantsEvidence();
     if (evidence && (!visibleDepth || visibleDepth.width != NSUInteger(renderWidth) ||
                     visibleDepth.height != NSUInteger(renderHeight)))
@@ -711,6 +719,17 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     if (slot.command && slot.command.status < MTLCommandBufferStatusCompleted)
         [slot.command waitUntilCompleted];
     const auto reuse = measure ? rawTime() - reuseStart : 0;
+    // Keep the normal scene and compositor passes. Only replace the display surface.
+    if (offscreen && (!slot.benchmarkOutput || slot.benchmarkOutput.width != NSUInteger(w) ||
+                      slot.benchmarkOutput.height != NSUInteger(h)))
+        slot.benchmarkOutput = texture(device, MTLPixelFormatBGRA8Unorm, w, h,
+                                       MTLTextureUsageRenderTarget, MTLStorageModePrivate);
+    const auto outputTexture = offscreen ? slot.benchmarkOutput : drawable.texture;
+    if (!thumbnail && !outputTexture)
+        return false;
+    const auto sceneTexture = thumbnail ? texture(device, MTLPixelFormatBGRA8Unorm, renderWidth, renderHeight,
+                                                  MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate)
+                                        : composite ? uhdColor : outputTexture;
     const auto bytes = capture.vertices.size() * sizeof(Vertex);
     if (slot.vertices.length < bytes)
     {
@@ -1048,12 +1067,12 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     if (composite)
     {
         const auto output = [MTLRenderPassDescriptor renderPassDescriptor];
-        output.colorAttachments[0].texture = drawable.texture;
+        output.colorAttachments[0].texture = outputTexture;
         output.colorAttachments[0].loadAction = MTLLoadActionClear;
         output.colorAttachments[0].storeAction = MTLStoreActionStore;
         output.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
         const auto compositor = [command renderCommandEncoderWithDescriptor:output];
-        compositor.label = @"EDuke32 UHD 16:9 to CAMetalLayer";
+        compositor.label = offscreen ? @"EDuke32 UHD 16:9 offscreen" : @"EDuke32 UHD 16:9 to CAMetalLayer";
         [compositor setRenderPipelineState:presentPipeline];
         [compositor setViewport:MTLViewport{double((w - presentWidth)/2), double((h - presentHeight)/2),
                                             double(presentWidth), double(presentHeight), 0, 1}];
@@ -1115,18 +1134,20 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
             sample.gpuEnd = finished.GPUEndTime;
             benchmarkComplete(sample);
         }];
-        [drawable addPresentedHandler:^(id<MTLDrawable> shown)
-        {
-            const uint64_t callback = rawTime();
-            const auto start = motionStart.load();
-            if (start && callback >= start && callback < start + MotionDuration)
+        if (drawable)
+            [drawable addPresentedHandler:^(id<MTLDrawable> shown)
             {
-                std::lock_guard<std::mutex> guard(benchmarkLock);
-                benchmarkPresentations.push_back({row.frame, callback, shown.presentedTime});
-            }
-        }];
+                const uint64_t callback = rawTime();
+                const auto start = motionStart.load();
+                if (start && callback >= start && callback < start + MotionDuration)
+                {
+                    std::lock_guard<std::mutex> guard(benchmarkLock);
+                    benchmarkPresentations.push_back({row.frame, callback, shown.presentedTime});
+                }
+            }];
     }
-    [command presentDrawable:drawable];
+    if (drawable)
+        [command presentDrawable:drawable];
     [command addCompletedHandler:^(id<MTLCommandBuffer> finished) {
         if (finished.status != MTLCommandBufferStatusCompleted)
             std::fprintf(stderr, "Metal room command: %s\n", finished.error.localizedDescription.UTF8String);
@@ -1140,12 +1161,13 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     if (evidence && command.status != MTLCommandBufferStatusCompleted)
         return false;
 
-    if (!presented || evidence)
+    if ((offscreen ? frames == 1 : !presented) || evidence)
     {
         const auto &view = capture.draws.front().viewport;
-        std::printf("Metal room presented GPU=\"%s\" drawable=%dx%d engine=%dx%d viewport=[%.0f,%.0f,%.0f,%.0f] "
+        std::printf("Metal room %s GPU=\"%s\" %s=%dx%d engine=%dx%d viewport=[%.0f,%.0f,%.0f,%.0f] "
                     "triangles=%zu draws=%zu indexed_tiles=%zu shade_tables=%zu trace=%d fullscreen=%d\n",
-                    device.name.UTF8String, w, h, capture.width, capture.height, view.originX * scaleX,
+                    offscreen ? "offscreen" : "presented", device.name.UTF8String, offscreen ? "texture" : "drawable",
+                    w, h, capture.width, capture.height, view.originX * scaleX,
                     view.originY * scaleY, view.width * scaleX, view.height * scaleY, capture.vertices.size() / 3,
                     capture.draws.size(), capture.tiles.size(), capture.palettes.size(), tracing,
                     bool(SDL_GetWindowFlags(metalWindow) & SDL_WINDOW_FULLSCREEN));
@@ -1153,7 +1175,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
                     renderWidth, renderHeight, w, h, presentWidth, presentHeight, bool(metalLayer.displaySyncEnabled), composite);
         std::fflush(stdout);
     }
-    presented = true;
+    presented = !offscreen;
 
     if (!pixels)
         return true;

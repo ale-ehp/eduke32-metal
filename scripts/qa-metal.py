@@ -71,10 +71,14 @@ def main():
                         help="Set a window size instead of using the fullscreen desktop")
     parser.add_argument("--background", action="store_true",
                         help="Use a hidden, silent window with no input focus (default 960 by 540)")
+    parser.add_argument("--offscreen", action="store_true",
+                        help="Measure uncapped native motion in --background using private GPU textures")
     parser.add_argument("--silent", action="store_true", help="Disable music and game sounds")
     parser.add_argument("--vsync", action="store_true", help="Enable VSync for this run")
     parser.add_argument("--maxfps", type=int, default=0, help="Frame cap (30–1000, default 0 disables the limiter)")
     args = parser.parse_args()
+    if args.offscreen and (not args.background or args.angle or args.feature or args.vsync or args.maxfps):
+        parser.error("--offscreen requires --background native motion without VSync or a frame cap")
     if args.background:
         if args.angle:
             parser.error("ANGLE comparisons require manual capture in a visible window")
@@ -95,6 +99,8 @@ def main():
     engine = binary.read_bytes()
     if args.background and b"EDUKE32_METAL_QA_HIDDEN" not in engine:
         parser.error("this engine has no hidden-window support, use 0.1.19 or newer")
+    if args.offscreen and b"EDUKE32_METAL_QA_OFFSCREEN" not in engine:
+        parser.error("this engine has no offscreen benchmark support")
     output = args.output.resolve()
     output.mkdir(parents=True)
     profile = output / "profile"
@@ -122,6 +128,8 @@ def main():
             del env[key]
     if args.background:
         env.update(EDUKE32_METAL_QA_HIDDEN="1", SDL_MAC_BACKGROUND_APP="1", EDUKE32_AUDIO_DISABLED="1")
+    if args.offscreen:
+        env["EDUKE32_METAL_QA_OFFSCREEN"] = "1"
     params = ["-usecwd", "-metal-profile", "-nosetup", "-noautoload", "-nologo",
               "-j", str(grp.parent), "-gamegrp", grp.name]
     if args.silent:
@@ -165,14 +173,21 @@ def main():
                     break
             else:
                 csv = output / "native.csv"
-                if csv.exists() and csv.read_bytes().endswith(b"# complete\n"):
+                data = csv.read_bytes() if csv.exists() else b""
+                if data.endswith(b"# complete\n"):
+                    if args.offscreen and b"# offscreen,1\n" not in data:
+                        raise SystemExit("Engine did not confirm offscreen rendering")
                     subprocess.run(["python3", str(Path(__file__).resolve().parents[1] / "metal-motion-report.py"), str(csv)], check=True)
                     break
             time.sleep(0.15)
         else:
             raise SystemExit(f"Test incomplete. See {output / 'boot.log'}")
         if args.background:
-            verify_background((output / "boot.log").read_text(errors="replace"), engine_maxfps, vsync)
+            log = (output / "boot.log").read_text(errors="replace")
+            verify_background(log, engine_maxfps, vsync)
+            if args.offscreen and ("Metal room offscreen" not in log or "Metal room presented" in log
+                                   or "Metal room command:" in log):
+                raise SystemExit("Offscreen benchmark failed or used the display path")
     finally:
         if p.poll() is None:
             p.terminate()

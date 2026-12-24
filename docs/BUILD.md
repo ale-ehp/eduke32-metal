@@ -45,6 +45,17 @@ For a 1:1 UHD check, use `--background --feature mirror --window 3840 2160`. The
 
 Hidden motion runs check that the scene moves and GPU commands finish. macOS can return zero presentation timestamps for hidden windows. The report counts frames without a timestamp. It only computes presentation intervals between consecutive frames with valid timestamps. It also shows GPU work and drawable waits for the longest GPU completion interval. Only use visible runs to evaluate presentation cadence. Omitting both `--background` and `--window` selects fullscreen. The `--vsync`, `--maxfps` and `--silent` options affect the temporary profile.
 
+### Measure offscreen throughput
+
+Build the current branch first. The released 0.1.19 engine lacks this option. To compare the same 4K scene with and without Metal drawable acquisition, run the two commands sequentially.
+
+```sh
+python3 scripts/qa-metal.py ./eduke32 /path/to/DUKE3D.GRP ./dist/qa-control --background --window 3840 2160
+python3 scripts/qa-metal.py ./eduke32 /path/to/DUKE3D.GRP ./dist/qa-offscreen --background --window 3840 2160 --offscreen
+```
+
+For Aftershock, supply the local `fury.grp` and add `--save /path/to/save0001.esv` to both commands. Use new output directories. The offscreen option requires hidden native motion with VSync and the engine limiter disabled. It keeps scene rendering, the UHD compositor and the three frames in flight. A private Metal texture in each frame slot replaces the display surface. The GPU still completes the command buffers. The report checks for consecutive frame IDs, zero drawable acquisition time and no presentation callbacks. The [measurements](TESTING.md#offscreen-4k-throughput) describe rendering capacity under those conditions. They cannot establish visible FPS or input latency.
+
 ## Package the app as a ZIP
 
 After verifying the signature, create a ZIP with the app and the multilingual offline guide side by side. The guide covers first launch, renderer choices, and video resolution.

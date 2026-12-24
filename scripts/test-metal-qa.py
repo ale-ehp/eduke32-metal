@@ -86,6 +86,30 @@ class MetalQA(unittest.TestCase):
                 self.assertIn(message, err.getvalue())
                 launch.assert_not_called()
 
+    def test_reject_offscreen_before_launch(self):
+        hidden = self.root / "hidden-engine"
+        hidden.write_bytes(b"EDUKE32_METAL_QA_HIDDEN")
+        offscreen = self.root / "offscreen-engine"
+        offscreen.write_bytes(b"EDUKE32_METAL_QA_HIDDEN EDUKE32_METAL_QA_OFFSCREEN")
+        for engine, options, message in (
+            (offscreen, "", "--offscreen"),
+            (offscreen, "--background --angle", "--offscreen"),
+            (offscreen, "--background --feature mirror", "--offscreen"),
+            (offscreen, "--background --vsync", "--offscreen"),
+            (offscreen, "--background --maxfps 120", "--offscreen"),
+            (hidden, "--background", "offscreen"),
+        ):
+            args = ["qa-metal.py", str(engine), str(engine), str(self.root / "output"), "--offscreen"]
+            with self.subTest(engine=engine.name, options=options), patch.object(sys, "argv", args + options.split()), \
+                    patch.object(qa.subprocess, "Popen") as launch, contextlib.redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit) as exc:
+                    qa.main()
+                self.assertEqual(exc.exception.code, 2)
+                diagnostic = err.getvalue().splitlines()[-1]
+                self.assertIn(message, diagnostic)
+                self.assertNotIn("unrecognized arguments", diagnostic)
+                launch.assert_not_called()
+
     def test_audio_disabled_environment_at_launch(self):
         engine = self.root / "engine"
         engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN")
@@ -134,11 +158,12 @@ class MetalQA(unittest.TestCase):
 
     def test_background_timing_config_at_launch(self):
         engine = self.root / "engine"
-        engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN")
+        engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN EDUKE32_METAL_QA_OFFSCREEN")
         cases = (
             ("default", [], "-2", "0"),
             ("unlimited", ["--maxfps", "0"], "-2", "0"),
             ("capped", ["--maxfps", "120", "--vsync"], "120", "1"),
+            ("offscreen", ["--offscreen"], "-2", "0"),
         )
         for name, options, maxfps, vsync in cases:
             with self.subTest(name=name):
@@ -149,25 +174,44 @@ class MetalQA(unittest.TestCase):
                     with self.assertRaisesRegex(OSError, "mock launch"):
                         qa.main()
                 launch.assert_called_once()
+                self.assertEqual(launch.call_args.kwargs["env"].get("EDUKE32_METAL_QA_OFFSCREEN"),
+                                 "1" if "--offscreen" in options else None)
                 profile = launch.call_args.kwargs["cwd"]
                 self.assertEqual(profile, output.resolve() / "profile")
                 commands = (profile / "autoexec.cfg").read_text().splitlines()
                 for key, value in (("r_maxfps", maxfps), ("r_vsync", vsync)):
                     self.assertLess(commands.index(f"{key} {value}"), commands.index(key))
 
-    def report(self, extended, presentation):
+    def report(self, extended, presentation, offscreen=False, acquire_ns=1500000, skip=None):
         path = self.root / "sample.csv"
         header = "completion_ns,gpu_start_s,gpu_end_s,cpu_scene_ns,cpu_encode_ns,x,y,sector"
         if extended:
             header = "frame," + header + ",acquire_ns,reuse_ns"
         lines = ["# motion-start,1000000000", "# motion-end,6000000000", header]
+        if offscreen:
+            lines.insert(2, "# offscreen,1")
         for i in range(1, 7):
+            if i == skip:
+                continue
             row = f"{i * 10**9},{i - 0.001},{i},10000,2000000,{i},0,1"
-            lines.append(f"{i - 1},{row},1500000,1000" if extended else row)
+            lines.append(f"{i - 1},{row},{acquire_ns},1000" if extended else row)
         lines.extend(f"# presented,{i},0,{t}" for i, t in enumerate(presentation) if t is not None)
         path.write_text("\n".join(lines + ["# complete", ""]))
         return subprocess.check_output([sys.executable, str(scripts.parent / "metal-motion-report.py"),
-                                        str(path)], text=True)
+                                        str(path)], text=True, stderr=subprocess.STDOUT)
+
+    def test_offscreen_report(self):
+        output = self.report(True, [], offscreen=True, acquire_ns=0)
+        self.assertIn("Offscreen rendering", output)
+        self.assertIn("nextDrawable 0.000 ms", output)
+        self.assertNotIn("Frames without a presentation timestamp", output)
+        with self.assertRaises(subprocess.CalledProcessError) as err:
+            self.report(True, [], offscreen=True, acquire_ns=0, skip=3)
+        self.assertIn("missing or unordered", err.exception.output)
+        for callbacks, acquire in (([0.0], 0), ([], 1)):
+            with self.subTest(callbacks=callbacks), self.assertRaises(subprocess.CalledProcessError) as err:
+                self.report(True, callbacks, offscreen=True, acquire_ns=acquire)
+            self.assertIn("display activity", err.exception.output)
 
     def test_legacy_csv(self):
         output = self.report(False, [0, 0])

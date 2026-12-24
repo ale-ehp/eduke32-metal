@@ -30,11 +30,25 @@ The previous QA default wrote `r_maxfps 0`, which EDuke32 maps to 1,000 FPS. The
 
 The other runs covered a second Aftershock save at 3840 × 2160, Duke at 960 × 540 and Aftershock at 1720 × 1440. All used a 4K internal target. Waiting for the next drawable took 89.9–98.3% of CPU encoding time. No presentation timestamps were available, so the display frame rate remains unknown.
 
+### Offscreen 4K throughput
+
+On the same Apple M4 Pro, one hidden drawable run and three [offscreen runs](BUILD.md#measure-offscreen-throughput) per scene used the same locally built executable. Each run used a three-second warmup and five seconds of scripted motion. Internal and output dimensions were both 3840 × 2160. All runs used `r_maxfps -2`, `r_vsync 0` and the UHD compositor.
+
+| Scene | Hidden drawable, GPU frames/s | Offscreen median, GPU frames/s | Offscreen range, GPU frames/s |
+| --- | ---: | ---: | ---: |
+| Duke shareware E1L1 | 119.4 | 1,714.2 | 1,712.0–1,718.0 |
+| Aftershock save A | 119.8 | 312.8 | 312.2–315.4 |
+| Aftershock save B | 119.8 | 323.8 | 323.4–326.2 |
+
+Offscreen runs recorded zero time in `nextDrawable`, consecutive completed frame IDs and no presentation callbacks. Completions can overlap work on other frames. These rates measure throughput with private output textures. They do not predict visible FPS. The hidden Duke control recorded a 21.644 ms gap with a 24.131 ms drawable wait on the associated frame. [Issue #13](https://github.com/ale-ehp/eduke32-metal/issues/13) remains open.
+
+A separate diagnostic build compared the private output against the UHD source twice per scene during movement. All 8,294,400 RGB pixels matched in each sample. More than six million pixels changed between samples in every scene. The table excludes runs with diagnostic readbacks.
+
 ### Correctness checks
 
 - A temporary diagnostic build drew the same captured commands twice, with the old and new paths, before advancing simulation. All 21 pairs of color, UHD source and depth files matched byte for byte across seven scenes and sizes. Comparing separate launches can include animation differences.
 - The runner selected the software mixer clock on the signed 0.1.19 app. The updated engine also selected it when launched hidden without the runner’s audio environment variable. The tests observed no CoreAudio output opening and did not exercise audible playback.
-- Twelve offline tests covered frame limit and VSync settings, process options, complete 4K readbacks, audio checks, older CSVs, absent callbacks, invalid timestamps and gaps in the callback sequence.
+- Fourteen offline tests covered offscreen capture validation, frame limit and VSync settings, process options, complete 4K readbacks, audio checks, older CSVs, absent callbacks, invalid timestamps and gaps in the callback sequence.
 
 ## 0.1.19 Beta
 

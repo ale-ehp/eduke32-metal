@@ -3,6 +3,7 @@
 import contextlib
 import importlib.util
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -59,6 +60,38 @@ class MetalQA(unittest.TestCase):
                 self.assertEqual(exc.exception.code, 2)
                 self.assertIn(message, err.getvalue())
                 launch.assert_not_called()
+
+    def test_audio_disabled_environment_at_launch(self):
+        engine = self.root / "engine"
+        engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN")
+        for background in (False, True):
+            for inherited in (None, "0"):
+                with self.subTest(background=background, inherited=inherited):
+                    output = self.root / f"output-{background}-{inherited}"
+                    args = ["qa-metal.py", str(engine), str(engine), str(output)]
+                    env = {} if inherited is None else {"EDUKE32_AUDIO_DISABLED": inherited}
+                    if background:
+                        args.append("--background")
+                    with patch.object(sys, "argv", args), patch.dict(os.environ, env, clear=True), \
+                            patch.object(qa.subprocess, "Popen", side_effect=OSError("mock launch")) as launch:
+                        with self.assertRaisesRegex(OSError, "mock launch"):
+                            qa.main()
+                        self.assertEqual(os.environ.get("EDUKE32_AUDIO_DISABLED"), inherited)
+                    launch.assert_called_once()
+                    self.assertEqual(launch.call_args.kwargs["env"].get("EDUKE32_AUDIO_DISABLED"),
+                                     "1" if background else inherited)
+
+    def test_background_requires_silent_driver(self):
+        window = "Hidden Metal QA window 960x540, no input focus.\n"
+        silent = "Audio output disabled for this session.\n"
+        qa.verify_background(window + silent)
+        for driver in ("HAL", "AudioQueue"):
+            with self.subTest(driver=driver), self.assertRaisesRegex(SystemExit, "CoreAudio"):
+                qa.verify_background(window + silent + f"Using CoreAudio {driver} output only on speakers")
+        with self.assertRaisesRegex(SystemExit, "software audio"):
+            qa.verify_background(window)
+        with self.assertRaisesRegex(SystemExit, "unfocused"):
+            qa.verify_background(silent)
 
     def report(self, extended, presentation):
         path = self.root / "sample.csv"

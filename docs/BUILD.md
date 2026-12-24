@@ -35,7 +35,7 @@ python3 scripts/qa-metal.py "$app" /path/to/DUKE3D.GRP ./dist/qa-motion --backgr
 python3 scripts/qa-metal.py "$app" /path/to/fury.grp ./dist/qa-aftershock --background --save /path/to/save0001.esv
 ```
 
-With `--background`, the engine uses a hidden 960×540 SDL window by default, disables music and sound, skips Setup and leaves the mouse free. It refuses fullscreen fallback. The runner checks for hidden-window support before starting the process and looks for confirmation in `boot.log`. It terminates the child after collecting the result, so the log may end with `SIGTERM`. The output contains a temporary profile, including a copy of any supplied save. Keep these files private.
+With `--background`, the engine uses a hidden 960×540 SDL window by default, skips Setup and leaves the mouse free. The runner mutes music and effects and sets `EDUKE32_AUDIO_DISABLED=1` for the child process. The mixer uses a software clock and leaves the Mac’s audio output closed. This also works with the released 0.1.19 engine. It refuses fullscreen fallback. The runner checks for hidden-window support before starting the process and checks `boot.log` for an unfocused window and the silent driver. Opening a CoreAudio output fails the test. It terminates the child after collecting the result, so the log may end with `SIGTERM`. The output contains a temporary profile, including a copy of any supplied save. Keep these files private.
 
 Use `--feature replacements` to exercise the generated texture and model inputs. Native Metal uses its documented fallback for replacements. The manual ANGLE comparison requires a visible window and cannot run with `--background`.
 

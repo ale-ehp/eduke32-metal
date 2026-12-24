@@ -24,6 +24,15 @@ def complete_ppm(path):
         return False
 
 
+def verify_background(log):
+    if "Hidden Metal QA window" not in log or "no input focus" not in log:
+        raise SystemExit("Engine did not confirm hidden, unfocused operation")
+    if "Using CoreAudio " in log:
+        raise SystemExit("Background test opened a CoreAudio output")
+    if "Audio output disabled for this session." not in log:
+        raise SystemExit("Engine did not confirm software audio timing")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path, help="Beta app bundle or standalone engine with sibling runtime")
@@ -83,7 +92,7 @@ def main():
         if key.startswith(("EDUKE32_METAL_", "ION_", "DYLD_")) or key == "SDL_AUDIODRIVER":
             del env[key]
     if args.background:
-        env.update(EDUKE32_METAL_QA_HIDDEN="1", SDL_MAC_BACKGROUND_APP="1")
+        env.update(EDUKE32_METAL_QA_HIDDEN="1", SDL_MAC_BACKGROUND_APP="1", EDUKE32_AUDIO_DISABLED="1")
     params = ["-usecwd", "-metal-profile", "-nosetup", "-noautoload", "-nologo",
               "-j", str(grp.parent), "-gamegrp", grp.name]
     if args.silent:
@@ -133,8 +142,8 @@ def main():
             time.sleep(0.15)
         else:
             raise SystemExit(f"Test incomplete. See {output / 'boot.log'}")
-        if args.background and "Hidden Metal QA window" not in (output / "boot.log").read_text(errors="replace"):
-            raise SystemExit("Engine did not confirm hidden, unfocused operation")
+        if args.background:
+            verify_background((output / "boot.log").read_text(errors="replace"))
     finally:
         if p.poll() is None:
             p.terminate()

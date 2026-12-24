@@ -230,7 +230,7 @@ static int coreAudioError(char const *operation, OSStatus status)
 
 static int openSilentPlayback(int rate, int channels)
 {
-    // Only the explicit "Play Without Audio" option uses a software clock.
+    // Keep the mixer clock running for silent sessions and hidden Metal QA.
     if (SDL_AudioInit("dummy") < 0)
         return SDLErr_Error;
     SDL_AudioSpec format = {};
@@ -381,7 +381,7 @@ int SDLDrv_PCM_Init(int *mixrate, int *numchannels, void * initdata)
 #ifdef EDUKE32_COREAUDIO_PLAYBACK
     if (Initialised)
         SDLDrv_PCM_Shutdown();
-    if (Bgetenv("EDUKE32_AUDIO_DISABLED"))
+    if (Bgetenv("EDUKE32_AUDIO_DISABLED") || Bgetenv("EDUKE32_METAL_QA_HIDDEN"))
         return openSilentPlayback(*mixrate, *numchannels);
     return openPlayback(mixrate, *numchannels);
 #else

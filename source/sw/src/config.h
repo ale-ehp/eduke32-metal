@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-24.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 1997, 2005 - 3D Realms Entertainment
@@ -34,6 +36,9 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "control.h"
 
 #ifdef __cplusplus
+// Units stored in voidsw.cfg per unit of runtime mouse sensitivity.
+constexpr int kMouseSpeedScale = 8192;
+
 struct ud_setup_t {
     union {
       int32_t usejoystick, UseJoystick = {0};

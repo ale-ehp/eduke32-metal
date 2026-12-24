@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-24.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 1997, 2005 - 3D Realms Entertainment
@@ -415,7 +417,7 @@ void CONFIG_SetDefaults(void)
 
     for (i=0; i<MAXMOUSEAXES; i++)
         MouseAnalogScale[i] = 65536;
-    gs.MouseSpeed = DEFAULTMOUSESENSITIVITY*8192; // fix magic scale factor
+    gs.MouseSpeed = int(DEFAULTMOUSESENSITIVITY * kMouseSpeedScale);
     CONTROL_MouseSensitivity = DEFAULTMOUSESENSITIVITY;
 
 
@@ -596,7 +598,7 @@ void CONFIG_SetupMouse(void)
         CONTROL_SetAnalogAxisSensitivity(i, MouseAnalogScale[i] * (1.f/2560.f), controldevice_mouse);
     }
 
-    CONTROL_MouseSensitivity = float(gs.MouseSpeed) * (1.f/8192.f); // fix magic scale factor
+    CONTROL_MouseSensitivity = float(gs.MouseSpeed) / kMouseSpeedScale;
 }
 
 /*
@@ -721,18 +723,17 @@ int32_t CONFIG_ReadSetup(void)
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "MusicToggle",&MusicToggle);
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "FXDevice",&FXDevice);
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "MusicDevice",&MusicDevice);
-    SCRIPT_GetNumber(scripthandle, "Sound Setup", "FXVolume",&dummy);
-    gs.SoundVolume = dummy;
-    SCRIPT_GetNumber(scripthandle, "Sound Setup", "MusicVolume",&dummy);
-    gs.MusicVolume = dummy;
+    if (SCRIPT_GetNumber(scripthandle, "Sound Setup", "FXVolume", &dummy) == 0)
+        gs.SoundVolume = clamp(dummy, 0, 255);
+    if (SCRIPT_GetNumber(scripthandle, "Sound Setup", "MusicVolume", &dummy) == 0)
+        gs.MusicVolume = clamp(dummy, 0, 255);
 
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "NumVoices",&NumVoices);
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "NumChannels",&NumChannels);
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "NumBits",&NumBits);
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "MixRate",&MixRate);
-    SCRIPT_GetNumber(scripthandle, "Sound Setup", "ReverseStereo",&dummy);
-    gs.FlipStereo = dummy;
-    if (gs.FlipStereo) gs.FlipStereo = 1;
+    if (SCRIPT_GetNumber(scripthandle, "Sound Setup", "ReverseStereo", &dummy) == 0)
+        gs.FlipStereo = dummy != 0;
 
     SCRIPT_GetString(scripthandle, "Sound Setup", "WaveformTrackName", waveformtrackname);
     if (waveformtrackname[0] != '\0')

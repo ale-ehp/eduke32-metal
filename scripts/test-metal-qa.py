@@ -17,6 +17,9 @@ scripts = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("qa", scripts / "qa-metal.py")
 qa = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qa)
+return_spec = importlib.util.spec_from_file_location("returns", scripts / "qa-metal-returns.py")
+returns = importlib.util.module_from_spec(return_spec)
+return_spec.loader.exec_module(returns)
 
 
 class MetalQA(unittest.TestCase):
@@ -24,6 +27,24 @@ class MetalQA(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_camera_return_requires_exact_pixels_and_distinct_views(self):
+        (self.root / "boot.log").write_text(
+            "EDuke32 QA EGL pbuffer 3840x2160\nno input focus\nQA SW game $bullet.map\n" +
+            "".join(f"QA cam {i} 1 2 3 {angle} 5 6 mode 3\n" for i, angle in enumerate((0, 256, -256, 0))))
+        with patch.object(returns, "SIZE", 16):
+            for i, value in enumerate((1, 2, 3, 1)):
+                (self.root / f"capture.{i:02d}.raw").write_bytes(bytes([value]) * 16)
+            args = (self.root, "sw", "QA SW game $bullet.map", 0)
+            self.assertEqual(len(returns.verify(*args)), 64)
+            end = self.root / "capture.03.raw"
+            end.write_bytes(b"\x01" * 15 + b"\x00")
+            with self.assertRaisesRegex(RuntimeError, "Return frame differs"):
+                returns.verify(*args)
+            end.write_bytes(b"\x01" * 16)
+            (self.root / "capture.01.raw").write_bytes(end.read_bytes())
+            with self.assertRaisesRegex(RuntimeError, "distinct images"):
+                returns.verify(*args)
 
     def test_ppm_sizes(self):
         path = self.root / "frame.ppm"

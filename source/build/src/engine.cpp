@@ -9487,6 +9487,16 @@ int32_t renderDrawRoomsQ16(int32_t daposx, int32_t daposy, int32_t daposz,
 #if defined USE_OPENGL && defined POLYMER
     const bool clearPolymerColor = beforedrawrooms || offscreenrendering || editstatus;
 #endif
+#if defined USE_OPENGL && defined EDUKE32_METAL_BACKEND
+    // ANGLE retains the previous frame at uncovered subpixel seams. Clear
+    // just the first room pass, preserving any backdrop for subsequent views.
+    if (beforedrawrooms && !offscreenrendering && !editstatus && videoGetRenderMode() == REND_POLYMOST &&
+        metalBackendActive() && !polymostMetalEnabled())
+    {
+        glClearColor(0.f, 0.f, 0.f, 1.f);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+#endif
     beforedrawrooms = 0;
 
     set_globalpos(daposx, daposy, daposz);

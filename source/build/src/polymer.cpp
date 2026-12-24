@@ -2067,7 +2067,7 @@ static PolymerPortalBounds polymer_projectportal(const _prvert *vertices, int co
     return bounds;
 }
 
-static std::vector<PolymerPortalBounds> polymer_visibleportals(int16_t from, const float *matrix)
+static std::vector<PolymerPortalBounds> polymer_visibleportals(int16_t from, const float *matrix, bool &hasSky)
 {
     std::vector<PolymerPortalBounds> visibility(numsectors), portals(numwalls);
     std::vector<bool> projected(numwalls);
@@ -2081,6 +2081,7 @@ static std::vector<PolymerPortalBounds> polymer_visibleportals(int16_t from, con
         const int16_t current = pending[head];
         const auto bounds = visibility[current];
         auto const &sec = sector[current];
+        hasSky |= ((sec.ceilingstat | sec.floorstat) & 1) != 0;
         polymer_pokesector(current);
         const auto mark = [&](int16_t next, const PolymerPortalBounds &opening)
         {
@@ -2211,14 +2212,6 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     cursectormasks = localsectormasks;
     cursectormaskcount = localsectormaskcount;
 
-    if (currentSky.tile >= 0 && (!depth || mirrors[depth - 1].plane))
-    {
-        buildgl_setDisabled(GL_DEPTH_TEST);
-        glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-        polymer_drawsky(currentSky.tile, currentSky.palette, currentSky.shade);
-        buildgl_setEnabled(GL_DEPTH_TEST);
-    }
-
     // depth-only occlusion testing pass
 //     overridematerial = 0;
 
@@ -2227,12 +2220,13 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 
     static const bool conservativePortals = Bgetenv("ION_POLYMER_CONSERVATIVE_PORTALS") != nullptr;
     static const bool projectedPortals = metalBackendActive() || Bgetenv("ION_POLYMER_PROJECTED_PORTALS") != nullptr;
+    bool hasSky = false;
     std::vector<PolymerPortalBounds> portalVisibility;
     float viewProjection[16];
     if (projectedPortals && (!depth || !mirrors[depth - 1].plane) && !polymersearching && !pr_buckets)
     {
         polymer_viewprojection(viewProjection, localmodelviewmatrix, localprojectionmatrix);
-        portalVisibility = polymer_visibleportals(dacursectnum, viewProjection);
+        portalVisibility = polymer_visibleportals(dacursectnum, viewProjection, hasSky);
         static bool reported = false;
         if (!reported)
         {
@@ -2243,6 +2237,17 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
                   visible, numsectors, portalVisibility.empty());
             reported = true;
         }
+    }
+
+    // A previous view may have discovered an outdoor sky. Avoid painting
+    // it through seams in a fully enclosed view. An empty visibility list
+    // means the projection pass was skipped or fell back to the full walk.
+    if (currentSky.tile >= 0 && (hasSky || portalVisibility.empty()) && (!depth || mirrors[depth - 1].plane))
+    {
+        buildgl_setDisabled(GL_DEPTH_TEST);
+        glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        polymer_drawsky(currentSky.tile, currentSky.palette, currentSky.shade);
+        buildgl_setEnabled(GL_DEPTH_TEST);
     }
 
     static const bool clipPlanes = metalBackendActive() || Bgetenv("ION_POLYMER_CLIP_PLANES") != nullptr;

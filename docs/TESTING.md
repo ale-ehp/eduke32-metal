@@ -35,6 +35,20 @@ Coverage includes 133 EDuke32 levels and variants across Duke 3D Shareware, Atom
 
 Keep asset diagnostics separate from render checks. The strict log check flags 24 runs even though their four readbacks complete. The missing sector-effector pivot appears in Ion Fury 12 and 14, Arrange 4, 12 and 14, and Aftershock 9 and 11. Platoon E2L1 requests a missing `NOMIDI.mid`. The local results retain both diagnostics.
 
+### Exact return frames
+
+After running `./build-metal.sh` for both games, use `python3 -B scripts/qa-metal-returns.py /path/to/data`. This check runs the seven combinations that previously changed when the camera returned to its starting position. It needs the following local data directories.
+
+| Directory | Files | Profiles |
+| --- | --- | --- |
+| `sw/` | `SW.GRP` and `SW.RTS` from Shadow Warrior shareware | Polymost ANGLE in levels 1–3 |
+| `atomic/` | `duke3d.grp`, `PLATOON.GRP`, `PLATOON.GAM` | Polymer in Platoon E1L2 |
+| `fury/` | `fury.grp` and `fury.grpinfo` with Aftershock | Native Polymost filters 0 and 5, plus Polymer in Not From These Parts |
+
+The runner compiles camera and readback probes in a temporary directory, linking the existing renderer objects. Each case uses a fresh hidden profile and captures four 3840 × 2160 images offscreen. The first three camera poses and their images must be distinct. The fourth pose must match the first and all 33,177,600 bytes must agree, including alpha. The runner prints a digest for each successful return and removes its temporary files.
+
+The Aftershock script draws the background in `EVENT_DISPLAYROOMS`. Apply its fixed camera before the event and again before drawing the main world. Applying the camera only after the event lets the background use a different view. The camera override is confined to the test probe. Relative turns are applied once.
+
 ## 0.1.20 Beta
 
 ### Native UHD and background audio

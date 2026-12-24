@@ -37,7 +37,9 @@ class MetalQA(unittest.TestCase):
             for i, value in enumerate((1, 2, 3, 1)):
                 (self.root / f"capture.{i:02d}.raw").write_bytes(bytes([value]) * 16)
             args = (self.root, "native", "Test map", 0)
-            self.assertEqual(len(returns.verify(*args)), 64)
+            digests = returns.verify(*args)
+            self.assertEqual(len(set(digests)), 3)
+            self.assertTrue(all(len(digest) == 64 for digest in digests))
             end = self.root / "capture.03.raw"
             end.write_bytes(b"\x01" * 15 + b"\x00")
             with self.assertRaisesRegex(RuntimeError, "Return frame differs"):
@@ -46,6 +48,30 @@ class MetalQA(unittest.TestCase):
             (self.root / "capture.01.raw").write_bytes(end.read_bytes())
             with self.assertRaisesRegex(RuntimeError, "distinct images"):
                 returns.verify(*args)
+
+    def test_mirror_comparison_follows_the_pose_across_launches(self):
+        def capture(probe, data, renderer, level, texture_filter, mirror_order=None):
+            if mirror_order == "BACB":
+                return ("B", "changed", "C")
+            return ("A", "B", "C")
+
+        with patch.object(returns, "capture", side_effect=capture), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "mirror visit order"):
+                returns.engine_checks(None, None)
+
+    def test_repeated_launch_checks_the_intermediate_frames(self):
+        middle = iter(("B", "B", "changed", "B"))
+
+        def capture(probe, data, renderer, level, texture_filter, mirror_order=None):
+            if mirror_order:
+                return tuple(mirror_order[:3])
+            if level == ("shareware", 1, 2):
+                return ("A", next(middle), "C")
+            return ("A", "B", "C")
+
+        with patch.object(returns, "capture", side_effect=capture), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "Polymer lighting varies"):
+                returns.engine_checks(None, None)
 
     def test_sw_border_must_survive_on_both_sides(self):
         # A stable black strip will pass a first vs last frame comparison.

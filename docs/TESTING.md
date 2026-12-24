@@ -33,7 +33,10 @@ The local readback probe captures three directions and returns to the original v
 
 Coverage includes 133 EDuke32 levels and variants across Duke 3D Shareware, Atomic, Platoon, Retaliation, Ion Fury, Arrange Mode and Aftershock, plus all four VoidSW shareware levels. The 407 runs yield 1,628 readbacks. These are sampled views. A full playthrough can expose additional issues.
 
-Keep asset diagnostics separate from render checks. The strict log check flags 24 runs even though their four readbacks complete. The missing sector-effector pivot appears in Ion Fury 12 and 14, Arrange 4, 12 and 14, and Aftershock 9 and 11. Platoon E2L1 requests a missing `NOMIDI.mid`. The local results retain both diagnostics.
+All 407 runs returned to the starting image byte for byte. The number of runs with an `ERROR|` entry fell from 24 on ea39d2b to zero. The game files were unchanged. Script warnings remain visible.
+
+* [Ion Fury rotators](https://github.com/ale-ehp/eduke32-metal/issues/33) affect campaign levels 12 and 14, Arrange 4, 12 and 14, and Aftershock 9 and 11. Expect one informational message per launch. EDuke32 leaves the unpaired marker inactive and registers a rotating bridge only after finding a pivot. The exception checks the original map identity and marker. An unknown orphan still produces a mapping error.
+* [Platoon E2L1](https://github.com/ale-ehp/eduke32-metal/issues/34) uses `NOMIDI.mid` for silence. With `PLATOON.GAM`, the engine stops the previous track if normal lookup finds neither the file nor a replacement. Other missing tracks still produce errors. The command-line flags `-ns` and `-nm` take effect after the last settings load.
 
 ### Exact return frames
 
@@ -50,6 +53,18 @@ The runner compiles camera and readback probes in a temporary directory, linking
 Shadow Warrior draws the tiled strips on both sides of the status bar before the 3D view. A full-screen clear can erase both strips and still produce identical return frames. At 4K the runner samples a row inside each 480-pixel strip and rejects a uniform color on either side. For a manual check, look for the tiles at both bottom corners with the default status bar.
 
 The Aftershock script draws the background in `EVENT_DISPLAYROOMS`. Apply its fixed camera before the event and again before drawing the main world. Applying the camera only after the event lets the background use a different view. The camera override is confined to the test probe. Relative turns are applied once.
+
+### Startup and Polymer lighting across launches
+
+Add Duke 3D Shareware at `duke/DUKE3D.GRP` and use the Ion Fury installation with Arrange Mode and Aftershock. Run the extended checks with the same data directory.
+
+```sh
+python3 -B scripts/qa-metal-returns.py /path/to/data --engine-checks
+```
+
+In addition to the eight return cases, the runner checks the eight startup cases above, visits the Atomic E2L7 mirrors in both orders and launches each of the ten [lighting cases](https://github.com/ale-ehp/eduke32-metal/issues/32) four times. Compare all three views across launches. Offscreen renderer comparisons derive flicker from the sprite and simulation tick. Ordinary gameplay keeps its random flicker.
+
+In a separate 80-launch check with lights on and off, 26 of 30 lit views varied across launches on ea39d2b. All 30 repeated exactly after the change. With lighting disabled, all 30 repeated in both builds. In E2L7, switching the mirror order previously changed 41 pixels. Polymer now checks whether a light reached the sector before applying it to a wall or floor sprite drawn later. The two visit orders agree with lighting enabled, including when using VBOs.
 
 ## 0.1.20 Beta
 

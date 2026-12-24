@@ -12,6 +12,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SIZE = 3840 * 2160 * 4
+FURY_ROTATOR_MAPS = tuple(f"maps/{name}.map" for name in (
+    "z3a2", "z3a4", "arrange/z1a4", "arrange/z3a2", "arrange/z3a4", "dlc/09_canal_3", "dlc/11_town_2"))
 
 
 def replace_once(text, anchor, replacement):
@@ -21,6 +23,10 @@ def replace_once(text, anchor, replacement):
 
 
 DUKE_SETUP = r'''    if (!loadBenchmarkSave && metalRendererBenchmark()) {
+        if (ud.config.MusicToggle || ud.config.SoundToggle) {
+            fprintf(stderr, "Audio flags were lost during startup\n");
+            abort();
+        }
         for (int tick=0; tick<90; tick++) {
             totalclock = ototalclock = tick * TICSPERFRAME;
             G_DoMoveThings();
@@ -43,11 +49,29 @@ DUKE_CAMERA = r'''
             renderSetRollAngle(0);
         };
         // SHOWVIEW runs inside this event, before the main world is drawn.
-        if (FURY) fixedCamera();
+        bool const fixedTownView = FURY && Bgetenv("EDUKE32_METAL_QA_TOWN_VIEW");
+        if (fixedTownView) fixedCamera();
 '''
 
 DUKE_FINAL = r'''
-        if (FURY) fixedCamera();
+        if (fixedTownView) fixedCamera();
+        else if (auto order = Bgetenv("EDUKE32_METAL_QA_MIRROR_ORDER")) {
+            // E2L7. Start at either mirror and visit the other one before
+            // a third pose. The two launches must agree on all three.
+            int const pose = order[qaView] - 'A';
+            static const int views[][5] = {
+                {32188, 19200, 4096, 73, 0}, {39420, 44032, 15872, 145, 0},
+                {32188, 19200, 4096, 73, 256}
+            };
+            if ((unsigned)pose >= 3) abort();
+            auto const &v = views[pose];
+            if (v[3] >= numsectors || inside(v[0], v[1], v[3]) != 1) abort();
+            CAMERA(pos) = {v[0], v[1], v[2]};
+            CAMERA(sect) = v[3];
+            CAMERA(q16ang) = fix16_from_int(v[4]);
+            CAMERA(q16horiz) = fix16_from_int(100);
+            renderSetRollAngle(0);
+        }
         else {
             static const int turns[] = {0, 256, -256, 0};
             CAMERA(q16ang) = (CAMERA(q16ang) + turns[qaView]*65536) & 0x7ffffff;
@@ -243,10 +267,10 @@ def verify(directory, renderer, expected, texture_filter):
         digests.append(hashlib.sha256(frame).hexdigest())
     if len(set(digests)) != 3:
         raise RuntimeError("The three camera angles did not yield three distinct images")
-    return digests[0]
+    return tuple(digests)
 
 
-def capture(probe, data, renderer, level, texture_filter):
+def capture(probe, data, renderer, level, texture_filter, mirror_order=None):
     with tempfile.TemporaryDirectory(dir=probe.parent) as tmp:
         directory = Path(tmp)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("EDUKE32_METAL_", "ION_", "DYLD_"))}
@@ -254,6 +278,8 @@ def capture(probe, data, renderer, level, texture_filter):
                    EDUKE32_METAL_QA_COMPARE="1", EDUKE32_METAL_QA_OFFSCREEN="1", EDUKE32_AUDIO_DISABLED="1",
                    SDL_MAC_BACKGROUND_APP="1", SDL_AUDIODRIVER="dummy")
         args = [str(probe), "-usecwd"]
+        if mirror_order:
+            env["EDUKE32_METAL_QA_MIRROR_ORDER"] = mirror_order
         cfg = configparser.ConfigParser()
         cfg.optionxform = str
         cfg.read(ROOT / "scripts/qa-default.cfg")
@@ -271,13 +297,26 @@ def capture(probe, data, renderer, level, texture_filter):
             name = "eduke32.cfg"
             screen["MetalRenderer"] = "4" if renderer == "polymer" else "3"
             args += ["-metal-profile", "-nosetup", "-noautoload", "-nologo", "-ns", "-nm"]
-            if level == "platoon":
-                expected = "E1L2: AMBUSH ON HIGHWAY 1"
-                args += ["-j", str(data / "atomic"), "-gamegrp", "duke3d.grp", "-g", "PLATOON.GRP",
-                         "-x", "PLATOON.GAM", "-v1", "-l2"]
+            if isinstance(level, tuple):
+                game, episode, number = level
+                expected = f"E{episode}L{number}:"
+                if game == "shareware":
+                    args += ["-j", str(data / "duke"), "-gamegrp", "DUKE3D.GRP"]
+                else:
+                    args += ["-j", str(data / "atomic"), "-gamegrp", "duke3d.grp"]
+                if game == "platoon":
+                    if (episode, number) == (1, 2):
+                        expected += " AMBUSH ON HIGHWAY 1"
+                    elif (episode, number) == (2, 1):
+                        expected += " APOCALYPSE NOW"
+                    args += ["-g", "PLATOON.GRP", "-x", "PLATOON.GAM"]
+                args += [f"-v{episode}", f"-l{number}"]
             else:
-                expected = "Using level: '/maps/dlc/10_town_1.map'"
-                args += ["-j", str(data / "fury"), "-gamegrp", "fury.grp", "-map", "maps/dlc/10_town_1.map"]
+                if level == "aftershock":
+                    env["EDUKE32_METAL_QA_TOWN_VIEW"] = "1"
+                    level = "maps/dlc/10_town_1.map"
+                expected = f"Using level: '/{level}'"
+                args += ["-j", str(data / "fury"), "-gamegrp", "fury.grp", "-map", level]
         with (directory / name).open("w") as cfg_file:
             cfg.write(cfg_file)
         settings = "r_vsync 0\nr_texfilter 0\nr_vsync\nr_texfilter\n"
@@ -289,14 +328,51 @@ def capture(probe, data, renderer, level, texture_filter):
             proc = subprocess.run(args, cwd=directory, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=90)
         if proc.returncode:
             raise RuntimeError((directory / "boot.log").read_text(errors="replace")[-1200:])
+        if isinstance(level, tuple):
+            log = (directory / "boot.log").read_text(errors="replace")
+            main_grp = "DUKE3D.GRP" if level[0] == "shareware" else "duke3d.grp"
+            if f"Using {main_grp} as main data file." not in log:
+                raise RuntimeError(f"Wrong game data for {level}")
+            if level[0] == "platoon" and ("Compiling: PLATOON.GAM" not in log or "Loaded PLATOON.GRP" not in log):
+                raise RuntimeError("Platoon data did not load")
+        elif level in FURY_ROTATOR_MAPS:
+            log = (directory / "boot.log").read_text(errors="replace")
+            if log.count("Skipping unpaired Ion Fury rotator ") != 1:
+                raise RuntimeError(f"Expected one unpaired rotator diagnostic for {level}")
         return verify(directory, renderer, expected, texture_filter)
+
+
+def engine_checks(probe, data):
+    for level in (*FURY_ROTATOR_MAPS, ("platoon", 2, 1)):
+        capture(probe, data, "polymer", level, 0)
+        print("PASS startup", level, flush=True)
+
+    first = capture(probe, data, "polymer", ("atomic", 2, 7), 0, "ABCA")
+    second = capture(probe, data, "polymer", ("atomic", 2, 7), 0, "BACB")
+    if first != (second[1], second[0], second[2]):
+        raise RuntimeError("Polymer E2L7 lighting depends on mirror visit order")
+    print("PASS E2L7 both mirror orders", flush=True)
+
+    levels = {"shareware": [(1, 2)], "atomic": [(1, 2), (3, 2), (3, 4), (4, 5)],
+              "platoon": [(1, 4), (2, 2), (2, 3), (2, 4), (2, 5)]}
+    for game, entries in levels.items():
+        for episode, number in entries:
+            level = (game, episode, number)
+            runs = [capture(probe, data, "polymer", level, 0) for _ in range(4)]
+            if len(set(runs)) != 1:
+                raise RuntimeError(f"Polymer lighting varies across launches for {level}")
+            print("PASS four launches", level, flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("data", type=Path, help="Local folder containing atomic, fury and sw subfolders")
+    parser.add_argument("--engine-checks", action="store_true",
+                        help="Also test map startup and repeat Polymer lighting across four launches")
     args = parser.parse_args()
     data = args.data.resolve()
+    if args.engine_checks and not (data / "duke/DUKE3D.GRP").is_file():
+        parser.error("--engine-checks requires duke/DUKE3D.GRP from Duke 3D Shareware")
     for path in ("atomic/duke3d.grp", "atomic/PLATOON.GRP", "atomic/PLATOON.GAM",
                  "fury/fury.grp", "fury/fury.grpinfo", "sw/SW.GRP", "sw/SW.RTS"):
         if not (data / path).is_file():
@@ -306,11 +382,13 @@ def main():
         for sw in (True, False):
             probe = build(Path(tmp) / ("sw" if sw else "duke"), sw)
             cases = [("sw", i, 0) for i in range(1, 5)] if sw else [
-                ("polymer", "platoon", 0), ("native", "aftershock", 0),
+                ("polymer", ("platoon", 1, 2), 0), ("native", "aftershock", 0),
                 ("native", "aftershock", 5), ("polymer", "aftershock", 0)]
             for case in cases:
-                digest = capture(probe, data, *case)
-                print("PASS", *case, digest, flush=True)
+                digests = capture(probe, data, *case)
+                print("PASS", *case, digests[0], flush=True)
+            if not sw and args.engine_checks:
+                engine_checks(probe, data)
 
 
 if __name__ == "__main__":

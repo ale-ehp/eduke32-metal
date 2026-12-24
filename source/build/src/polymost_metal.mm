@@ -686,12 +686,17 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     {
         depth = transientAttachment(MTLPixelFormatDepth32Float, renderWidth, renderHeight);
     }
-    if (!thumbnail && uhd && !uhdColor)
+    // With a 1:1 UHD drawable the color attachment already has the required
+    // size and format. Keep the extra pass only for scaling or letterboxing.
+    const bool composite = !thumbnail && uhd && (w != renderWidth || h != renderHeight);
+    if (!thumbnail && !composite)
+        uhdColor = nil;
+    if (composite && !uhdColor)
         uhdColor = texture(device, MTLPixelFormatBGRA8Unorm, 3840, 2160,
                            MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
     const auto sceneTexture = thumbnail ? texture(device, MTLPixelFormatBGRA8Unorm, renderWidth, renderHeight,
                                                   MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate)
-                                        : uhd ? uhdColor : drawable.texture;
+                                        : composite ? uhdColor : drawable.texture;
     const bool evidence = !thumbnail && polymostMetalWantsEvidence();
     if (evidence && (!visibleDepth || visibleDepth.width != NSUInteger(renderWidth) ||
                     visibleDepth.height != NSUInteger(renderHeight)))
@@ -1038,7 +1043,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
 
     const int presentScale = uhd ? std::min(w / 16, h / 9) : 0;
     const int presentWidth = uhd ? presentScale * 16 : w, presentHeight = uhd ? presentScale * 9 : h;
-    if (uhd)
+    if (composite)
     {
         const auto output = [MTLRenderPassDescriptor renderPassDescriptor];
         output.colorAttachments[0].texture = drawable.texture;
@@ -1061,15 +1066,22 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     if (evidence)
     {
         pixels = [device newBufferWithLength:rowBytes * h options:MTLResourceStorageModeShared];
+        if (composite)
+            uhdPixels = [device newBufferWithLength:uhdRowBytes * renderHeight options:MTLResourceStorageModeShared];
+        if (!pixels || (composite && !uhdPixels))
+        {
+            if (tracing)
+                [manager stopCapture];
+            return false;
+        }
         const auto blit = [command blitCommandEncoder];
         blit.label = @"Read back the same drawable submitted for presentation";
         [blit copyFromTexture:drawable.texture sourceSlice:0 sourceLevel:0
                sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1)
                toBuffer:pixels destinationOffset:0 destinationBytesPerRow:rowBytes
                destinationBytesPerImage:rowBytes * h];
-        if (uhd)
+        if (uhdPixels)
         {
-            uhdPixels = [device newBufferWithLength:uhdRowBytes * renderHeight options:MTLResourceStorageModeShared];
             [blit copyFromTexture:sceneTexture sourceSlice:0 sourceLevel:0
                    sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(renderWidth, renderHeight, 1)
                    toBuffer:uhdPixels destinationOffset:0 destinationBytesPerRow:uhdRowBytes
@@ -1135,8 +1147,8 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
                     view.originY * scaleY, view.width * scaleX, view.height * scaleY, capture.vertices.size() / 3,
                     capture.draws.size(), capture.tiles.size(), capture.palettes.size(), tracing,
                     bool(SDL_GetWindowFlags(metalWindow) & SDL_WINDOW_FULLSCREEN));
-        std::printf("EDuke32 Metal target %dx%d, screen %dx%d, fit %dx%d, displaySyncEnabled=%d\n",
-                    renderWidth, renderHeight, w, h, presentWidth, presentHeight, bool(metalLayer.displaySyncEnabled));
+        std::printf("EDuke32 Metal target %dx%d, screen %dx%d, fit %dx%d, displaySyncEnabled=%d, composite=%d\n",
+                    renderWidth, renderHeight, w, h, presentWidth, presentHeight, bool(metalLayer.displaySyncEnabled), composite);
         std::fflush(stdout);
     }
     presented = true;
@@ -1157,9 +1169,10 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
         }
     [visibleDepth getBytes:z.data() bytesPerRow:renderWidth * sizeof(float)
                fromRegion:MTLRegionMake2D(0, 0, renderWidth, renderHeight) mipmapLevel:0];
+    std::vector<unsigned char> image;
     if (uhdPixels)
     {
-        std::vector<unsigned char> image(size_t(renderWidth) * renderHeight * 3);
+        image.resize(size_t(renderWidth) * renderHeight * 3);
         const auto *pixels = static_cast<const unsigned char *>(uhdPixels.contents);
         for (size_t n = 0; n < image.size() / 3; ++n)
         {
@@ -1167,10 +1180,13 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
             image[n * 3 + 1] = pixels[n * 4 + 1];
             image[n * 3 + 2] = pixels[n * 4];
         }
-        writeImage([directory stringByAppendingPathComponent:@"metal-uhd.ppm"], image, renderWidth, renderHeight);
     }
-    evidenceWritten = writeImage([directory stringByAppendingPathComponent:@"metal-room.ppm"], rgb, w, h) &&
-                      writeDepth([directory stringByAppendingPathComponent:@"metal-depth.f32"], z);
+    // At 1:1 the drawable readback is also the UHD source. Write the room
+    // image last so a completed PPM never precedes its depth or UHD file.
+    evidenceWritten = (!uhd || writeImage([directory stringByAppendingPathComponent:@"metal-uhd.ppm"],
+                                          composite ? image : rgb, renderWidth, renderHeight)) &&
+                      writeDepth([directory stringByAppendingPathComponent:@"metal-depth.f32"], z) &&
+                      writeImage([directory stringByAppendingPathComponent:@"metal-room.ppm"], rgb, w, h);
     if (!evidenceWritten)
         std::fprintf(stderr, "Metal room: unable to write evidence.\n");
     return true;

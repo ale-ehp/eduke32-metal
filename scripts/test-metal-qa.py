@@ -34,6 +34,31 @@ class MetalQA(unittest.TestCase):
                     stream.truncate(size + delta)
                     self.assertEqual(qa.complete_ppm(path), delta == 0)
 
+    def test_uhd_capture_needs_depth_and_matching_native_pixels(self):
+        def ppm(name, width, height, first=0):
+            with (self.root / name).open("wb") as stream:
+                stream.write(f"P6\n{width} {height}\n255\n".encode())
+                length = stream.tell() + width * height * 3
+                stream.write(bytes([first]))
+                stream.truncate(length)
+
+        ppm("metal-room.ppm", 1104, 900)
+        self.assertFalse(qa.complete_uhd_capture(self.root))
+        ppm("metal-uhd.ppm", 3840, 2160)
+        self.assertFalse(qa.complete_uhd_capture(self.root))
+        with (self.root / "metal-depth.f32").open("wb") as depth:
+            depth.truncate(3840 * 2160 * 4 - 1)
+            self.assertFalse(qa.complete_uhd_capture(self.root))
+            depth.truncate(3840 * 2160 * 4)
+        self.assertTrue(qa.complete_uhd_capture(self.root))
+        ppm("metal-room.ppm", 3840, 2160)
+        self.assertTrue(qa.complete_uhd_capture(self.root))
+        ppm("metal-room.ppm", 3840, 2160, first=255)
+        with self.assertRaisesRegex(SystemExit, "differs"):
+            qa.complete_uhd_capture(self.root)
+        ppm("metal-uhd.ppm", 1920, 1080)
+        self.assertFalse(qa.complete_uhd_capture(self.root))
+
     def test_bad_ppm(self):
         path = self.root / "frame.ppm"
         for data in (b"", b"P6\n", b"P6\n0 0\n255\n", b"P6\na 1\n255\n",

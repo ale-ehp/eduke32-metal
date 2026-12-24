@@ -2,6 +2,7 @@
 """Run the signed engine with fresh QA settings. Use only game data you can access."""
 import argparse
 import configparser
+import filecmp
 import hashlib
 import os
 from pathlib import Path
@@ -10,18 +11,37 @@ import subprocess
 import time
 
 
-def complete_ppm(path):
+def complete_ppm(path, expected=None):
     """Match the P6 header written by writeImage and wait for all RGB bytes."""
     try:
         with path.open("rb") as stream:
             if stream.readline(16) != b"P6\n":
                 return False
             width, height = map(int, stream.readline(64).split())
+            if expected is not None and (width, height) != expected:
+                return False
             if width <= 0 or height <= 0 or stream.readline(16) != b"255\n":
                 return False
             return os.fstat(stream.fileno()).st_size == stream.tell() + width * height * 3
     except (FileNotFoundError, ValueError):
         return False
+
+
+def complete_uhd_capture(output):
+    """Check all three files, including engines that wrote depth last."""
+    size = (3840, 2160)
+    room = output / "metal-room.ppm"
+    source = output / "metal-uhd.ppm"
+    if not complete_ppm(room) or not complete_ppm(source, size):
+        return False
+    try:
+        if (output / "metal-depth.f32").stat().st_size != size[0] * size[1] * 4:
+            return False
+    except FileNotFoundError:
+        return False
+    if complete_ppm(room, size) and not filecmp.cmp(room, source, shallow=False):
+        raise SystemExit("Native 4K capture differs from the UHD source")
+    return True
 
 
 def verify_background(log):
@@ -131,7 +151,7 @@ def main():
                     break
             elif args.feature:
                 image = output / "metal-room.ppm"
-                if complete_ppm(image):
+                if complete_uhd_capture(output):
                     subprocess.run(["sips", "-s", "format", "png", str(image), "--out", str(output / "game.png")], check=True)
                     break
             else:

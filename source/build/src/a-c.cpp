@@ -123,11 +123,6 @@ static inline uint32_t ourmulscale32(uint32_t a, uint32_t b)
     return ((uint64_t)a*b)>>32;
 }
 
-static inline int32_t getpix(int32_t logy, const char *buf, uint32_t vplc)
-{
-    return logy ? buf[vplc>>logy] : buf[ourmulscale32(vplc,globaltilesizy)];
-}
-
 void setupvlineasm(int32_t neglogy) { glogy = neglogy; }
 // cnt+1 loop iterations!
 int32_t vlineasm1(int32_t vinc, intptr_t paloffs, bssize_t cnt, uint32_t vplc, intptr_t bufplc, intptr_t p)
@@ -224,13 +219,14 @@ static void vlineasm4nlogy(bssize_t cnt, char *p, char *const A_C_RESTRICT * pal
 # endif
 {
     const int32_t ourbpl = bpl;
+    const uint32_t height = globaltilesizy;
 
     do
     {
-        p[0] = pal[0][buf[0][ourmulscale32(vplc[0], globaltilesizy)]];
-        p[1] = pal[1][buf[1][ourmulscale32(vplc[1], globaltilesizy)]];
-        p[2] = pal[2][buf[2][ourmulscale32(vplc[2], globaltilesizy)]];
-        p[3] = pal[3][buf[3][ourmulscale32(vplc[3], globaltilesizy)]];
+        p[0] = pal[0][buf[0][ourmulscale32(vplc[0], height)]];
+        p[1] = pal[1][buf[1][ourmulscale32(vplc[1], height)]];
+        p[2] = pal[2][buf[2][ourmulscale32(vplc[2], height)]];
+        p[3] = pal[3][buf[3][ourmulscale32(vplc[3], height)]];
 
 # if defined USE_VECTOR_EXT
         vplc += vinc;
@@ -465,6 +461,14 @@ void setuptvlineasm(int32_t neglogy, int32_t dosaturate)
     set_saturate(dosaturate);
 }
 
+static inline uint32_t translucentColumnHeight()
+{
+    // For power-of-two heights, the high half of vplc * 2^(32-glogy)
+    // is exactly vplc >> glogy. Choose the scale once for both tile types.
+    Bassert((unsigned)glogy <= 32);
+    return glogy ? 1u << (32 - glogy) : (uint32_t)globaltilesizy;
+}
+
 // cnt+1 loop iterations!
 int32_t tvlineasm1(int32_t vinc, intptr_t paloffs, bssize_t cnt, uint32_t vplc, intptr_t bufplc, intptr_t p)
 {
@@ -473,7 +477,8 @@ int32_t tvlineasm1(int32_t vinc, intptr_t paloffs, bssize_t cnt, uint32_t vplc, 
     const char *const A_C_RESTRICT buf = (char *)bufplc;
     const char *const A_C_RESTRICT pal = (char *)paloffs;
     const char *const A_C_RESTRICT trans = (char *)gtrans;
-    const int32_t logy = glogy, ourbpl = bpl, transm = transmode;
+    const int32_t ourbpl = bpl, transm = transmode;
+    const uint32_t height = translucentColumnHeight();
     char *pp = (char *)p;
 
     cnt++;
@@ -482,7 +487,7 @@ int32_t tvlineasm1(int32_t vinc, intptr_t paloffs, bssize_t cnt, uint32_t vplc, 
 
     do
     {
-        ch = getpix(logy, buf, vplc);
+        ch = buf[ourmulscale32(vplc, height)];
         if (ch != 255) *pp = trans[((*pp)<<(8-shift))|(pal[ch]<<shift)];
         pp += ourbpl;
         vplc += vinc;
@@ -511,7 +516,9 @@ void tvlineasm2(uint32_t vplc2, int32_t vinc1, intptr_t bufplc1, intptr_t bufplc
 
     const char *const A_C_RESTRICT buf1 = (char *)bufplc1;
     const char *const A_C_RESTRICT buf2 = (char *)bufplc2;
-    const int32_t logy = glogy, ourbpl = bpl, transm = transmode;
+    const int32_t ourbpl = bpl, transm = transmode;
+    const uint32_t height = translucentColumnHeight();
+    const char *const trans = gtrans, *const pal1 = gpal, *const pal2 = gpal2;
 
     char *pp = (char *)p;
 
@@ -521,13 +528,13 @@ void tvlineasm2(uint32_t vplc2, int32_t vinc1, intptr_t bufplc1, intptr_t bufplc
 
     do
     {
-        ch = getpix(logy, buf1, vplc1);
-        if (ch != 255) pp[0] = gtrans[(pp[0]<<(8-shift))|(gpal[ch]<<shift)];
+        ch = buf1[ourmulscale32(vplc1, height)];
+        if (ch != 255) pp[0] = trans[(pp[0]<<(8-shift))|(pal1[ch]<<shift)];
         vplc1 += vinc1;
         saturate_vplc_trans(vplc1, vinc1);
 
-        ch = getpix(logy, buf2, vplc2);
-        if (ch != 255) pp[1] = gtrans[(pp[1]<<(8-shift))|(gpal2[ch]<<shift)];
+        ch = buf2[ourmulscale32(vplc2, height)];
+        if (ch != 255) pp[1] = trans[(pp[1]<<(8-shift))|(pal2[ch]<<shift)];
         vplc2 += vinc2;
         saturate_vplc_trans(vplc2, vinc2);
 
@@ -583,11 +590,13 @@ void thline(intptr_t bufplc, uint32_t bx, int32_t cntup16, int32_t junk, uint32_
     cntup16++;
 
     uint8_t const shift = transmode<<3;
+    const auto *const texels = gbuf, *const pal = gpal, *const trans = gtrans;
+    const int32_t logx = glogx, logy = glogy;
 
     do
     {
-        ch = gbuf[((bx>>(32-glogx))<<glogy)+(by>>(32-glogy))];
-        if (ch != 255) *((char *)p) = gtrans[((*((char *)p))<<(8-shift))|(gpal[ch]<<shift)];
+        ch = texels[((bx>>(32-logx))<<logy)+(by>>(32-logy))];
+        if (ch != 255) *((char *)p) = trans[((*((char *)p))<<(8-shift))|(pal[ch]<<shift)];
         bx += xinc;
         by += yinc;
         p++;

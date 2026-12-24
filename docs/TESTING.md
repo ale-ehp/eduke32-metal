@@ -58,6 +58,20 @@ These are whole-frame rates. The clock starts after warmup and a GPU wait, then 
 
 A separate diagnostic build read the 4K output before and after the movement in each of the nine combinations. Over seven million RGB pixels changed in each pair. The readbacks ran outside the timed suite.
 
+### Renderer optimizations after a4d2f71
+
+The comparison above is the baseline. We repeated the 27 uncapped, offscreen runs on the same M4 Pro with the optimized engine. Each cell gives the median FPS before and after the change. Percentages use unrounded medians.
+
+| Scene | Classic 8-bit | Polymost, native Metal | Polymer, ANGLE Metal |
+| --- | ---: | ---: | ---: |
+| Duke E1L1 | 170.8 → 172.5 (+1.0%) | 1,715.2 → 1,720.2 (+0.3%) | 992.4 → 1,010.0 (+1.8%) |
+| Aftershock A | 53.8 → 57.9 (+7.6%) | 292.8 → 347.1 (+18.5%) | 94.5 → 102.4 (+8.3%) |
+| Aftershock B | 53.6 → 57.8 (+7.9%) | 302.4 → 363.8 (+20.3%) | 97.9 → 105.4 (+7.7%) |
+
+Classic now computes the texture height once per translucent column and reuses palette pointers. Native Polymost skips OpenGL texture and sampler setup for Metal fans, reuses shared vertices and assigns material IDs during geometry submission. Polymer on ANGLE Metal remembers which planes it has already checked for large lights. It clears this cache on light removal, slot reuse and map reset.
+
+Separate diagnostic builds advanced the simulation by 90 ticks and compared 4K color output at two camera angles in each scene. All 18 pairs matched byte for byte within their respective renderer. These checks cover fixed views. The throughput tests exclude display waits, so they cannot predict visible frame pacing.
+
 ### Correctness checks
 
 - A temporary diagnostic build drew the same captured commands twice, with the old and new paths, before advancing simulation. All 21 pairs of color, UHD source and depth files matched byte for byte across seven scenes and sizes. Comparing separate launches can include animation differences.

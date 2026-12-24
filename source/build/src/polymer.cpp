@@ -18,6 +18,7 @@
 #include "xxhash_config.h"
 #include "texcache.h"
 
+#include <unordered_set>
 #include <vector>
 
 #define LIBTESS2_IMPLEMENTATION
@@ -253,6 +254,9 @@ GLfloat         artskydata[PSKYOFF_MAX*2];
 
 // LIGHTS
 static _prplanelist *plpool;
+// Large lights can cover hundreds of planes. Cache only the planes revisited
+// outside the initial light build, while the reverse list is append-only.
+static std::unordered_set<_prplane *> polymerRevisitedPlanes[PR_MAXLIGHTS];
 #pragma pack(push,1)
 _prlight        prlights[PR_MAXLIGHTS];
 int32_t         lightcount;
@@ -1080,6 +1084,7 @@ void                polymer_resetlights(void)
     while (i < PR_MAXLIGHTS)
     {
         prlights[i].flags.active = 0;
+        polymerRevisitedPlanes[i].clear();
         i++;
     }
 
@@ -1837,6 +1842,7 @@ int16_t             polymer_addlight(_prlight* light)
     prlights[lighti].planecount = 0;
     prlights[lighti].planelist = NULL;
 
+    polymerRevisitedPlanes[lighti].clear();
     if (polymer_culllight(lighti))
         prlights[lighti].flags.invalidate = 1;
 
@@ -6342,6 +6348,7 @@ static void         polymer_removelight(int16_t lighti)
 {
     _prplanelist*   oldhead;
 
+    polymerRevisitedPlanes[lighti].clear();
     while (prlights[lighti].planelist)
     {
         polymer_deleteplanelight(prlights[lighti].planelist->plane, lighti);
@@ -6445,6 +6452,11 @@ out:
     }
     else
     {
+        // A miss still needs the ordinary scan: the initial build may have
+        // linked this plane. A hit can skip it even after a forward-list reset.
+        if (metalBackendActive() && prlights[lighti].planecount >= 32 &&
+            !polymerRevisitedPlanes[lighti].insert(plane).second)
+            return;
         oldhead = prlights[lighti].planelist;
         while (oldhead != nullptr)
         {

@@ -763,8 +763,11 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
                 gpu[n].material = draw.material;
                 gpu[n].tile = draw.tile >= 0 ? residentTiles.find(draw.tile)->second.slot : 0;
                 gpu[n].palette = draw.tile >= 0 ? residentPalettes.find(draw.palette)->second.slot : 0;
-                for (size_t vertex = draw.first; vertex < draw.first + draw.count; ++vertex)
-                    positions[vertex].uvDistance.w = float(n);
+                // Only solid rectangles need their alpha preserved until we know
+                // batching is available. Geometry already carries a material ID.
+                if (draw.tile < 0 && draw.colorWrite)
+                    for (size_t vertex = draw.first; vertex < draw.first + draw.count; ++vertex)
+                        positions[vertex].uvDistance.w = float(n);
             }
             [batchArguments setArgumentBuffer:slot.arguments offset:0];
             for (size_t n = 0; n < capture.tiles.size(); ++n)
@@ -1347,26 +1350,36 @@ static void submitGeometry(const float *xyzuv, const unsigned *indices, int coun
     const auto model = rotation ? simd_mul(matrix(modelView), matrix(rotation)) : matrix(modelView);
     const auto transform = simd_mul(matrix(projection), model);
     const size_t first = capture.vertices.size();
-    const auto append = [&](unsigned index)
+    const float materialIndex = float(capture.draws.size());
+    const auto vertex = [&](unsigned index) -> Vertex
     {
         const float *v = xyzuv + 5 * index;
         auto position = simd_mul(transform, simd_make_float4(v[0], v[1], v[2], 1.f));
         // OpenGL clip depth is [-w,w], Metal uses [0,w].
         position.z = 0.5f * (position.z + position.w);
-        capture.vertices.push_back({position, simd_make_float4(v[3], v[4], v[2], 0.f)});
+        return {position, simd_make_float4(v[3], v[4], v[2], materialIndex)};
     };
     if (indices)
     {
-        for (int i = 0; i < count; ++i)
-            append(indices[i]);
+        // Voxel quads share the first and third vertices across two triangles.
+        int i = 0;
+        for (; i + 5 < count && indices[i] == indices[i+3] && indices[i+2] == indices[i+4]; i += 6)
+        {
+            const auto a = vertex(indices[i]), c = vertex(indices[i+2]);
+            capture.vertices.insert(capture.vertices.end(), {a, vertex(indices[i+1]), c, a, c, vertex(indices[i+5])});
+        }
+        for (; i < count; ++i)
+            capture.vertices.push_back(vertex(indices[i]));
     }
     else
     {
-        for (int i = 1; i + 1 < count; ++i)
+        const auto center = vertex(0);
+        auto previous = vertex(1);
+        for (int i = 2; i < count; ++i)
         {
-            append(0);
-            append(i);
-            append(i + 1);
+            const auto current = vertex(i);
+            capture.vertices.insert(capture.vertices.end(), {center, previous, current});
+            previous = current;
         }
     }
 

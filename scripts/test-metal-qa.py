@@ -121,12 +121,13 @@ class MetalQA(unittest.TestCase):
     def report(self, extended, presentation):
         path = self.root / "sample.csv"
         header = "completion_ns,gpu_start_s,gpu_end_s,cpu_scene_ns,cpu_encode_ns,x,y,sector"
-        lines = ["# motion-start,1000000000", "# motion-end,6000000000",
-                 header + (",acquire_ns,reuse_ns" if extended else "")]
+        if extended:
+            header = "frame," + header + ",acquire_ns,reuse_ns"
+        lines = ["# motion-start,1000000000", "# motion-end,6000000000", header]
         for i in range(1, 7):
-            lines.append(f"{i * 10**9},{i - 0.001},{i},10000,2000000,{i},0,1" +
-                         (",1500000,1000" if extended else ""))
-        lines.extend(f"# presented,{i},0,{t}" for i, t in enumerate(presentation))
+            row = f"{i * 10**9},{i - 0.001},{i},10000,2000000,{i},0,1"
+            lines.append(f"{i - 1},{row},1500000,1000" if extended else row)
+        lines.extend(f"# presented,{i},0,{t}" for i, t in enumerate(presentation) if t is not None)
         path.write_text("\n".join(lines + ["# complete", ""]))
         return subprocess.check_output([sys.executable, str(scripts.parent / "metal-motion-report.py"),
                                         str(path)], text=True)
@@ -140,7 +141,16 @@ class MetalQA(unittest.TestCase):
         output = self.report(True, [1, 1.010, 1.022])
         self.assertIn("nextDrawable 1.500 ms", output)
         self.assertIn("75.0%", output)
+        self.assertIn("Longest GPU completion interval ends at frame 1", output)
         self.assertIn("P95 12.000 ms", output)
+
+    def test_incomplete_presentation_callbacks(self):
+        output = self.report(True, [1, 1.010, 0, None, 1.050, 1.062, 1.9])
+        self.assertIn("Frames without a presentation timestamp: 2/6", output)
+        self.assertIn("P95 12.000 ms", output)
+        self.assertIn("2 consecutive intervals", output)
+        self.assertIn("GPU command buffer P95 1.000 ms", output)
+        self.assertIn("cadence unavailable", self.report(True, [1, 0, 1.020]))
 
     def test_bad_timestamps(self):
         self.assertIn("Non-increasing", self.report(True, [1, 1]))

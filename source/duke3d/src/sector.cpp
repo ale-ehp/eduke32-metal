@@ -598,7 +598,10 @@ void G_OperateSectors(int sectNum, int spriteNum)
     case ST_30_ROTATE_RISE_BRIDGE:
         j = sector[sectNum].hitag;
 
-        if (E_SpriteIsValid(j))
+        // A bridge without a pivot has no controller. Its original map tag
+        // or a recycled sprite slot must not toggle an unrelated actor.
+        if (E_SpriteIsValid(j) && sprite[j].sectnum == sectNum && sprite[j].statnum == STAT_EFFECTOR &&
+            sprite[j].picnum == SECTOREFFECTOR && sprite[j].lotag == SE_0_ROTATING_SECTOR)
         {
             if (actor[j].tempang == 0 || actor[j].tempang == 256)
                 A_CallSound(sectNum,spriteNum);

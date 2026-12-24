@@ -1524,6 +1524,43 @@ static void Yax_SetBunchInterpolation(int32_t sectnum, int32_t cf)
 # define Yax_SetBunchInterpolation(sectnum, cf)
 #endif
 
+// Match only the original, unpaired SE 0 markers. Edited maps and
+// dynamically spawned sprites must still get the normal mapping error.
+static bool A_KnownUnpairedFuryRotator(int index)
+{
+    if (!FURY || sprite[index].statnum != STAT_DEFAULT)
+        return false;
+
+    static const struct
+    {
+        int index, x, y, hitag;
+        uint32_t map[4];
+    } markers[] = {
+        { 2898,   74672,   8496,    0, { 0x194f8cd3, 0x28d9b626, 0xbbae3f3d, 0xee05f8f6 } }, // z3a2
+        { 1461,   54563,   8881, 1058, { 0x194f1528, 0x6ec9fbd0, 0x97d4b0ed, 0x317d7e7d } }, // z3a4
+        { 6244,  -91456,  88064,    0, { 0x9ac90b7f, 0x65c7bc72, 0xbaba08d6, 0x75853985 } }, // Arrange z1a4
+        { 2898,  -74672,   8496,    0, { 0x38f47016, 0xdf93a60a, 0x82fb8989, 0x009ad939 } }, // Arrange z3a2
+        { 1374,  -54563,   8881, 1058, { 0x96fba56d, 0xbfc26498, 0x809d6ab7, 0x51937eae } }, // Arrange z3a4
+        { 2663, -184640, 328768,    0, { 0xce824796, 0xa570af23, 0x742f8dba, 0x3dca1249 } }, // 09_canal_3
+        {  207,   23904,  28352,    0, { 0x6397183a, 0x074add83, 0xc158844e, 0xe0a36475 } }, // 11_town_2
+    };
+
+    auto const &s = sprite[index];
+    for (auto const &marker : markers)
+    {
+        if (index != marker.index || s.x != marker.x || s.y != marker.y || s.hitag != marker.hitag)
+            continue;
+
+        auto const *md4 = g_loadedMapHack.md4;
+        bool match = true;
+        for (int i = 0; i < 4; ++i)
+            match &= B_BIG32(B_UNBUF32(md4 + i * 4)) == marker.map[i];
+        if (match)
+            return true;
+    }
+    return false;
+}
+
 // A_Spawn has two forms with arguments having different meaning:
 //
 // 1. spriteNum>=0: Spawn from parent sprite <spriteNum> with picnum <tileNum>
@@ -3347,13 +3384,7 @@ int A_Spawn(int spriteNum, int tileNum)
             case SE_30_TWO_WAY_TRAIN:  // No rotational subways
                 if (pSprite->lotag == SE_0_ROTATING_SECTOR)
                 {
-                    if (sector[sectNum].lotag == ST_30_ROTATE_RISE_BRIDGE)
-                    {
-                        sprite[newSprite].clipdist = (pSprite->pal) ? 1 : 0;
-                        T4(newSprite) = sector[sectNum].floorz;
-                        sector[sectNum].hitag = newSprite;
-                    }
-
+                    bool const fromMap = spriteNum < 0;
                     for (spriteNum = MAXSPRITES-1; spriteNum>=0; spriteNum--)
                     {
                         if (sprite[spriteNum].statnum < MAXSTATUS)
@@ -3371,12 +3402,25 @@ int A_Spawn(int spriteNum, int tileNum)
                     }
                     if (EDUKE32_PREDICT_FALSE(spriteNum == -1))
                     {
-                        LOG_F(ERROR, "Found lonely Sector Effector (lotag 0) at (%d,%d)",
-                            TrackerCast(pSprite->x),TrackerCast(pSprite->y));
+                        if (fromMap && A_KnownUnpairedFuryRotator(newSprite))
+                            LOG_F(INFO, "Skipping unpaired Ion Fury rotator %d in sector %d (hitag %d).",
+                                  newSprite, sectNum, TrackerCast(pSprite->hitag));
+                        else
+                            LOG_F(ERROR, "Found lonely Sector Effector (lotag 0) at (%d,%d)",
+                                  TrackerCast(pSprite->x),TrackerCast(pSprite->y));
+                        // G_MoveActors discards this zero-size sprite on the next tick.
                         changespritestat(newSprite, STAT_ACTOR);
                         goto SPAWN_END;
                     }
                     pSprite->owner = spriteNum;
+
+                    // Only register a bridge once its pivot has been found.
+                    if (sector[sectNum].lotag == ST_30_ROTATE_RISE_BRIDGE)
+                    {
+                        pSprite->clipdist = (pSprite->pal) ? 1 : 0;
+                        T4(newSprite) = sector[sectNum].floorz;
+                        sector[sectNum].hitag = newSprite;
+                    }
                 }
 
                 {
@@ -6307,9 +6351,6 @@ static void G_Startup(void)
     G_PostCreateGameState();
     if (g_netServer || ud.multimode > 1) G_CheckGametype();
 
-    if (g_noSound) ud.config.SoundToggle = 0;
-    if (g_noMusic) ud.config.MusicToggle = 0;
-
     if (CommandName)
     {
         //        Bstrncpy(szPlayerName, CommandName, 9);
@@ -7019,6 +7060,12 @@ int app_main(int argc, char const* const* argv)
     CONFIG_ReadSettings();
 
     OSD_Exec("autoexec.cfg");
+
+    // The second CONFIG_ReadSetup restores defaults, and the settings
+    // scripts can enable audio again. Apply -ns and -nm after both.
+    if (g_noSound) ud.config.SoundToggle = 0;
+    if (g_noMusic) ud.config.MusicToggle = 0;
+
 #ifdef EDUKE32_METAL_BACKEND
     if (metalBackendActive() &&
         (!CONTROL_KeyIsBound(sc_U) || !Bstrcasecmp(CONTROL_KeyBinds[sc_U].cmdstr, "ion_renderer_classic") ||

@@ -47,7 +47,7 @@ void polymostMetalSubmitVoxel(const float *xyzuv, const unsigned *indices, int c
 void polymostMetalSetPass(PolymostMetalPass pass);
 void polymostMetalSetBlendFactors(unsigned source, unsigned destination);
 void polymostMetalSubmitRects(const PolymostMetalRect *rects, unsigned count, PolymostMetalPass pass);
-void polymostMetalEndRoom();
+void polymostMetalEndRoom(bool present = true);
 struct PolymostMetalSaveCheckpoint
 {
     unsigned draws, vertices, skipped;

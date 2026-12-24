@@ -55,6 +55,16 @@ onevent EVENT_SCREEN
 endevent
 
 defstate ITwarp
+    // A timed or manual warp can interrupt a native hub transfer. Its
+    // destination tag belongs to the old map and would suppress input.
+    ifvarn p_nextlevel -1
+    {{
+        setvar p_nextlevel -1
+        setvar p_nextepisode -1
+        setvar p_nextlevel_tag -1
+        setvar p_nextlevel_ladder 0
+        setvar p_nl_counter 0
+    }}
     ifvarl ITjump 29
     {{
         subvar ITjump 1
@@ -91,6 +101,8 @@ appendevent EVENT_WORLD
     ifvarvarn ITgoal ITpos
     {{
         ifvarg ITticks {seconds*TICKS} return
+        // Let Ion Fury finish placing the player on the second hub tick.
+        ifvarn p_nextlevel -1 ifvarl p_nl_counter 2 return
         setvarvar ITjump ITgoal
         state ITwarp
         return
@@ -139,6 +151,43 @@ appendevent EVENT_WORLD
 endevent
 """)
     return "\n".join(lines)
+
+
+HUB_CHECK = """
+// Reproduce a native exit from Nukage Nightmare during the timed visit.
+// Only the hidden one-second-per-map check loads this fixture.
+gamevar ITtestStep 0 GAMEVAR_NORESET
+gamevar ITtestX 0 0
+definequote 15995 Tour QA movement OK 10
+definequote 15996 Tour QA movement OK 11
+
+onevent EVENT_WORLD
+    ifvare ITpos 10 ifvare ITticks 10 ifvare ITtestStep 0
+    {
+        setvar ITtestStep 1
+        setvar p_nextepisode EP_MAIN
+        setvar p_nextlevel 8
+        setvar p_nextlevel_tag 9981
+        startlevel EP_MAIN 8
+        return
+    }
+    ifvare ITpos 9 ifvare ITtestStep 1 setvar ITtestStep 2
+    ifvare ITtestStep 2 ifvarg ITpos 9 ifvarl ITpos 12
+    {
+        ifvare ITticks 12 getp[myconnectindex].posx ITtestX
+        ifvare ITticks 22 ifvare p_nextlevel -1 ifn ITtestX player[myconnectindex].posx
+        {
+            ifvare ITpos 10 userquote 15995
+            ifvare ITpos 11 userquote 15996
+        }
+    }
+endevent
+
+onevent EVENT_PROCESSINPUT
+    ifvare ITtestStep 2 ifvarg ITpos 9 ifvarl ITpos 12
+        ifvarg ITticks 11 ifvarl ITticks 22 setinput[].fvel -1600
+endevent
+"""
 
 
 def current():
@@ -208,8 +257,11 @@ def command(engine, data, session, start, seconds, hidden=False, menu=False, ren
     return cmd, env
 
 
-def run(session, engine, data, start, seconds, hidden=False, menu=False, renderer=3, god=False):
+def run(session, engine, data, start, seconds, hidden=False, menu=False, renderer=3, god=False, check_hub=False):
     cmd, env = command(engine, data, session, start, seconds, hidden, menu, renderer, god)
+    if hidden and check_hub:
+        with (session / "tour.con").open("a") as script:
+            script.write(HUB_CHECK)
     with (session / "tour.log").open("w") as log:
         proc = subprocess.Popen(cmd, cwd=session, env=env, stdin=subprocess.DEVNULL, stdout=log,
                                 stderr=subprocess.STDOUT, start_new_session=True)
@@ -221,7 +273,7 @@ def check(engine, data, menu, god=False):
     """Use the same module. Hidden runs never take over the active tour."""
     with tempfile.TemporaryDirectory(prefix="fury-test-") as name:
         session = Path(name)
-        proc = run(session, engine, data, 1, 6 if menu else 1, True, menu, god=god)
+        proc = run(session, engine, data, 1, 6 if menu else 1, True, menu, god=god, check_hub=not menu)
         try:
             deadline = time.monotonic() + 100
             while time.monotonic() < deadline:
@@ -247,6 +299,9 @@ def check(engine, data, menu, god=False):
                         raise SystemExit(f"Unexpected tour sequence {steps}")
                     if god and log.count("God mode attiva") != len(MAPS):
                         raise SystemExit("God mode did not persist across all 44 levels")
+                    if re.findall(r"Tour QA movement OK (\d+)", log) != ["10", "11"]:
+                        raise SystemExit("Movement failed after the Nukage Nightmare hub return")
+                    print("PASS sector return and movement on levels 10 and 11")
                     jump(session, 12)
                     time.sleep(2)
                     if status(session)[0] not in (12, 13):

@@ -81,7 +81,9 @@ The visible tour runs in a 1600 × 900 window with music disabled. It starts wit
 
 Use `--start 9 --renderer polymost --god` to start at D.C. Meltdown with god mode. The tour enables it on each level entry and displays a confirmation when the game reports it active. Omit `--god` for normal damage.
 
-Add `--check` to the launch command for a hidden, silent test of the menu pause, an accelerated tour and a direct jump. With `--god` the test also checks the confirmation on all 44 maps. The test removes its own profiles and leaves the visible session alone.
+If you walk back into a previous sector, the tour lets Ion Fury finish placing the player before returning you to the selected map. The remaining time carries over. A tour jump clears any unfinished transfer so the next map can accept movement.
+
+Add `--check` to the launch command for a hidden, silent test of the menu pause, an accelerated tour and a direct jump. The test simulates the exit from Nukage Nightmare to D.C. Meltdown and checks that movement changes the player's position on return and in The Washington Institute. With `--god` it also checks the confirmation on all 44 maps. The test removes its own profiles and leaves the visible session alone.
 
 ## 0.1.20 Beta
 

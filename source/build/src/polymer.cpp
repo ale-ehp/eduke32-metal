@@ -258,6 +258,9 @@ static _prplanelist *plpool;
 // Large lights can cover hundreds of planes. Cache only the planes revisited
 // outside the initial light build, while the reverse list is append-only.
 static std::unordered_set<_prplane *> polymerRevisitedPlanes[PR_MAXLIGHTS];
+// Aligned sprites can be created after the light's portal walk. Keep the
+// sectors actually reached, not the candidates rejected by the range test.
+static uint8_t polymerLightSectors[PR_MAXLIGHTS][bitmap_size(MAXSECTORS)];
 #pragma pack(push,1)
 _prlight        prlights[PR_MAXLIGHTS];
 int32_t         lightcount;
@@ -4808,7 +4811,8 @@ void                polymer_updatesprite(int32_t snum)
                     continue;
                 }
 
-                if (polymer_planeinlight(s->plane, prlights[i]))
+                if ((unsigned)tspr->sectnum < (unsigned)numsectors &&
+                    bitmap_test(polymerLightSectors[i], tspr->sectnum) && polymer_planeinlight(s->plane, prlights[i]))
                     polymer_addplanelight(&s->plane, i);
                 i++;
                 j++;
@@ -6755,6 +6759,8 @@ static int polymer_culllight(int16_t lighti)
     int16_t bunchnum;
 #endif
 
+    auto &reached = polymerLightSectors[lighti];
+    Bmemset(reached, 0, sizeof(reached));
     if (!sectorsareconnected(globalcursectnum, light.sector)) return 1;
 
     const int16_t previousRebuild = polymerLightBeingRebuilt;
@@ -6773,6 +6779,7 @@ static int polymer_culllight(int16_t lighti)
         auto s   = prsectors[sectorqueue[front]];
         auto sec = (usectorptr_t)&sector[sectorqueue[front]];
 
+        bitmap_set(reached, sectorqueue[front]);
         polymer_pokesector(sectorqueue[front]);
 
 #ifdef YAX_ENABLE

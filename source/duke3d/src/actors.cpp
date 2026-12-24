@@ -30,6 +30,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "duke3d.h"
 #include "input.h"
 #include "microprofile.h"
+#ifdef EDUKE32_METAL_BACKEND
+#include "polymost_metal.h"
+#endif
 #include "screens.h"
 
 #if KRANDDEBUG
@@ -8881,6 +8884,25 @@ in:
 
 int savedFires = 0;
 
+static int A_FlickerLightRadius(int spriteNum)
+{
+    auto const &s = sprite[spriteNum];
+    int sample;
+#ifdef EDUKE32_METAL_BACKEND
+    // Keep flicker in offscreen comparisons, but make each sprite's
+    // sample independent of the process RNG and the order of drawing.
+    if (metalRendererBenchmark())
+    {
+        int32_t seed = (int32_t)(g_moveThingsCount * MAXSPRITES + spriteNum);
+        sample = seed_krand(&seed);
+    }
+    else
+#endif
+        sample = rand();
+
+    return (s.yrepeat + ((sample % s.yrepeat) >> 2)) * tilesiz[s.picnum + LIGHTRAD_PICOFS(spriteNum)].y;
+}
+
 static void A_DoLight(int spriteNum)
 {
     auto const pSprite = &sprite[spriteNum];
@@ -8961,7 +8983,7 @@ static void A_DoLight(int spriteNum)
         {
             case ATOMICHEALTH__:
             case FREEZEAMMO__:
-                G_AddGameLight(spriteNum, pSprite->sectnum, { 0, 0, LIGHTZOFF(spriteNum) }, LIGHTRAD2(spriteNum), 0, 100,128+(128<<8)+(255<<16), PR_LIGHT_PRIO_HIGH_GAME);
+                G_AddGameLight(spriteNum, pSprite->sectnum, { 0, 0, LIGHTZOFF(spriteNum) }, A_FlickerLightRadius(spriteNum), 0, 100,128+(128<<8)+(255<<16), PR_LIGHT_PRIO_HIGH_GAME);
                 break;
 
             case FIRE__:
@@ -8995,7 +9017,7 @@ static void A_DoLight(int spriteNum)
                     if (jj==-1 && savedFires<32)
                     {
                         jj = savedFires;
-                        G_AddGameLight(spriteNum, pSprite->sectnum, { 0, 0, LIGHTZOFF(spriteNum) }, LIGHTRAD2(spriteNum), 0, 100, color, PR_LIGHT_PRIO_HIGH_GAME);
+                        G_AddGameLight(spriteNum, pSprite->sectnum, { 0, 0, LIGHTZOFF(spriteNum) }, A_FlickerLightRadius(spriteNum), 0, 100, color, PR_LIGHT_PRIO_HIGH_GAME);
                         savedfires[jj][0] = pSprite->sectnum;
                         savedfires[jj][1] = pSprite->x>>3;
                         savedfires[jj][2] = pSprite->y>>3;
@@ -9007,12 +9029,12 @@ static void A_DoLight(int spriteNum)
 
             case OOZFILTER__:
                 if (pSprite->xrepeat > 4)
-                    G_AddGameLight(spriteNum, pSprite->sectnum, { 0, 0, LIGHTZOFF(spriteNum) }, LIGHTRAD2(spriteNum), 0, 100,176+(252<<8)+(120<<16), PR_LIGHT_PRIO_HIGH_GAME);
+                    G_AddGameLight(spriteNum, pSprite->sectnum, { 0, 0, LIGHTZOFF(spriteNum) }, A_FlickerLightRadius(spriteNum), 0, 100,176+(252<<8)+(120<<16), PR_LIGHT_PRIO_HIGH_GAME);
                 break;
             case FLOORFLAME__:
             case FIREBARREL__:
             case FIREVASE__:
-                G_AddGameLight(spriteNum, pSprite->sectnum, { 0, 0, LIGHTZOFF(spriteNum)<<1 }, LIGHTRAD2(spriteNum)>>1, 0, 100,255+(95<<8), PR_LIGHT_PRIO_HIGH_GAME);
+                G_AddGameLight(spriteNum, pSprite->sectnum, { 0, 0, LIGHTZOFF(spriteNum)<<1 }, A_FlickerLightRadius(spriteNum)>>1, 0, 100,255+(95<<8), PR_LIGHT_PRIO_HIGH_GAME);
                 break;
 
             case EXPLOSION2__:

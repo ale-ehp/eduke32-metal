@@ -73,6 +73,13 @@ class MetalQA(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Polymer lighting varies"):
                 returns.engine_checks(None, None)
 
+    def test_portal_crossing_rejects_a_missing_middle_view(self):
+        left = bytes([51, 60, 35, 38, 42, 33] * 8)
+        right = bytes([50, 60, 34, 39, 43, 33] * 8)
+        returns.check_portal([left, left, right])
+        with self.assertRaisesRegex(RuntimeError, "lost the street"):
+            returns.check_portal([left, bytes([68, 80, 140, 0, 0, 0] * 8), right])
+
     def test_sw_border_must_survive_on_both_sides(self):
         # A stable black strip will pass a first vs last frame comparison.
         row = 3840 * 4

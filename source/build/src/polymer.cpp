@@ -2070,6 +2070,27 @@ static PolymerPortalBounds polymer_projectportal(const _prvert *vertices, int co
     return bounds;
 }
 
+// At an opening through the eye, perspective division collapses the portal
+// to an edge. Test the actual segment and the opening height in Build units.
+static bool polymer_eyeinportal(int16_t from, int wallnum)
+{
+    auto const &edge = wall[wallnum];
+    if (edge.nextsector < 0 || (edge.cstat & 32))
+        return false;
+
+    vec2_t const a = edge.xy, b = wall[edge.point2].xy;
+    if (globalposx < min(a.x, b.x) || globalposx > max(a.x, b.x) ||
+        globalposy < min(a.y, b.y) || globalposy > max(a.y, b.y) ||
+        (a.x == b.x && a.y == b.y) ||
+        int64_t(globalposx - a.x) * (b.y - a.y) != int64_t(globalposy - a.y) * (b.x - a.x))
+        return false;
+
+    int32_t ceiling, floor, nextCeiling, nextFloor;
+    getzsofslope(from, globalposx, globalposy, &ceiling, &floor);
+    getzsofslope(edge.nextsector, globalposx, globalposy, &nextCeiling, &nextFloor);
+    return globalposz > max(ceiling, nextCeiling) && globalposz < min(floor, nextFloor);
+}
+
 static std::vector<PolymerPortalBounds> polymer_visibleportals(int16_t from, const float *matrix, bool &hasSky)
 {
     std::vector<PolymerPortalBounds> visibility(numsectors), portals(numwalls);
@@ -2132,7 +2153,14 @@ static std::vector<PolymerPortalBounds> polymer_visibleportals(int16_t from, con
         {
             auto const &portal = wall[i];
             const int16_t next = portal.nextsector;
-            if (next < 0 || portal.cstat & 32 || !wallvisible(globalposx, globalposy, i))
+            if (next < 0 || portal.cstat & 32)
+                continue;
+            if (current == from && polymer_eyeinportal(current, i))
+            {
+                mark(next, bounds);
+                continue;
+            }
+            if (!wallvisible(globalposx, globalposy, i))
                 continue;
             const auto &surface = *prwalls[i];
             if (surface.mask.vertcount == 4 && !(surface.underover & (4 | 8)) &&
@@ -2296,9 +2324,10 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         i = sec->wallnum-1;
         while (i >= 0)
         {
-            if ((wall[sec->wallptr + i].nextsector >= 0) &&
-                (wallvisible(globalposx, globalposy, sec->wallptr + i)) &&
-                (polymer_planeinfrustum(prwalls[sec->wallptr + i]->mask, frustum)))
+            int const wallnum = sec->wallptr + i;
+            if (wall[wallnum].nextsector >= 0 &&
+                ((sectorqueue[front] == dacursectnum && polymer_eyeinportal(dacursectnum, wallnum)) ||
+                 (wallvisible(globalposx, globalposy, wallnum) && polymer_planeinfrustum(prwalls[wallnum]->mask, frustum))))
             {
                 if ((prwalls[sec->wallptr + i]->mask.vertcount == 4) &&
                     !(prwalls[sec->wallptr + i]->underover & 4) &&

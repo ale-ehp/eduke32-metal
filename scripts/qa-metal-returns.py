@@ -50,11 +50,25 @@ DUKE_CAMERA = r'''
         };
         // SHOWVIEW runs inside this event, before the main world is drawn.
         bool const fixedTownView = FURY && Bgetenv("EDUKE32_METAL_QA_TOWN_VIEW");
+        bool const portalView = FURY && Bgetenv("EDUKE32_METAL_QA_PORTAL_VIEW");
+        auto const setPortalCamera = [&]() {
+            // The middle pose lies exactly on the sloped road's edge in z3a1.
+            static const int x[] = {83182, 83181, 83180, 83182};
+            int const sector = qaView == 2 ? 1240 : 980;
+            if (sector >= numsectors || inside(x[qaView], -82375, sector) != 1) abort();
+            CAMERA(pos) = {x[qaView], -82375, -649};
+            CAMERA(sect) = sector;
+            CAMERA(q16ang) = fix16_from_int(1024);
+            CAMERA(q16horiz) = fix16_from_int(100);
+            renderSetRollAngle(0);
+        };
         if (fixedTownView) fixedCamera();
+        if (portalView) setPortalCamera();
 '''
 
 DUKE_FINAL = r'''
         if (fixedTownView) fixedCamera();
+        else if (portalView) setPortalCamera();
         else if (auto order = Bgetenv("EDUKE32_METAL_QA_MIRROR_ORDER")) {
             // E2L7. Start at either mirror and visit the other one before
             // a third pose. The two launches must agree on all three.
@@ -236,6 +250,16 @@ def check_sw_border(frame):
             raise RuntimeError(f"Missing {side} Shadow Warrior status-bar border")
 
 
+def check_portal(samples):
+    # A missing street leaves only the scripted skyline, gun and HUD. Compare
+    # the center image with both neighbors to catch this even on a stable return.
+    left, middle, right = samples
+    def delta(a, b):
+        return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+    if min(delta(middle, left), delta(middle, right)) > 5 + 2 * delta(left, right):
+        raise RuntimeError("Polymer lost the street at the Washington Institute portal")
+
+
 def verify(directory, renderer, expected, texture_filter):
     log = (directory / "boot.log").read_text(errors="replace")
     marker = "Metal room offscreen" if renderer == "native" else "EDuke32 QA EGL pbuffer 3840x2160"
@@ -260,11 +284,16 @@ def verify(directory, renderer, expected, texture_filter):
     if first != paths[3].read_bytes():
         raise RuntimeError(f"Return frame differs for {expected} in {renderer}, filter {texture_filter}")
     digests = []
+    samples = []
     for path in paths[:3]:
         frame = first if path == paths[0] else path.read_bytes()
         if renderer == "sw":
             check_sw_border(frame)
+        if expected == "Using level: '/maps/z3a1.map'":
+            samples.append(b"".join(frame[channel::4*127] for channel in range(3)))
         digests.append(hashlib.sha256(frame).hexdigest())
+    if samples:
+        check_portal(samples)
     if len(set(digests)) != 3:
         raise RuntimeError("The three camera angles did not yield three distinct images")
     return tuple(digests)
@@ -315,6 +344,8 @@ def capture(probe, data, renderer, level, texture_filter, mirror_order=None):
                 if level == "aftershock":
                     env["EDUKE32_METAL_QA_TOWN_VIEW"] = "1"
                     level = "maps/dlc/10_town_1.map"
+                elif level == "maps/z3a1.map":
+                    env["EDUKE32_METAL_QA_PORTAL_VIEW"] = "1"
                 expected = f"Using level: '/{level}'"
                 args += ["-j", str(data / "fury"), "-gamegrp", "fury.grp", "-map", level]
         with (directory / name).open("w") as cfg_file:
@@ -343,6 +374,8 @@ def capture(probe, data, renderer, level, texture_filter, mirror_order=None):
 
 
 def engine_checks(probe, data):
+    capture(probe, data, "polymer", "maps/z3a1.map", 0)
+    print("PASS Washington Institute portal crossing", flush=True)
     for level in (*FURY_ROTATOR_MAPS, ("platoon", 2, 1)):
         capture(probe, data, "polymer", level, 0)
         print("PASS startup", level, flush=True)

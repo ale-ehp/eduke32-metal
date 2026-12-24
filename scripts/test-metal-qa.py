@@ -2,6 +2,7 @@
 """Offline checks for Metal QA. These tests never launch a game."""
 import configparser
 import contextlib
+import csv
 import importlib.util
 import io
 import os
@@ -228,6 +229,69 @@ class MetalQA(unittest.TestCase):
                 for key, value in (("MetalRenderer", mode), ("ScreenBPP", bpp),
                                    ("ScreenWidth", 3840), ("ScreenHeight", 2160)):
                     self.assertEqual(screen.getint(key), value, key)
+
+    def test_compare_all_rotates_order_and_removes_profiles(self):
+        engine = self.root / "engine"
+        engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN EDUKE32_METAL_QA_OFFSCREEN EDUKE32_METAL_QA_COMPARE")
+        output = self.root / "results"
+        save = self.root / "original.esv"
+        save.write_bytes(b"test save")
+        args = ["qa-metal.py", str(engine), str(engine), str(output), "--save", str(save),
+                "--background", "--offscreen", "--compare-renderer", "all"]
+
+        def finish(cmd, cwd, env, stdout, stderr):
+            self.assertEqual((cwd / "save0001.esv").read_bytes(), save.read_bytes())
+            self.assertEqual(env["EDUKE32_METAL_QA_HIDDEN"], "1")
+            self.assertEqual(env["EDUKE32_METAL_QA_OFFSCREEN"], "1")
+            cfg = configparser.ConfigParser()
+            cfg.read(cwd / "eduke32.cfg")
+            screen = cfg["Screen Setup"]
+            mode = screen.getint("MetalRenderer")
+            bpp = screen.getint("ScreenBPP")
+            stdout.write("Hidden Metal QA window, no input focus\nAudio output disabled for this session.\n"
+                         "'r_maxfps' is '-2'\n'r_vsync' is '0'\nION BENCH SAVE loaded:\n"
+                         "EDuke32 QA EGL pbuffer 3840x2160\nMetal room offscreen\n")
+            Path(env["EDUKE32_METAL_BENCH"]).write_text(
+                "renderer,bpp,width,height,frames,elapsed_ns,x0,y0,x1,y1,maxfps,vsync\n"
+                f"{mode},{bpp},3840,2160,510,5100000000,1,2,3,4,-2,0\n# complete\n")
+            return unittest.mock.Mock(**{"poll.return_value": None})
+
+        with patch.object(sys, "argv", args), patch.object(qa.subprocess, "Popen", side_effect=finish), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            qa.main()
+        self.assertEqual(out.getvalue().count("median 100.00 FPS"), 3)
+        self.assertEqual(list(output.iterdir()), [output / "comparisons.csv"])
+        self.assertEqual(save.read_bytes(), b"test save")
+        with (output / "comparisons.csv").open() as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual([int(row["renderer"]) for row in rows], [0, 3, 4, 3, 4, 0, 4, 0, 3])
+        self.assertEqual([int(row["run"]) for row in rows], [1] * 3 + [2] * 3 + [3] * 3)
+
+    def test_compare_all_rejects_changes_and_cleans_up(self):
+        for field in ("engine", "position", "failure"):
+            output = self.root / field
+            args = ["qa-metal.py", "engine", "game.grp", str(output), "--background",
+                    "--offscreen", "--compare-renderer", "all"]
+
+            def sample(job, parser):
+                job.output.mkdir()
+                (job.output / "save0001.esv").write_bytes(b"private")
+                if field == "failure":
+                    log = job.output / "boot.log"
+                    log.write_text("test failure")
+                    raise SystemExit(f"Test incomplete. See {log}")
+                changed = job.compare_renderer != "classic"
+                sha = "second" if changed and field == "engine" else "first"
+                (job.output / "build-sha256.txt").write_text(sha)
+                return dict(x0=int(changed and field == "position"), y0=0, frames=500, elapsed_ns=5_000_000_000)
+
+            with self.subTest(field=field), patch.object(sys, "argv", args), \
+                    patch.object(qa, "run_one", side_effect=sample), \
+                    self.assertRaisesRegex(SystemExit, "failed.log" if field == "failure" else "changed"):
+                qa.main()
+            self.assertFalse(list(output.rglob("save0001.esv")))
+            if field == "failure":
+                self.assertEqual((output / "failed.log").read_text(), "test failure")
 
     def test_compare_renderer_results(self):
         header = b"renderer,bpp,width,height,frames,elapsed_ns,x0,y0,x1,y1,maxfps,vsync\n"

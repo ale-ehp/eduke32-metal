@@ -8,7 +8,9 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import statistics
 import subprocess
+import tempfile
 import time
 
 
@@ -34,6 +36,46 @@ def report_comparison(data, name):
         raise SystemExit("Incomplete renderer motion")
     seconds = row["elapsed_ns"] / 1e9
     print(f"{name} 4K offscreen: {row['frames']} frames / {seconds:.6f} s, {row['frames'] / seconds:.2f} FPS")
+    return row
+
+
+def compare_all(args, parser):
+    """Run each renderer once in each position and keep just the measurement table."""
+    output = args.output.resolve()
+    output.mkdir(parents=True)
+    modes = list(RENDERERS)
+    rates = {name: [] for name in modes}
+    identity = None
+    with (output / "comparisons.csv").open("x", newline="") as stream:
+        for index in range(len(modes)):
+            for name in modes[index:] + modes[:index]:
+                job = argparse.Namespace(**vars(args))
+                job.compare_renderer = name
+                with tempfile.TemporaryDirectory(dir=output) as temp:
+                    job.output = Path(temp) / "run"
+                    try:
+                        row = run_one(job, parser)
+                    except SystemExit as error:
+                        log = job.output / "boot.log"
+                        if log.is_file():
+                            saved = output / "failed.log"
+                            shutil.copyfile(log, saved)
+                            raise SystemExit(str(error).replace(str(log), str(saved))) from None
+                        raise
+                    sha = (job.output / "build-sha256.txt").read_text().strip()
+                current = sha, row["x0"], row["y0"]
+                if identity is None:
+                    identity = current
+                    writer = csv.DictWriter(stream, fieldnames=["mode", "run", "engine_sha256", "fps", *row])
+                    writer.writeheader()
+                elif identity != current:
+                    raise SystemExit("Engine or start position changed during comparison")
+                fps = row["frames"] * 1e9 / row["elapsed_ns"]
+                rates[name].append(fps)
+                writer.writerow(dict(row, mode=name, run=index + 1, engine_sha256=sha, fps=f"{fps:.3f}"))
+                stream.flush()
+    for name in modes:
+        print(f"{name} 4K median {statistics.median(rates[name]):.2f} FPS")
 
 
 def complete_ppm(path, expected=None):
@@ -98,8 +140,8 @@ def main():
                         help="Use a hidden, silent window with no input focus (default 960 by 540)")
     parser.add_argument("--offscreen", action="store_true",
                         help="Measure uncapped motion in --background without the display")
-    parser.add_argument("--compare-renderer", choices=RENDERERS,
-                        help="Measure 4K throughput over elapsed time including final GPU completion")
+    parser.add_argument("--compare-renderer", choices=[*RENDERERS, "all"],
+                        help="Measure 4K throughput including GPU completion. 'all' runs three rounds.")
     parser.add_argument("--silent", action="store_true", help="Disable music and game sounds")
     parser.add_argument("--vsync", action="store_true", help="Enable VSync for this run")
     parser.add_argument("--maxfps", type=int, default=0, help="Frame cap (30–1000, default 0 disables the limiter)")
@@ -125,6 +167,12 @@ def main():
         parser.error("--trace requires the native Metal renderer")
     if args.feature and args.save:
         parser.error("feature scenes require Duke shareware")
+    if args.compare_renderer == "all":
+        return compare_all(args, parser)
+    return run_one(args, parser)
+
+
+def run_one(args, parser):
     grp = args.grp.resolve(strict=True)
     binary = (args.app if args.app.is_file() else args.app / "Contents/MacOS/eduke32").resolve(strict=True)
     engine = binary.read_bytes()
@@ -213,7 +261,7 @@ def main():
                 data = results.read_bytes() if results.exists() else b""
                 if data.endswith(b"# complete\n"):
                     if args.compare_renderer:
-                        report_comparison(data, args.compare_renderer)
+                        comparison = report_comparison(data, args.compare_renderer)
                         break
                     if args.offscreen and b"# offscreen,1\n" not in data:
                         raise SystemExit("Engine did not confirm offscreen rendering")
@@ -234,6 +282,7 @@ def main():
                     raise SystemExit("Benchmark save was not loaded")
                 if "ANGLE GLES validation:" in log or "ERROR|" in log:
                     raise SystemExit("Renderer comparison logged an error")
+                return comparison
     finally:
         if p.poll() is None:
             p.terminate()

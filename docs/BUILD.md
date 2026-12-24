@@ -58,7 +58,16 @@ For Aftershock, supply the local `fury.grp` and add `--save /path/to/save0001.es
 
 ### Compare Classic, Polymost and Polymer
 
-Run the current build with `--background --offscreen --compare-renderer` to time the same route at 3840 × 2160. The comparison uses a different output directory for each run. Keep the temporary profiles and any save copies private.
+Use a fresh output directory for each scene. The following command runs the same 3840 × 2160 route three times per renderer, rotating the order each round.
+
+```sh
+python3 scripts/qa-metal.py ./eduke32 /path/to/DUKE3D.GRP ./dist/qa-duke \
+    --background --offscreen --compare-renderer all
+```
+
+The runner prints the median FPS per renderer and saves nine measurements in `comparisons.csv`. It verifies the executable hash and starting position across runs. Each run uses a temporary profile, including a private copy of the save when requested. The runner removes that profile after each run and keeps a diagnostic log if a comparison fails.
+
+To keep individual profiles and logs for debugging, run each renderer separately. Keep profiles and any save copies private.
 
 ```sh
 for renderer in classic polymost polymer; do

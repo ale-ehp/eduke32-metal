@@ -1,6 +1,6 @@
 # Compatibility and testing
 
-## 0.1.19 Beta candidate
+## 0.1.19 Beta
 
 Tested locally on an Apple M4 Pro. The [build guide](BUILD.md#run-checks-in-the-background) includes the commands for silent checks with fresh profiles.
 
@@ -13,9 +13,9 @@ Tested locally on an Apple M4 Pro. The [build guide](BUILD.md#run-checks-in-the-
 
 ### Aftershock loading and presentation
 
-These earlier fullscreen comparisons used the same save on a 120 Hz display, native Polymost, a 3840×2160 target and a 1720×1440 drawable. Each run used a fresh profile and five seconds of motion after warmup. The candidate measurements predate the final GL4ES and background QA changes. The cache column measures the engine's texture loading phase only.
+These earlier fullscreen comparisons used the same save on a 120 Hz display, native Polymost, a 3840×2160 target and a 1720×1440 drawable. Each run used a fresh profile and five seconds of motion after warmup. The development build measurements predate the final GL4ES and background QA changes. The cache column measures the engine's texture loading phase only.
 
-| Pacing | Cache time in ms, 0.1.18 → candidate | Completed GPU frames/s, 0.1.18 → candidate | Metal presentation P95 in ms, 0.1.18 → candidate |
+| Pacing | Cache time in ms, 0.1.18 → development build | Completed GPU frames/s, 0.1.18 → development build | Metal presentation P95 in ms, 0.1.18 → development build |
 | --- | ---: | ---: | ---: |
 | VSync off, uncapped | 168 → 142 | 118.4 → 116.8 | 10.192 → 10.083 |
 | VSync off, cap 120 | 154 → 131 | 113.6 → 113.2 | 10.367 → 10.258 |

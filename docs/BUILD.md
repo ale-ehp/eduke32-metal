@@ -76,6 +76,8 @@ for renderer in classic polymost polymer; do
 done
 ```
 
+For a separate Polymost compatibility check, use `--background --offscreen --compare-renderer polymost-angle`. The runner verifies the GL4ES driver, ANGLE and the 4K EGL surface. The standard `all` comparison still uses native Metal for Polymost.
+
 For Aftershock, replace the game archive and add `--save` as above. Classic renders at 8 bits per pixel and converts the palette for output. Polymer uses GL4ES and ANGLE Metal. Both draw to an EGL pixel buffer instead of swapping a window surface. Polymost renders to private Metal textures.
 
 Each comparison waits for queued work to finish after a three-second warmup, runs the same five-second motion script, then waits for the last frame to finish. The runner divides the frame count by the actual elapsed time, including the final wait. It checks the active renderer, color depth, internal size, motion and timing settings in `renderer.csv`. The [comparison results](TESTING.md#three-renderers-at-4k) cover whole frames including CPU work. Use the default Polymost benchmark for individual Metal command timings.

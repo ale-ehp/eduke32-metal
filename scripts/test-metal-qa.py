@@ -17,6 +17,9 @@ scripts = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("qa", scripts / "qa-metal.py")
 qa = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qa)
+return_spec = importlib.util.spec_from_file_location("returns", scripts / "qa-metal-returns.py")
+returns = importlib.util.module_from_spec(return_spec)
+return_spec.loader.exec_module(returns)
 
 
 class MetalQA(unittest.TestCase):
@@ -24,6 +27,71 @@ class MetalQA(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_camera_return_requires_exact_pixels_and_distinct_views(self):
+        (self.root / "boot.log").write_text(
+            "Metal room offscreen\nno input focus\nTest map\nAudio output disabled for this session.\n"
+            "'r_vsync' is '0'\n'r_maxfps' is '-2'\n'r_texfilter' is '0'\n" +
+            "".join(f"QA cam {i} 1 2 3 {angle} 5 6 mode 3\n" for i, angle in enumerate((0, 256, -256, 0))))
+        with patch.object(returns, "SIZE", 16):
+            for i, value in enumerate((1, 2, 3, 1)):
+                (self.root / f"capture.{i:02d}.raw").write_bytes(bytes([value]) * 16)
+            args = (self.root, "native", "Test map", 0)
+            digests = returns.verify(*args)
+            self.assertEqual(len(set(digests)), 3)
+            self.assertTrue(all(len(digest) == 64 for digest in digests))
+            end = self.root / "capture.03.raw"
+            end.write_bytes(b"\x01" * 15 + b"\x00")
+            with self.assertRaisesRegex(RuntimeError, "Return frame differs"):
+                returns.verify(*args)
+            end.write_bytes(b"\x01" * 16)
+            (self.root / "capture.01.raw").write_bytes(end.read_bytes())
+            with self.assertRaisesRegex(RuntimeError, "distinct images"):
+                returns.verify(*args)
+
+    def test_mirror_comparison_follows_the_pose_across_launches(self):
+        def capture(probe, data, renderer, level, texture_filter, mirror_order=None):
+            if mirror_order == "BACB":
+                return ("B", "changed", "C")
+            return ("A", "B", "C")
+
+        with patch.object(returns, "capture", side_effect=capture), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "mirror visit order"):
+                returns.engine_checks(None, None)
+
+    def test_repeated_launch_checks_the_intermediate_frames(self):
+        middle = iter(("B", "B", "changed", "B"))
+
+        def capture(probe, data, renderer, level, texture_filter, mirror_order=None):
+            if mirror_order:
+                return tuple(mirror_order[:3])
+            if level == ("shareware", 1, 2):
+                return ("A", next(middle), "C")
+            return ("A", "B", "C")
+
+        with patch.object(returns, "capture", side_effect=capture), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "Polymer lighting varies"):
+                returns.engine_checks(None, None)
+
+    def test_portal_crossing_rejects_a_missing_middle_view(self):
+        left = bytes([51, 60, 35, 38, 42, 33] * 8)
+        right = bytes([50, 60, 34, 39, 43, 33] * 8)
+        returns.check_portal([left, left, right])
+        with self.assertRaisesRegex(RuntimeError, "lost the street"):
+            returns.check_portal([left, bytes([68, 80, 140, 0, 0, 0] * 8), right])
+
+    def test_sw_border_must_survive_on_both_sides(self):
+        # A stable black strip will pass a first vs last frame comparison.
+        row = 3840 * 4
+        tiled = bytes((0, 0, 0, 255, 96, 65, 53, 255)) * 240
+        blank = bytes((0, 0, 0, 255)) * 480
+        prefix = bytes(216 * row)
+        bar = bytes(2880 * 4)
+        returns.check_sw_border(prefix + tiled + bar + tiled)
+        with self.assertRaisesRegex(RuntimeError, "Missing left"):
+            returns.check_sw_border(prefix + blank + bar + tiled)
+        with self.assertRaisesRegex(RuntimeError, "Missing right"):
+            returns.check_sw_border(prefix + tiled + bar + blank)
 
     def test_ppm_sizes(self):
         path = self.root / "frame.ppm"
@@ -211,7 +279,8 @@ class MetalQA(unittest.TestCase):
     def test_compare_renderer_profile_at_launch(self):
         engine = self.root / "engine"
         engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN EDUKE32_METAL_QA_OFFSCREEN EDUKE32_METAL_QA_COMPARE")
-        for renderer, mode, bpp in (("classic", 0, 8), ("polymost", 3, 32), ("polymer", 4, 32)):
+        for renderer, mode, bpp in (("classic", 0, 8), ("polymost", 3, 32), ("polymer", 4, 32),
+                                    ("polymost-angle", 5, 32)):
             with self.subTest(renderer=renderer):
                 output = self.root / renderer
                 args = ["qa-metal.py", str(engine), str(engine), str(output),
@@ -229,6 +298,29 @@ class MetalQA(unittest.TestCase):
                 for key, value in (("MetalRenderer", mode), ("ScreenBPP", bpp),
                                    ("ScreenWidth", 3840), ("ScreenHeight", 2160)):
                     self.assertEqual(screen.getint(key), value, key)
+
+    def test_polymost_angle_requires_both_driver_and_offscreen_surface(self):
+        engine = self.root / "engine"
+        engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN EDUKE32_METAL_QA_OFFSCREEN EDUKE32_METAL_QA_COMPARE")
+        for label, marker in (("driver", "GL4ES using ANGLE"), ("surface", "EDuke32 QA EGL pbuffer 3840x2160"),
+                              ("both", "GL4ES using ANGLE\nEDuke32 QA EGL pbuffer 3840x2160")):
+            def finish(cmd, cwd, env, stdout, stderr):
+                stdout.write("Hidden Metal QA window, no input focus\nAudio output disabled for this session.\n"
+                             "'r_maxfps' is '-2'\n'r_vsync' is '0'\n" + marker + "\n")
+                Path(env["EDUKE32_METAL_BENCH"]).write_text(
+                    "renderer,bpp,width,height,frames,elapsed_ns,x0,y0,x1,y1,maxfps,vsync\n"
+                    "3,32,3840,2160,510,5100000000,1,2,3,4,-2,0\n# complete\n")
+                return unittest.mock.Mock(**{"poll.return_value": None})
+
+            args = ["qa-metal.py", str(engine), str(engine), str(self.root / label),
+                    "--background", "--offscreen", "--compare-renderer", "polymost-angle"]
+            with self.subTest(label=label), patch.object(sys, "argv", args), \
+                    patch.object(qa.subprocess, "Popen", side_effect=finish), contextlib.redirect_stdout(io.StringIO()):
+                if label == "both":
+                    self.assertEqual(qa.main()["renderer"], 3)
+                else:
+                    with self.assertRaisesRegex(SystemExit, "Offscreen|GL4ES"):
+                        qa.main()
 
     def test_compare_all_rotates_order_and_removes_profiles(self):
         engine = self.root / "engine"

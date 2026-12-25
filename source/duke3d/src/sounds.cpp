@@ -271,6 +271,19 @@ static int S_PlayMusic(const char *fn)
     buildvfs_kfd fp = S_OpenAudio(fn, 0, 1);
     if (/*EDUKE32_PREDICT_FALSE*/(fp == buildvfs_kfd_invalid))
     {
+        // Platoon uses NOMIDI.mid for silent slots. A real track or an
+        // optional replacement found by S_OpenAudio still takes precedence.
+        if (!Bstrcasecmp(fn + (fn[0] == '/'), "NOMIDI.mid"))
+        {
+            char const *script = G_ConFile();
+            char const *slash = Bstrrchr(script, '/');
+            if (!Bstrcasecmp(slash ? slash + 1 : script, "PLATOON.GAM"))
+            {
+                S_StopMusic();
+                return 0;
+            }
+        }
+
         LOG_F(ERROR, "Unable to play %s: file not found.",fn);
         return 2;
     }

@@ -29,10 +29,10 @@ The Finder picker registers base games. The bundled engine executable at `EDuke3
 | --- | --- |
 | **Classic (8-bit)** | Indexed software rendering with the original palette. |
 | **Polymost (Native Metal / MSL)** | Draws level geometry, base ART textures, sprites, indexed voxel models, and game UI directly with Metal. Use the compatibility option below for replacement textures and MD2 or MD3 models. |
-| **Polymer (ANGLE Metal)** | Polymer’s dynamic lighting through GL4ES and ANGLE. |
+| **Polymer (ANGLE Metal)** | Renders sprites, game-provided voxels and models with dynamic lighting through GL4ES and ANGLE. |
 | **Polymost ANGLE (Mods)** | The Polymost compatibility path through GL4ES and ANGLE. It provides support for high-resolution replacement textures and models. |
 
-Choose **Polymer (ANGLE Metal)** to play with Polymer. In our 4K evaluation, this path processed more frames than the experimental direct Metal Polymer renderer, with similar presentation cadence. [Polymer test results](docs/TESTING.md#polymer-rendering-on-metal)
+Choose **Polymer (ANGLE Metal)** to play with Polymer. Games with voxel definitions, including Ion Fury and Aftershock, can use **Options → Display Setup → Voxels** or the console command `r_voxels 1`. In our 4K evaluation, this path processed more frames than the experimental direct Metal Polymer renderer, with similar presentation cadence. [Polymer test results](docs/TESTING.md#polymer-rendering-on-metal)
 
 The Shadow Warrior profile runs in the separate VoidSW executable. VoidSW supports Polymer (ANGLE Metal) alongside Classic and Polymost. [Shadow Warrior setup](docs/QUICKSTART.md)
 

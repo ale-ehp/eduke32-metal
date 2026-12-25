@@ -5358,7 +5358,12 @@ static void polymost_flatskyrender(vec2f_t const* const dpxy, int32_t const n, i
     int const npot = (1<<(picsiz[globalpicnum]&15)) != tilesiz[globalpicnum].x;
     int const xpanning = (r_parallaxskypanning?global_cf_xpanning:0);
 
-    polymost_setClamp((npot || xpanning != 0) ? 0 : 2);
+    // A short, repeating ART sky needs vertical wrapping on ANGLE too.
+    // Keep distinct panels clamped so filtering cannot bleed across seams.
+    bool repeatSky = metalBackendActive() && tilesiz[globalpicnum].y * int64_t(daptileyscale) < (256 << 16);
+    for (int panel = 1; repeatSky && panel < (1 << dapskybits); ++panel)
+        repeatSky = dapskyoff[panel] == dapskyoff[0];
+    polymost_setClamp((npot || xpanning != 0 || repeatSky) ? 0 : 2);
 
     int picnumbak = globalpicnum;
     int32_t const ogclipdist = globalclipdist;

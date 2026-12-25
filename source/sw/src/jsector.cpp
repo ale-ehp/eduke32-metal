@@ -1074,7 +1074,7 @@ JAnalyzeSprites(tspriteptr_t tspr)
 
     // Check for voxels
     //if (bVoxelsOn)
-    if (gs.Voxels && usevoxels && videoGetRenderMode() != REND_POLYMER)
+    if (gs.Voxels && usevoxels)
     {
         if (aVoxelArray[tspr->picnum].Voxel >= 0 && !(spriteext[tspr->owner].flags&SPREXT_NOTMD))
         {
@@ -1089,7 +1089,7 @@ JAnalyzeSprites(tspriteptr_t tspr)
         switch (tspr->picnum)
         {
         case 764: // Gun barrel
-            if (!usevoxels || videoGetRenderMode() == REND_POLYMER || (spriteext[tspr->owner].flags&SPREXT_NOTMD))
+            if (!usevoxels || (spriteext[tspr->owner].flags&SPREXT_NOTMD))
             {
                 tspr->cstat |= CSTAT_SPRITE_ALIGNMENT_WALL;
                 break;

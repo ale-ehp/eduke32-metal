@@ -81,6 +81,9 @@ defstate ITwarp
         setvar p_nextlevel_ladder 0
         setvar p_nl_counter 0
     }}
+    // startlevel queues the load. A catch-up tick can still run on the
+    // outgoing map. Only EVENT_ENTERLEVEL may start the next interval.
+    setvar ITpos 0
     ifvarl ITjump 29
     {{
         subvar ITjump 1

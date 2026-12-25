@@ -79,13 +79,15 @@ python3 -B scripts/ion-fury-tour.py --jump 11
 
 The visible tour runs in a 1600 × 900 window with music disabled. It starts with native Polymost. Use `--renderer polymer --start 11` to investigate The Washington Institute. The default `--seconds 20` counts 600 simulation ticks in single player. Esc pauses the tour throughout the menu. Page Up and Page Down go back and forward. A direct jump waits until gameplay resumes. The 28 campaign maps precede the 16 Aftershock maps, including Finito at slot 44. After the last interval the game remains open.
 
+The tour shows the active renderer on each map. Press U during play to display it again. In the temporary tour profile this key no longer cycles video modes. Switching to a different renderer in the menu suspends the timer and jumps until you restore the selected mode.
+
 Use `--start 9 --renderer polymost --god` to start at D.C. Meltdown with god mode. The tour enables it on each level entry and displays a confirmation when the game reports it active. Omit `--god` for normal damage.
 
 If you walk back into an earlier sector, you can play there for the rest of the current interval. For example, taking the exit from slot 10 to slot 9 leaves you in D.C. Meltdown until the timer advances to slot 11. Entering the next scheduled map early starts its full interval immediately. A tour jump clears any unfinished transfer so the next map can accept movement.
 
 Tour jumps clear the previous map's wall origins and sector flags. Ion Fury then initializes the new map or restores its saved state on a return visit. Start a fresh tour to use this fix. Older tour saves can already contain coordinates from another map.
 
-Add `--check` to the launch command for a hidden, silent test of the menu pause, an accelerated tour and a direct jump. On first entry to each of the 44 maps, the test compares every cached wall origin with the loaded wall coordinates before moving sectors activate. It also simulates the exit from Nukage Nightmare to D.C. Meltdown and checks that you can move there and in The Washington Institute. With `--god` it checks the confirmation on all 44 maps. The test removes its own profiles and leaves the visible session alone.
+Add `--check` to the launch command for a hidden, silent test of the menu pause, an accelerated tour and a direct jump. On first entry to each of the 44 maps, the test compares every cached wall origin with the loaded wall coordinates before moving sectors activate. It also simulates the exit from Nukage Nightmare to D.C. Meltdown and checks that you can move there and in The Washington Institute. It verifies the requested renderer on every entry. Include `--renderer polymer` to test Polymer. With `--god` it checks the confirmation on all 44 maps. The test removes its own profiles and leaves the visible session alone.
 
 ## 0.1.20 Beta
 

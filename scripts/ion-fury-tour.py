@@ -21,7 +21,7 @@ MAPS.append("maps/dlc/finito.map")
 TICKS = 30  # REALGAMETICSPERSEC in duke3d.h
 
 
-def module(seconds, god=False):
+def module(seconds, god=False, renderer=3):
     # EVENT_WORLD runs once per simulation tick, never while a single-player menu is open.
     lines = ["""gamevar ITpos 0 GAMEVAR_NORESET
 gamevar ITgoal 0 GAMEVAR_NORESET
@@ -30,12 +30,17 @@ gamevar ITjump 0 GAMEVAR_NORESET
 gamevar ITserial 0 GAMEVAR_NORESET
 gamevar ITmod 0 0
 gamevar ITpoll 0 0
+gamevar ITmode -1 GAMEVAR_NORESET
 gamearray ITcommand 2 GAMEARRAY_INT16
 gamearray ITstatus 2 GAMEARRAY_INT16
 definequote 15990 ion-jump.bin
 definequote 15991 ion-time.bin
 definequote 15992 Tour completato - puoi continuare a giocare
 definequote 15993 Prossimo livello tra 3 secondi
+definequote 15980 Renderer attivo - Classic 8-bit
+definequote 15983 Renderer attivo - Polymost
+definequote 15984 Renderer attivo - Polymer
+definequote 15985 Tour in pausa - ripristina il renderer selezionato
 """]
     if god:
         lines.append("definequote 15994 God mode attiva")
@@ -92,6 +97,7 @@ ends
 
 appendevent EVENT_ENTERLEVEL
     {"setu[].god 1" if god else ""}
+    setvar ITmode -1
     setvar ITjump 0
     setvar ITpos 0
     ifvare VOLUME EP_MAIN {{ setvarvar ITpos LEVEL addvar ITpos 1 }}
@@ -106,6 +112,16 @@ endevent
 appendevent EVENT_WORLD
     ifvarl ITpos 1 return
     ifvarg ITpos 44 return
+    // Read the engine's active mode on every tick, including after video changes.
+    ifvarvarn ITmode rendmode
+    {{
+        setvarvar ITmode rendmode
+        ifvare ITmode 0 userquote 15980
+        ifvare ITmode 3 userquote 15983
+        ifvare ITmode 4 userquote 15984
+        ifvarn ITmode {renderer} userquote 15985
+    }}
+    ifvarn ITmode {renderer} return
     ifvare ITgoal 0 setvarvar ITgoal ITpos
     // ITpos follows the player's actual sector. A backtrack must neither
     // bounce the player nor rewind the schedule. Entering the next tour
@@ -279,14 +295,15 @@ def command(engine, data, session, start, seconds, hidden=False, menu=False, ren
         if menu:
             env["EDUKE32_METAL_EVIDENCE_MENU"] = "1"
         cmd.append("-ns")
-    (profile / "tour.con").write_text(module(seconds, god))
+    (profile / "tour.con").write_text(module(seconds, god, renderer))
     (profile / "ion-jump.bin").write_bytes(struct.pack("<hh", 0, 0))
     width, height = (960, 540) if hidden else (1600, 900)
     (profile / "eduke32.cfg").write_text(
         f"[Screen Setup]\nScreenMode = 0\nScreenBPP = 32\nScreenWidth = {width}\nScreenHeight = {height}\n"
         f"MetalRenderer = {renderer}\nMetalUHD = 0\n[Controls]\nUseMouse = 1\n")
     (profile / "autoexec.cfg").write_text(
-        'r_vsync 0\nr_maxfps -2\nr_showfps 0\nbind PgUp norepeat "setvar ITjump -1"\n'
+        'r_vsync 0\nr_maxfps -2\nr_showfps 0\nbind U norepeat "setvar ITmode -1"\n'
+        'bind PgUp norepeat "setvar ITjump -1"\n'
         'bind PgDn norepeat "setvar ITjump -2"\n' + ("cl_autosave 0\n" if hidden else "cl_maxautosaves 2\n"))
     return cmd, env
 
@@ -303,11 +320,12 @@ def run(session, engine, data, start, seconds, hidden=False, menu=False, rendere
     return proc
 
 
-def check(engine, data, menu, god=False):
+def check(engine, data, menu, god=False, renderer=3):
     """Use the same module. Hidden runs never take over the active tour."""
     with tempfile.TemporaryDirectory(prefix="fury-test-") as name:
         session = Path(name)
-        proc = run(session, engine, data, 1, 6 if menu else 1, True, menu, god=god, check_hub=not menu)
+        proc = run(session, engine, data, 1, 6 if menu else 1, True, menu,
+                   renderer=renderer, god=god, check_hub=not menu)
         try:
             deadline = time.monotonic() + 100
             while time.monotonic() < deadline:
@@ -316,6 +334,8 @@ def check(engine, data, menu, god=False):
                     raise SystemExit(log[-1500:])
                 if "Tour QA stale wall origins" in log:
                     raise SystemExit("Incorrect wall coordinates on level entry\n" + log[-900:])
+                if "Tour in pausa - ripristina" in log:
+                    raise SystemExit("Renderer changed during the tour\n" + log[-900:])
                 if "no input focus" not in log:
                     time.sleep(0.2)
                     continue
@@ -335,6 +355,10 @@ def check(engine, data, menu, god=False):
                         raise SystemExit(f"Unexpected tour sequence {steps}")
                     if god and log.count("God mode attiva") != len(MAPS):
                         raise SystemExit("God mode did not persist across all 44 levels")
+                    expected = "Polymer" if renderer == 4 else "Polymost"
+                    if log.count(f"Renderer attivo - {expected}") != log.count("Entering: "):
+                        raise SystemExit(f"Missing in-game confirmation of {expected}")
+                    print(f"PASS {expected} on every level entry")
                     if log.count("Tour QA wall origins OK") != len(MAPS):
                         raise SystemExit("Missing wall origin checks on one or more maps")
                     print("PASS wall coordinates on all 44 maps")
@@ -392,14 +416,15 @@ def main():
         missing = set(MAPS + ["ashock.def"]) - set(grp.namelist())
         if missing:
             parser.error(f"Missing campaign data including {sorted(missing)[0]}")
+    renderer = 4 if args.renderer == "polymer" else 3
     if args.check:
-        check(engine, data, True, args.god)
-        check(engine, data, False, args.god)
+        check(engine, data, True, args.god, renderer)
+        check(engine, data, False, args.god, renderer)
         return
     RUNS.mkdir(parents=True, exist_ok=True)
     session = Path(tempfile.mkdtemp(prefix="play-", dir=RUNS))
     proc = run(session, engine, data, args.start, args.seconds,
-               renderer=4 if args.renderer == "polymer" else 3, god=args.god)
+               renderer=renderer, god=args.god)
     print(session, flush=True)
     for _ in range(120):
         if proc.poll() is not None:

@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-24.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-24, 2026-12-25.
 
 // blah
 
@@ -1658,6 +1658,8 @@ void                polymer_drawmaskwall(int32_t damaskwallcnt)
     buildgl_setDisabled(GL_CULL_FACE);
 }
 
+static bool polymer_drawvoxel(tspriteptr_t tspr, voxmodel_t *m, int voxid);
+
 void                polymer_drawsprite(int32_t snum)
 {
     int32_t         cs;
@@ -1682,25 +1684,37 @@ void                polymer_drawsprite(int32_t snum)
     int const spritenum = tspr->owner;
     Bassert(spritenum < MAXSPRITES+MAXUNIQHUDID);
 
-    tileUpdatePicnum(&tspr->picnum, (unsigned)spritenum < MAXSPRITES ? spritenum+32768 : 0);
+    bool const slab = tsprflags & TSPR_FLAGS_SLAB;
+    if (!slab)
+        tileUpdatePicnum(&tspr->picnum, (unsigned)spritenum < MAXSPRITES ? spritenum+32768 : 0);
 
     sec = (usectorptr_t)&sector[tspr->sectnum];
     calc_and_apply_fog(fogshade(tspr->shade, tspr->pal), sec->visibility, get_floor_fogpal((usectorptr_t)&sector[tspr->sectnum]));
     handle_blend(!!(tspr->cstat & CSTAT_SPRITE_TRANSLUCENT), tspr->blend, !!(tspr->cstat & CSTAT_SPRITE_TRANSLUCENT_INVERT));
 
-    int32_t pTile = Ptile2tile(tspr->picnum,tspr->pal);
-
-    if (usemodels && tile2model[pTile].modelid >= 0 &&
-        tile2model[pTile].framenum >= 0 &&
-        !(spriteext[spritenum].flags & SPREXT_NOTMD) &&
-        models[tile2model[pTile].modelid]->mdnum != 1)
+    if (!(spriteext[spritenum].flags & SPREXT_NOTMD))
     {
-        buildgl_setEnabled(GL_CULL_FACE);
-        SWITCH_CULL_DIRECTION;
-        polymer_drawmdsprite(tspr);
-        SWITCH_CULL_DIRECTION;
-        buildgl_setDisabled(GL_CULL_FACE);
-        return;
+        auto const &mapping = tile2model[Ptile2tile(tspr->picnum, tspr->pal)];
+        auto const model = !slab && usemodels && mapping.modelid >= 0 && mapping.framenum >= 0
+                             ? models[mapping.modelid] : nullptr;
+        if (model && model->mdnum != 1)
+        {
+            buildgl_setEnabled(GL_CULL_FACE);
+            SWITCH_CULL_DIRECTION;
+            polymer_drawmdsprite(tspr);
+            SWITCH_CULL_DIRECTION;
+            buildgl_setDisabled(GL_CULL_FACE);
+            return;
+        }
+
+        if ((unsigned)spritenum < MAXSPRITES && !(tspr->cstat & CSTAT_SPRITE_ALIGNMENT_FLOOR))
+        {
+            int const id = slab ? tspr->picnum : tiletovox[tspr->picnum];
+            auto const voxel = model ? (voxmodel_t *)model :
+                (slab || usevoxels) && (unsigned)id < MAXVOXELS ? voxmodels[id] : nullptr;
+            if (voxel && polymer_drawvoxel(tspr, voxel, model ? -1 : id))
+                return;
+        }
     }
 
     cs = tspr->cstat;
@@ -5077,23 +5091,218 @@ static void         polymer_drawskybox(int16_t tilenum, char palnum, int8_t shad
 }
 
 // MDSPRITES
+static void polymer_setuppalette(uint8_t pal);
+
+// Voxel and MD3 geometry both use model-space vertices. Keep the same transform
+// for the camera, projected shadows and the light uniforms in bindmaterial.
+static void polymer_applymodelmatrix()
+{
+    glGetFloatv(GL_MODELVIEW_MATRIX, spritemodelview);
+    glPopMatrix();
+    glPushMatrix();
+    glMultMatrixf(spritemodelview);
+
+    float mat[4][4];
+    double det;
+    memcpy(mat, spritemodelview, sizeof(mat));
+    INVERT_4X4(mdspritespace, det, mat);
+}
+
+static int polymer_modellights(int16_t *lights, const float *center, float radius)
+{
+    if (!lightcount || (depth && !mirrors[depth-1].plane))
+        return 0;
+
+    float pos[3];
+    polymer_transformpoint(center, pos, spritemodelview);
+    int count = 0;
+    for (int priority = 0; priority < pr_maxlightpriority && count < PR_MAXPLANELIGHTS; ++priority)
+    {
+        for (int i = 0, active = 0; i < PR_MAXLIGHTS && active < lightcount; ++i)
+        {
+            auto const &light = prlights[i];
+            if (!light.flags.active)
+                continue;
+            ++active;
+            if (light.priority != priority)
+                continue;
+
+            // Both the center and the range are in unscaled Polymer world units.
+            float const dx = light.y - pos[0], dy = -light.z * (1.f/16.f) - pos[1], dz = -light.x - pos[2];
+            float const reach = radius + light.range;
+            if (dx*dx + dy*dy + dz*dz <= reach*reach)
+            {
+                lights[count++] = i;
+                if (count == PR_MAXPLANELIGHTS)
+                    break;
+            }
+        }
+    }
+    return count;
+}
+
+// Cached meshes contain four independent XYZUV vertices per clockwise quad.
+// Derive flat normals once, only when a light reaches this model. This keeps
+// the stored mesh format and the vertex layout shared with Polymost intact.
+static void polymer_bindvoxelnormals(voxmodel_t *m)
+{
+    if (!m->vbonormals)
+    {
+        std::vector<vec3f_t> normals(m->qcnt * 4);
+        for (int q = 0; q < m->qcnt; ++q)
+        {
+            auto const v = m->vertex + q * 4 * 5;
+            vec3f_t const a = { v[15]-v[0], v[16]-v[1], v[17]-v[2] };
+            vec3f_t const b = { v[5]-v[0], v[6]-v[1], v[7]-v[2] };
+            vec3f_t n;
+            buildgl_crossproduct(&a.x, &b.x, &n.x);
+            buildgl_normalize(&n.x);
+            for (int k = 0; k < 4; ++k)
+                normals[q*4+k] = n;
+        }
+        glGenBuffers(1, &m->vbonormals);
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, m->vbonormals);
+        glBufferData(GL_ARRAY_BUFFER, normals.size() * sizeof(vec3f_t), normals.data(), GL_STATIC_DRAW);
+    }
+    else
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, m->vbonormals);
+
+    glEnableClientState(GL_NORMAL_ARRAY);
+    glNormalPointer(GL_FLOAT, sizeof(vec3f_t), nullptr);
+}
+
+static bool polymer_drawvoxel(tspriteptr_t tspr, voxmodel_t *m, int voxid)
+{
+    if (!m || !m->vbo || !m->vboindex || m->qcnt <= 0 || !m->scale || !m->bscale)
+        return false;
+
+    auto const &ext = spriteext[tspr->owner];
+    auto const align = sprite[tspr->owner].cstat & CSTAT_SPRITE_ALIGNMENT;
+    bool const xflip = tspr->cstat & CSTAT_SPRITE_XFLIP;
+    bool const yflip = tspr->cstat & CSTAT_SPRITE_YFLIP;
+    bool const shadow = tspr->clipdist & TSPR_FLAGS_MDHACK;
+    float const xy = tspr->xrepeat * m->bscale * (align == CSTAT_SPRITE_ALIGNMENT_WALL ? .25f : .20f);
+    float const z = tspr->yrepeat * m->bscale * .25f;
+    if (!xy || !z)
+        return false;
+
+    _prmaterial material;
+    polymer_getscratchmaterial(&material);
+    material.mdspritespace = GL_TRUE;
+    auto color = material.diffusemodulation;
+    if (m->is8bit && polymer_useartmapping() && !(globalflags & GLOBAL_NO_GL_TILESHADES))
+    {
+        uint8_t const pal = palookup[tspr->pal] ? tspr->pal : 0;
+        polymer_setuppalette(pal);
+        material.artmap = voxbindtexture(m, pal, true);
+        material.basepalmap = prbasepalmaps[curbasepal];
+        material.lookupmap = prlookups[pal];
+        material.shadeoffset = tspr->shade + m->shadeoff;
+        material.visibility = (uint8_t)(sector[tspr->sectnum].visibility + 16);
+    }
+    else
+    {
+        material.diffusemap = voxbindtexture(m, tspr->pal, false);
+        float const shade = clamp(tspr->shade * shadescale + m->shadeoff, 0.f, float(numshades));
+        color[0] = color[1] = color[2] = GLubyte(255.f * (1.f - shade / numshades));
+        if (!(hictinting[tspr->pal].f & HICTINT_PRECOMPUTED) && !(m->flags & 1))
+            hictinting_apply_ub(color, tspr->pal);
+        if (have_basepal_tint())
+            hictinting_apply_ub(color, MAXPALOOKUPS-1);
+    }
+    if (!material.artmap && !material.diffusemap)
+        return false;
+    globaltinting_apply_ub(color);
+    if (!shadow && !(voxid >= 0 && (voxflags[voxid] & VF_NOTRANS)))
+    {
+        bool const reverse = tspr->cstat & CSTAT_SPRITE_TRANSLUCENT_INVERT;
+        float const alpha = (tspr->cstat & CSTAT_SPRITE_TRANSLUCENT) ? glblend[tspr->blend].def[reverse].alpha : 1.f;
+        color[3] = GLubyte(255.f * alpha * (1.f - ext.alpha));
+    }
+    else
+        handle_blend(0, 0, 0);
+    if (searchit == 2)
+    {
+        color[0] = 3;
+        color[1] = tspr->owner & 255;
+        color[2] = tspr->owner >> 8;
+        color[3] = 255;
+    }
+
+    // Match polymost_voxdraw's offsets, including the legacy slab origin.
+    float pivotZ = m->piv.z;
+    if (!(tspr->cstat & CSTAT_SPRITE_YCENTER))
+        pivotZ += m->siz.z * .5f;
+    else if (tspr->clipdist & TSPR_FLAGS_SLAB)
+        pivotZ = m->siz.z * .5f;
+    if (yflip)
+        pivotZ = m->siz.z - pivotZ;
+
+    float const yoff = tspr->yoffset * z * (yflip && align != CSTAT_SPRITE_ALIGNMENT_FACING ? -1.f : 1.f);
+    float const angleUnit = 360.f / 2048.f;
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    glTranslatef(tspr->y + ext.mdposition_offset.y, -(tspr->z + ext.mdposition_offset.z - shadow) * (1.f/16.f) + yoff,
+                 -(tspr->x + ext.mdposition_offset.x));
+    glRotatef(-tspr->ang * angleUnit, 0.f, 1.f, 0.f);
+    glTranslatef(tspr->xoffset * xy * (xflip ? -1.f : 1.f), 0.f, 0.f);
+    glRotatef(-ext.mdangoff * angleUnit, 0.f, 1.f, 0.f);
+    // Voxel XYZ at angle zero maps to Build -Y, +X, +Z (down).
+    glRotatef(90.f, 1.f, 0.f, 0.f);
+    glScalef((xflip ? xy : -xy) * m->scale, -xy * m->scale, (yflip ? -z : z) * m->scale);
+    glTranslatef(-m->piv.x, -m->piv.y, -pivotZ - m->zadd * 64.f);
+    polymer_applymodelmatrix();
+
+    float const center[] = { m->siz.x * .5f, m->siz.y * .5f, m->siz.z * .5f };
+    float const radius = fabsf(m->scale) * sqrtf(xy*xy * (center[0]*center[0] + center[1]*center[1]) + z*z * center[2]*center[2]);
+    int16_t lights[PR_MAXPLANELIGHTS];
+    int const count = polymer_modellights(lights, center, radius);
+
+    buildgl_setEnabled(GL_CULL_FACE);
+    if (xflip == yflip)
+        SWITCH_CULL_DIRECTION;
+    if (count)
+        polymer_bindvoxelnormals(m);
+    buildgl_bindBuffer(GL_ARRAY_BUFFER, m->vbo);
+    glVertexPointer(3, GL_FLOAT, 5*sizeof(float), nullptr);
+    glTexCoordPointer(2, GL_FLOAT, 5*sizeof(float), (GLvoid *)(3*sizeof(float)));
+    buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->vboindex);
+    curlight = 0;
+    do
+    {
+        int const bits = polymer_bindmaterial(&material, lights, count);
+        if (bits & (1 << PR_BIT_DIFFUSE_MAP))
+            buildgl_bindSamplerObject(0, PTH_INDEXED);
+        glDrawElements(GL_TRIANGLES, m->qcnt*6, GL_UNSIGNED_INT, nullptr);
+        polymer_unbindmaterial(bits);
+    } while (++curlight < count && curlight < pr_maxlightpasses);
+    buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
+    if (count)
+        glDisableClientState(GL_NORMAL_ARRAY);
+    if (xflip == yflip)
+        SWITCH_CULL_DIRECTION;
+    buildgl_setDisabled(GL_CULL_FACE);
+    glPopMatrix();
+    return true;
+}
+
 void polymer_drawmdsprite(tspriteptr_t tspr)
 {
     md3model_t*     m;
     mdskinmap_t*    sk;
     md3surf_t       *s;
     char            targetpal, usinghighpal, foundpalskin;
-    float           spos2[3], spos[3], tspos[3], lpos[3], tlpos[3], vec[3], mat[4][4];
+    float           spos2[3], spos[3];
     float           ang;
     float           scale;
-    double          det;
-    int32_t         surfi, i, j;
+    int32_t         surfi;
     GLubyte*        color;
     int32_t         materialbits;
-    float           sradius, lradius;
+    float           sradius;
     int16_t         modellights[PR_MAXPLANELIGHTS];
     char            modellightcount;
-    uint8_t         curpriority;
 
     uint8_t lpal = (tspr->owner >= MAXSPRITES) ? tspr->pal : sprite[tspr->owner].pal;
 
@@ -5218,15 +5427,7 @@ void polymer_drawmdsprite(tspriteptr_t tspr)
         glTranslatef(offsets[0], offsets[1], offsets[2]);
     }
 
-    glGetFloatv(GL_MODELVIEW_MATRIX, spritemodelview);
-
-    glPopMatrix();
-    glPushMatrix();
-    glMultMatrixf(spritemodelview);
-
-    // invert this matrix to get the polymer -> mdsprite space
-    memcpy(mat, spritemodelview, sizeof(float) * 16);
-    INVERT_4X4(mdspritespace, det, mat);
+    polymer_applymodelmatrix();
 
     // debug code for drawing the model bounding sphere
 //     glDisable(GL_TEXTURE_2D);
@@ -5307,7 +5508,6 @@ void polymer_drawmdsprite(tspriteptr_t tspr)
     mdspritematerial.mdspritespace = GL_TRUE;
 
     modellightcount = 0;
-    curpriority = 0;
 
     // light culling
     if (lightcount && (!depth || mirrors[depth-1].plane))
@@ -5316,7 +5516,6 @@ void polymer_drawmdsprite(tspriteptr_t tspr)
                   (m->head.frames[m->nframe].r * m->interpol);
 
         sradius *= max(scale * tspr->xrepeat, scale * tspr->yrepeat);
-        sradius /= 1000.0f;
 
         spos[0] = (m->head.frames[m->cframe].cen.x * (1 - m->interpol)) +
                   (m->head.frames[m->nframe].cen.x * m->interpol);
@@ -5325,47 +5524,7 @@ void polymer_drawmdsprite(tspriteptr_t tspr)
         spos[2] = (m->head.frames[m->cframe].cen.z * (1 - m->interpol)) +
                   (m->head.frames[m->nframe].cen.z * m->interpol);
 
-        polymer_transformpoint(spos, tspos, spritemodelview);
-        polymer_transformpoint(tspos, spos, rootmodelviewmatrix);
-
-        while (curpriority < pr_maxlightpriority)
-        {
-            i = j = 0;
-            while (j < lightcount && modellightcount < PR_MAXPLANELIGHTS)
-            {
-                while (!prlights[i].flags.active)
-                    i++;
-
-                if (prlights[i].priority != curpriority)
-                {
-                    i++;
-                    j++;
-                    continue;
-                }
-
-                lradius = prlights[i].range / 1000.0f;
-
-                lpos[0] = (float)prlights[i].y;
-                lpos[1] = -(float)prlights[i].z * (1.f/16.f);
-                lpos[2] = -(float)prlights[i].x;
-
-                polymer_transformpoint(lpos, tlpos, rootmodelviewmatrix);
-
-                vec[0] = tlpos[0] - spos[0];
-                vec[0] *= vec[0];
-                vec[1] = tlpos[1] - spos[1];
-                vec[1] *= vec[1];
-                vec[2] = tlpos[2] - spos[2];
-                vec[2] *= vec[2];
-
-                if ((vec[0] + vec[1] + vec[2]) <= ((sradius+lradius) * (sradius+lradius)))
-                    modellights[modellightcount++] = i;
-
-                i++;
-                j++;
-            }
-            curpriority++;
-        }
+        modellightcount = polymer_modellights(modellights, spos, sradius);
     }
 
     for (surfi=0;surfi<m->head.numsurfs;surfi++)
@@ -5609,6 +5768,11 @@ static void         polymer_setupartmap(int16_t tilenum, char pal, int32_t meth)
         Xfree(tempbuffer);
     }
 
+    polymer_setuppalette(pal);
+}
+
+static void polymer_setuppalette(uint8_t pal)
+{
     if (!prbasepalmaps[curbasepal]) {
         glGenTextures(1, &prbasepalmaps[curbasepal]);
         buildgl_bindTexture(GL_TEXTURE_2D, prbasepalmaps[curbasepal]);

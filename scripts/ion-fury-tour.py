@@ -302,7 +302,7 @@ def command(engine, data, session, start, seconds, hidden=False, menu=False, ren
         f"[Screen Setup]\nScreenMode = 0\nScreenBPP = 32\nScreenWidth = {width}\nScreenHeight = {height}\n"
         f"MetalRenderer = {renderer}\nMetalUHD = 0\n[Controls]\nUseMouse = 1\n")
     (profile / "autoexec.cfg").write_text(
-        'r_vsync 0\nr_maxfps -2\nr_showfps 0\nbind U norepeat "setvar ITmode -1"\n'
+        'r_vsync 0\nr_maxfps -2\nr_showfps 0\nr_voxels 1\nr_voxels\nbind U norepeat "setvar ITmode -1"\n'
         'bind PgUp norepeat "setvar ITjump -1"\n'
         'bind PgDn norepeat "setvar ITjump -2"\n' + ("cl_autosave 0\n" if hidden else "cl_maxautosaves 2\n"))
     return cmd, env
@@ -359,6 +359,10 @@ def check(engine, data, menu, god=False, renderer=3):
                     if log.count(f"Renderer attivo - {expected}") != log.count("Entering: "):
                         raise SystemExit(f"Missing in-game confirmation of {expected}")
                     print(f"PASS {expected} on every level entry")
+                    meshes = re.search(r"Generated 3D meshes for ([1-9]\d*) voxels", log)
+                    if not meshes or "'r_voxels' is '1'" not in log or "Could not build voxel mesh" in log:
+                        raise SystemExit("Voxel replacements are missing or disabled")
+                    print(f"PASS {meshes[1]} voxel meshes with replacements enabled")
                     if log.count("Tour QA wall origins OK") != len(MAPS):
                         raise SystemExit("Missing wall origin checks on one or more maps")
                     print("PASS wall coordinates on all 44 maps")

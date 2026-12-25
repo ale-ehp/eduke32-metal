@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-24.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-24, 2026-12-25.
 
 // "Build Engine & Tools" Copyright (c) 1993-1997 Ken Silverman
 // Ken Silverman's official web site: "http://www.advsys.net/ken"
@@ -11994,7 +11994,7 @@ static void videoAllocateBuffers(void)
 }
 
 #ifdef USE_OPENGL
-static void PolymostProcessVoxels(void)
+static void videoProcessVoxels(void)
 {
 # ifdef USE_GLEXT
     for (bssize_t i = 0; i < MAXVOXELS; i++)
@@ -12007,7 +12007,7 @@ static void PolymostProcessVoxels(void)
     {
         for (bssize_t i = 0; i < nextmodelid; i++)
         {
-            if (models[i]->mdnum == 1)
+            if (models[i] && models[i]->mdnum == 1)
                 voxvboalloc((voxmodel_t*)models[i]);
         }
     }
@@ -12027,6 +12027,12 @@ static void PolymostProcessVoxels(void)
         if (voxfilenames[i])
         {
             voxmodels[i] = voxload(voxfilenames[i]);
+            if (!voxmodels[i])
+            {
+                LOG_F(WARNING, "Could not build voxel mesh for %s", voxfilenames[i]);
+                DO_FREE_AND_NULL(voxfilenames[i]);
+                continue;
+            }
             voxmodels[i]->scale = voxscale[i]*(1.f/65536.f);
 # ifdef USE_GLEXT
             voxvboalloc(voxmodels[i]);
@@ -12038,7 +12044,7 @@ static void PolymostProcessVoxels(void)
     LOG_F(INFO, "Generated 3D meshes for %d voxels in %.2f ms.", cnt, timerGetFractionalTicks() - time);
 }
 
-static void PolymostFreeVBOs(void)
+static void videoFreeVoxelVBOs(void)
 {
 # ifdef USE_GLEXT
     for (bssize_t i = 0; i < MAXVOXELS; i++)
@@ -12051,7 +12057,7 @@ static void PolymostFreeVBOs(void)
     {
         for (bssize_t i = 0; i < nextmodelid; i++)
         {
-            if (models[i]->mdnum == 1)
+            if (models[i] && models[i]->mdnum == 1)
                 voxvbofree((voxmodel_t*)models[i]);
         }
     }
@@ -12089,7 +12095,7 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
 
     g_lastpalettesum = 0;
 #ifdef USE_OPENGL
-    PolymostFreeVBOs();
+    videoFreeVoxelVBOs();
 #endif
     if (videoSetMode(daupscaledxdim,daupscaledydim,dabpp,davidoption) < 0) return -1;
 
@@ -12168,8 +12174,7 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
         polymost_glreset();
         polymost_glinit();
 
-        if (videoGetRenderMode() == REND_POLYMOST)
-            PolymostProcessVoxels();
+        videoProcessVoxels();
     }
 # ifdef POLYMER
     if (videoGetRenderMode() == REND_POLYMER)

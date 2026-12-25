@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-25.
+
 //------------------------------------- MD2/MD3 LIBRARY BEGINS -------------------------------------
 
 #ifdef USE_OPENGL
@@ -177,6 +179,21 @@ static void nullskintexids(GLuint texid)
     }
 }
 
+static void clearvoxelskin(voxmodel_t *v)
+{
+    for (int j=0; j<MAXPALOOKUPS; j++)
+        if (v->texid[j])
+        {
+            glDeleteTextures(1, &v->texid[j]);
+            v->texid[j] = 0;
+        }
+    if (v->texid8bit)
+    {
+        glDeleteTextures(1, &v->texid8bit);
+        v->texid8bit = 0;
+    }
+}
+
 void clearskins(int32_t type)
 {
     int32_t i, j;
@@ -187,14 +204,7 @@ void clearskins(int32_t type)
 
         if (m->mdnum == 1)
         {
-            voxmodel_t *v = (voxmodel_t *)m;
-
-            for (j=0; j<MAXPALOOKUPS; j++)
-                if (v->texid[j])
-                {
-                    glDeleteTextures(1, &v->texid[j]);
-                    v->texid[j] = 0;
-                }
+            clearvoxelskin((voxmodel_t *)m);
         }
         else if ((m->mdnum == 2 || m->mdnum == 3) && type == INVALIDATE_ALL)
         {
@@ -231,17 +241,7 @@ void clearskins(int32_t type)
         voxmodel_t *v = voxmodels[i];
         if (!v) continue;
 
-        for (j=0; j<MAXPALOOKUPS; j++)
-            if (v->texid[j])
-            {
-                glDeleteTextures(1, &v->texid[j]);
-                v->texid[j] = 0;
-            }
-        if (v->texid8bit)
-        {
-            glDeleteTextures(1, &v->texid8bit);
-            v->texid8bit = 0;
-        }
+        clearvoxelskin(v);
     }
 }
 

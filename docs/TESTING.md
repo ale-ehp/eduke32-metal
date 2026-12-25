@@ -41,15 +41,17 @@ All 407 runs returned to the starting image byte for byte. The number of runs wi
 
 ### Exact return frames
 
-After running `./build-metal.sh` for both games, use `python3 -B scripts/qa-metal-returns.py /path/to/data`. The eight cases cover the seven previous camera-return differences and a fourth Shadow Warrior level for the [status-bar border regression](https://github.com/ale-ehp/eduke32-metal/issues/31). Use the following local data directories.
+After running `./build-metal.sh` for both games, use `python3 -B scripts/qa-metal-returns.py /path/to/data`. The 14 cases cover repeatable rendering, the [Shadow Warrior status-bar border](https://github.com/ale-ehp/eduke32-metal/issues/31) and [Polymer voxels](https://github.com/ale-ehp/eduke32-metal/issues/39). Use the following local data directories.
 
 | Directory | Files | Profiles |
 | --- | --- | --- |
-| `sw/` | `SW.GRP` and `SW.RTS` from Shadow Warrior shareware | Polymost ANGLE in levels 1–4 |
+| `sw/` | `SW.GRP` and `SW.RTS` from Shadow Warrior shareware | Polymost ANGLE and Polymer in levels 1–4 |
 | `atomic/` | `duke3d.grp`, `PLATOON.GRP`, `PLATOON.GAM` | Polymer in Platoon E1L2 |
-| `fury/` | `fury.grp` and `fury.grpinfo` with Aftershock | Native Polymost filters 0 and 5, plus Polymer in Not From These Parts |
+| `fury/` | `fury.grp` and `fury.grpinfo` with Aftershock | Native Polymost filters 0 and 5, plus Polymer in Not From These Parts and The Washington Institute |
 
-The runner compiles camera and readback probes in a temporary directory, linking the existing renderer objects. Each case uses a fresh hidden profile and captures four 3840 × 2160 images offscreen. The first three camera poses and their images must be distinct. The fourth pose must match the first and all 33,177,600 bytes must agree, including alpha. The runner prints a digest for each successful return and removes its temporary files.
+The runner compiles camera and readback probes in a temporary directory, linking the existing renderer objects. Each case uses a fresh hidden profile and captures four 3840 × 2160 images offscreen. Each test requires three distinct images. The camera visits three positions except during the voxel toggle check. The fourth pose must match the first and all 33,177,600 bytes must agree, including alpha. The runner prints a digest for each successful return and removes its temporary files.
+
+In The Washington Institute, the camera faces two medkits. The runner captures them with voxels enabled and disabled at the same position, switches voxels back on, looks at a fire hydrant and returns to the medkits. It checks mesh generation, a visible difference in the medkits and exact restoration with texture filters 0 and 5.
 
 Shadow Warrior draws the tiled strips on both sides of the status bar before the 3D view. A full-screen clear can erase both strips and still produce identical return frames. At 4K the runner samples a row inside each 480-pixel strip and rejects a uniform color on either side. For a manual check, look for the tiles at both bottom corners with the default status bar.
 
@@ -79,7 +81,7 @@ python3 -B scripts/ion-fury-tour.py --jump 11
 
 The visible tour runs in a 1600 × 900 window with music disabled. It starts with native Polymost. Use `--renderer polymer --start 11` to investigate The Washington Institute. The default `--seconds 20` counts 600 simulation ticks in single player. Esc pauses the tour throughout the menu. Page Up and Page Down go back and forward. A direct jump waits until gameplay resumes. The 28 campaign maps precede the 16 Aftershock maps, including Finito at slot 44. After the last interval the game remains open.
 
-The tour shows the active renderer on each map. Press U during play to display it again. In the temporary tour profile this key no longer cycles video modes. Switching to a different renderer in the menu suspends the timer and jumps until you restore the selected mode.
+The tour enables voxel replacements and shows the active renderer on each map. Press U during play to display it again. In the temporary tour profile this key no longer cycles video modes. Switching to a different renderer in the menu suspends the timer and jumps until you restore the selected mode.
 
 Use `--start 9 --renderer polymost --god` to start at D.C. Meltdown with god mode. The tour enables it on each level entry and displays a confirmation when the game reports it active. Omit `--god` for normal damage.
 
@@ -87,7 +89,7 @@ If you walk back into an earlier sector, you can play there for the rest of the 
 
 Tour jumps clear the previous map's wall origins and sector flags. Ion Fury then initializes the new map or restores its saved state on a return visit. Start a fresh tour to use this fix. Older tour saves can already contain coordinates from another map.
 
-Add `--check` to the launch command for a hidden, silent test of the menu pause, an accelerated tour and a direct jump. On first entry to each of the 44 maps, the test compares every cached wall origin with the loaded wall coordinates before moving sectors activate. It also simulates the exit from Nukage Nightmare to D.C. Meltdown and checks that you can move there and in The Washington Institute. It verifies the requested renderer on every entry. Include `--renderer polymer` to test Polymer. With `--god` it checks the confirmation on all 44 maps. The test removes its own profiles and leaves the visible session alone.
+Add `--check` to the launch command for a hidden, silent test of the menu pause, an accelerated tour and a direct jump. On first entry to each of the 44 maps, the test compares every cached wall origin with the loaded wall coordinates before moving sectors activate. It also simulates the exit from Nukage Nightmare to D.C. Meltdown and checks that you can move there and in The Washington Institute. It verifies voxel mesh generation at startup and the requested renderer on every entry. Include `--renderer polymer` to test Polymer. With `--god` it checks the confirmation on all 44 maps. The test removes its own profiles and leaves the visible session alone.
 
 ## 0.1.20 Beta
 

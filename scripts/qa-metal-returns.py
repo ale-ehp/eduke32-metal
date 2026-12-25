@@ -62,6 +62,20 @@ DUKE_CAMERA = r'''
             CAMERA(q16horiz) = fix16_from_int(100);
             renderSetRollAngle(0);
         };
+        bool const voxelView = FURY && Bgetenv("EDUKE32_METAL_QA_VOXEL_VIEW");
+        auto const setVoxelCamera = [&]() {
+            // Same pair of medkits, first with and then without replacement
+            // meshes. Look at the hydrant before returning to the first view.
+            bool const hydrant = qaView == 2;
+            usevoxels = qaView != 1;
+            CAMERA(pos) = hydrant ? vec3_t{75896, -89402, 8384} : vec3_t{49541, -63788, 81636};
+            CAMERA(sect) = hydrant ? 1623 : 674;
+            if (CAMERA(sect) >= numsectors || inside(CAMERA(pos).x, CAMERA(pos).y, CAMERA(sect)) != 1) abort();
+            CAMERA(q16ang) = fix16_from_int(hydrant ? 736 : 1312);
+            CAMERA(q16horiz) = fix16_from_int(hydrant ? 95 : 50);
+            renderSetRollAngle(0);
+        };
+        if (voxelView) setVoxelCamera();
         if (fixedTownView) fixedCamera();
         if (portalView) setPortalCamera();
 '''
@@ -69,6 +83,7 @@ DUKE_CAMERA = r'''
 DUKE_FINAL = r'''
         if (fixedTownView) fixedCamera();
         else if (portalView) setPortalCamera();
+        else if (voxelView) setVoxelCamera();
         else if (auto order = Bgetenv("EDUKE32_METAL_QA_MIRROR_ORDER")) {
             // E2L7. Start at either mirror and visit the other one before
             // a third pose. The two launches must agree on all three.
@@ -260,22 +275,27 @@ def check_portal(samples):
         raise RuntimeError("Polymer lost the street at the Washington Institute portal")
 
 
-def verify(directory, renderer, expected, texture_filter):
+def verify(directory, renderer, expected, texture_filter, voxel_view=False):
     log = (directory / "boot.log").read_text(errors="replace")
     marker = "Metal room offscreen" if renderer == "native" else "EDuke32 QA EGL pbuffer 3840x2160"
     required = [marker, "no input focus", expected]
-    if renderer != "sw":
+    if renderer not in ("sw", "sw-polymer"):
         required += ["Audio output disabled for this session.", "'r_vsync' is '0'", "'r_maxfps' is '-2'",
                      f"'r_texfilter' is '{texture_filter}'"]
     if any(key not in log for key in required) or any(
             key in log for key in ("ERROR|", "ANGLE GLES validation:", "fullscreen=1", "Metal room presented")):
         raise RuntimeError(f"Incorrect scene, backend or display settings for {expected}\n{log[-1000:]}")
-    mode = "4" if renderer == "polymer" else "3"
+    mode = "4" if renderer in ("polymer", "sw-polymer") else "3"
     cameras = re.findall(r"QA cam (\d+) ([-\d ]+) mode (\d+)", log)
     if [(i, m) for i, _, m in cameras] != [(str(i), mode) for i in range(4)]:
         raise RuntimeError("Missing or unexpected camera samples")
     poses = [pose for _, pose, _ in cameras]
-    if poses[0] != poses[3] or len(set(poses)) != 3:
+    if voxel_view:
+        if poses[0] != poses[1] or poses[0] != poses[3] or poses[0] == poses[2]:
+            raise RuntimeError("Incorrect voxel on/off camera sequence")
+        if not re.search(r"Generated 3D meshes for [1-9]\d* voxels", log):
+            raise RuntimeError("No voxel meshes were generated")
+    elif poses[0] != poses[3] or len(set(poses)) != 3:
         raise RuntimeError("The camera did not visit three views and return to the start")
     paths = [directory / f"capture.{i:02d}.raw" for i in range(4)]
     if not all(p.stat().st_size == SIZE for p in paths):
@@ -287,11 +307,19 @@ def verify(directory, renderer, expected, texture_filter):
     samples = []
     for path in paths[:3]:
         frame = first if path == paths[0] else path.read_bytes()
-        if renderer == "sw":
+        if renderer in ("sw", "sw-polymer"):
             check_sw_border(frame)
-        if expected == "Using level: '/maps/z3a1.map'":
+        if not voxel_view and expected == "Using level: '/maps/z3a1.map'":
             samples.append(b"".join(frame[channel::4*127] for channel in range(3)))
         digests.append(hashlib.sha256(frame).hexdigest())
+    if voxel_view:
+        # Test the medkits themselves, excluding the weapon, quotes and HUD.
+        second = paths[1].read_bytes()
+        changed = sum(first[i:i+3] != second[i:i+3]
+                      for y in range(800, 1320, 4)
+                      for i in range((3840*y+760)*4, (3840*y+2070)*4, 16))
+        if changed < 500:
+            raise RuntimeError("Disabling voxel replacements did not change the medkits")
     if samples:
         check_portal(samples)
     if len(set(digests)) != 3:
@@ -307,6 +335,7 @@ def capture(probe, data, renderer, level, texture_filter, mirror_order=None):
                    EDUKE32_METAL_QA_COMPARE="1", EDUKE32_METAL_QA_OFFSCREEN="1", EDUKE32_AUDIO_DISABLED="1",
                    SDL_MAC_BACKGROUND_APP="1", SDL_AUDIODRIVER="dummy")
         args = [str(probe), "-usecwd"]
+        voxel_view = level == "voxels"
         if mirror_order:
             env["EDUKE32_METAL_QA_MIRROR_ORDER"] = mirror_order
         cfg = configparser.ConfigParser()
@@ -314,9 +343,11 @@ def capture(probe, data, renderer, level, texture_filter, mirror_order=None):
         cfg.read(ROOT / "scripts/qa-default.cfg")
         screen = cfg["Screen Setup"]
         screen.update({"ScreenMode": "0", "ScreenWidth": "3840", "ScreenHeight": "2160"})
-        if renderer == "sw":
+        if renderer in ("sw", "sw-polymer"):
             name = "voidsw.cfg"
-            screen["Polymer"] = "0"
+            screen["Polymer"] = "1" if renderer == "sw-polymer" else "0"
+            if renderer == "sw-polymer":
+                args.append("-polymer")
             cfg["Setup"] = {"ForceSetup": "0"}
             cfg["Sound Setup"] = {"MusicToggle": "0", "FXToggle": "0"}
             env["SWGRP"] = "SW.GRP"
@@ -344,6 +375,9 @@ def capture(probe, data, renderer, level, texture_filter, mirror_order=None):
                 if level == "aftershock":
                     env["EDUKE32_METAL_QA_TOWN_VIEW"] = "1"
                     level = "maps/dlc/10_town_1.map"
+                elif voxel_view:
+                    env["EDUKE32_METAL_QA_VOXEL_VIEW"] = "1"
+                    level = "maps/z3a1.map"
                 elif level == "maps/z3a1.map":
                     env["EDUKE32_METAL_QA_PORTAL_VIEW"] = "1"
                 expected = f"Using level: '/{level}'"
@@ -351,7 +385,7 @@ def capture(probe, data, renderer, level, texture_filter, mirror_order=None):
         with (directory / name).open("w") as cfg_file:
             cfg.write(cfg_file)
         settings = "r_vsync 0\nr_texfilter 0\nr_vsync\nr_texfilter\n"
-        if renderer != "sw":
+        if renderer not in ("sw", "sw-polymer"):
             settings += ("r_maxfps -2\nr_showfps 0\nr_maxfps\nr_useindexedcolortextures 1\n"
                          f"r_texfilter {texture_filter}\nr_texfilter\nr_useindexedcolortextures\n")
         (directory / "autoexec.cfg").write_text(settings)
@@ -370,7 +404,7 @@ def capture(probe, data, renderer, level, texture_filter, mirror_order=None):
             log = (directory / "boot.log").read_text(errors="replace")
             if log.count("Skipping unpaired Ion Fury rotator ") != 1:
                 raise RuntimeError(f"Expected one unpaired rotator diagnostic for {level}")
-        return verify(directory, renderer, expected, texture_filter)
+        return verify(directory, renderer, expected, texture_filter, voxel_view)
 
 
 def engine_checks(probe, data):
@@ -414,9 +448,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="metal-returns-") as tmp:
         for sw in (True, False):
             probe = build(Path(tmp) / ("sw" if sw else "duke"), sw)
-            cases = [("sw", i, 0) for i in range(1, 5)] if sw else [
+            cases = [(mode, i, 0) for mode in ("sw", "sw-polymer") for i in range(1, 5)] if sw else [
                 ("polymer", ("platoon", 1, 2), 0), ("native", "aftershock", 0),
-                ("native", "aftershock", 5), ("polymer", "aftershock", 0)]
+                ("native", "aftershock", 5), ("polymer", "aftershock", 0),
+                ("polymer", "voxels", 0), ("polymer", "voxels", 5)]
             for case in cases:
                 digests = capture(probe, data, *case)
                 print("PASS", *case, digests[0], flush=True)

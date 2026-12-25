@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-25.
+
 //--------------------------------------- VOX LIBRARY BEGINS ---------------------------------------
 
 #ifdef USE_OPENGL
@@ -39,7 +41,7 @@ static int32_t gqfacind[7];
 
 
 //pitch must equal xsiz*4
-uint32_t gloadtex_indexed(const int32_t *picbuf, int32_t xsiz, int32_t ysiz)
+static uint32_t gloadtex_indexed(const int32_t *picbuf, int32_t xsiz, int32_t ysiz, bool transpose)
 {
     const coltype *const pic = (const coltype *)picbuf;
     char *pic2 = (char *)Xmalloc(xsiz*ysiz*sizeof(char));
@@ -48,7 +50,7 @@ uint32_t gloadtex_indexed(const int32_t *picbuf, int32_t xsiz, int32_t ysiz)
     {
         for (int j=0; j < xsiz; j++)
         {
-            pic2[j*ysiz+i] = pic[i*xsiz+j].a;
+            pic2[transpose ? j*ysiz+i : i*xsiz+j] = pic[i*xsiz+j].a;
         }
     }
 
@@ -62,14 +64,14 @@ uint32_t gloadtex_indexed(const int32_t *picbuf, int32_t xsiz, int32_t ysiz)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 1.f);
 
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, ysiz, xsiz, 0, GL_RED, GL_UNSIGNED_BYTE, (char *) pic2);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, transpose ? ysiz : xsiz, transpose ? xsiz : ysiz, 0, GL_RED, GL_UNSIGNED_BYTE, pic2);
 
     Xfree(pic2);
 
     return rtexid;
 }
 
-uint32_t gloadtex(const int32_t *picbuf, int32_t xsiz, int32_t ysiz, int32_t is8bit, int32_t dapal)
+static uint32_t gloadtex(const int32_t *picbuf, int32_t xsiz, int32_t ysiz, int32_t is8bit, int32_t dapal)
 {
     const char *const cptr = &britable[gammabrightness ? 0 : curbrightness][0];
 
@@ -417,7 +419,9 @@ void voxvbofree(voxmodel_t *vm)
         return;
     glDeleteBuffers(1, &vm->vbo);
     glDeleteBuffers(1, &vm->vboindex);
-    vm->vbo = 0;
+    if (vm->vbonormals)
+        glDeleteBuffers(1, &vm->vbonormals);
+    vm->vbo = vm->vboindex = vm->vbonormals = 0;
 }
 #endif
 
@@ -1037,6 +1041,31 @@ voxmodel_t *voxload(const char *filnam)
     return vm;
 }
 
+uint32_t voxbindtexture(voxmodel_t *m, uint8_t pal, bool indexed)
+{
+    if (indexed)
+    {
+        // Only Polymost swaps the texture coordinates in its indexed shader.
+        bool const transpose = videoGetRenderMode() == REND_POLYMOST;
+        if (!m->texid8bit || m->indexedTransposed != transpose)
+        {
+            if (m->texid8bit)
+                glDeleteTextures(1, &m->texid8bit);
+            m->texid8bit = gloadtex_indexed(m->mytex, m->mytexx, m->mytexy, transpose);
+            m->indexedTransposed = transpose;
+        }
+        else
+            buildgl_bindTexture(GL_TEXTURE_2D, m->texid8bit);
+        return m->texid8bit;
+    }
+
+    if (!m->texid[pal])
+        m->texid[pal] = gloadtex(m->mytex, m->mytexx, m->mytexy, m->is8bit, pal);
+    else
+        buildgl_bindTexture(GL_TEXTURE_2D, m->texid[pal]);
+    return m->texid[pal];
+}
+
 //Draw voxel model as perfect cubes
 int32_t polymost_voxdraw(voxmodel_t *m, tspriteptr_t const tspr)
 {
@@ -1218,10 +1247,7 @@ int32_t polymost_voxdraw(voxmodel_t *m, tspriteptr_t const tspr)
 
     if (m->is8bit && polymost_useindexedtextures())
     {
-        if (!m->texid8bit)
-            m->texid8bit = gloadtex_indexed(m->mytex, m->mytexx, m->mytexy);
-        else
-            buildgl_bindTexture(GL_TEXTURE_2D, m->texid8bit);
+        voxbindtexture(m, globalpal, true);
 
         buildgl_bindSamplerObject(0, PTH_INDEXED);
         
@@ -1241,10 +1267,7 @@ int32_t polymost_voxdraw(voxmodel_t *m, tspriteptr_t const tspr)
     }
     else
     {
-        if (!m->texid[globalpal])
-            m->texid[globalpal] = gloadtex(m->mytex, m->mytexx, m->mytexy, m->is8bit, globalpal);
-        else
-            buildgl_bindTexture(GL_TEXTURE_2D, m->texid[globalpal]);
+        voxbindtexture(m, globalpal, false);
 
         buildgl_bindSamplerObject(0, PTH_CLAMPED);
 

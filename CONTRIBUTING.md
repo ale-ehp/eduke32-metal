@@ -1,6 +1,6 @@
 # Contributing to EDuke32 Metal
 
-Use the [issue tracker](https://github.com/ale-ehp/eduke32-metal/issues) for problems with this Mac port. Search for the scene, renderer or error first. The [bug form](https://github.com/ale-ehp/eduke32-metal/issues/new?template=bug.yml) asks for the details needed to replay a report.
+Use the [issue tracker](https://github.com/ale-ehp/eduke32-metal/issues) for problems with this Mac port. Search for the scene, renderer or error first. The [bug form](https://github.com/ale-ehp/eduke32-metal/issues/new?template=bug.yml) asks for the details I need to reproduce the problem.
 
 ## Reproduce a problem
 

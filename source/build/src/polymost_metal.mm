@@ -821,8 +821,8 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
                 gpu[n].material = draw.material;
                 gpu[n].tile = draw.tile >= 0 ? residentTiles.find(draw.tile)->second.slot : 0;
                 gpu[n].palette = draw.tile >= 0 ? residentPalettes.find(draw.palette)->second.slot : 0;
-                // Only solid rectangles need their alpha preserved until we know
-                // batching is available. Geometry already carries a material ID.
+                // Only solid rectangles need their alpha preserved until batching
+                // is confirmed. Geometry already carries a material ID.
                 if (draw.tile < 0 && draw.colorWrite)
                     for (size_t vertex = draw.first; vertex < draw.first + draw.count; ++vertex)
                         positions[vertex].uvDistance.w = float(n);

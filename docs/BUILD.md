@@ -2,7 +2,7 @@
 
 This beta is based on EDuke32 r10673-0baaeaab4. The release source archive includes the beta's changes and the pinned dependency sources needed to build it. [Upstream EDuke32 repository](https://voidpoint.io/terminx/eduke32)
 
-On an Apple silicon Mac, install Xcode or the Command Line Tools, CMake, pkg-config, GNU make, and Python 3. The build downloads ANGLE from the Electron release over HTTPS. The local build was tested with Xcode 27.2. Use a source checkout path without spaces for GNU make. You can move the finished app to a path with spaces.
+On an Apple silicon Mac, install Xcode or the Command Line Tools, CMake, pkg-config, GNU make, and Python 3. The build downloads ANGLE from the Electron release over HTTPS. I tested the local build with Xcode 27.2. Use a source checkout path without spaces for GNU make. You can move the finished app to a path with spaces.
 
 ```sh
 shasum -c vendor/source-sha256.txt

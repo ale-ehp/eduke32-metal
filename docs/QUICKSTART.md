@@ -33,7 +33,7 @@ Each game has its own settings and saves under `~/Library/Application Support/ED
 
 ## Tested games, maps, and mods
 
-See [manual playthroughs and renderer checks](TESTING.md#0121-beta) for the scope of each test. The separate DOSBox checks use the games’ DOS executables.
+See [my playthrough notes and renderer checks](TESTING.md#0121-beta) for the scope of each test. The separate DOSBox checks use the games’ DOS executables.
 
 ### User maps and mods
 

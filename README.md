@@ -13,7 +13,7 @@ Play Duke Nukem 3D, Ion Fury, Aftershock and Shadow Warrior on an Apple silicon 
 
 Start **Ion Fury** or **Aftershock** directly in **Polymer (ANGLE Metal)**. The renderer now draws the games’ voxel models with dynamic lighting. Turn **Options → Display Setup → Voxels** off and on to compare the original sprites with the 3D objects. No separate model pack is required.
 
-In *The Washington Institute*, try looking at a medkit from different angles. The [4K test](docs/TESTING.md#polymer-voxel-check) changes the setting at a fixed camera, looks at a hydrant, then checks that the original view returns pixel for pixel. The test installation generated 260 voxel meshes. [How Polymer draws the voxels and how to reproduce the test](docs/UPSTREAM-PROPOSAL.md#ion-fury-voxels-in-polymer)
+In *The Washington Institute*, try looking at a medkit from different angles. The [4K test](docs/TESTING.md#polymer-voxel-check) changes the setting at a fixed camera, looks at a hydrant, then checks that the original view returns pixel for pixel. On my test installation, Polymer generated 260 voxel meshes. [How Polymer draws the voxels and how to reproduce the test](docs/UPSTREAM-PROPOSAL.md#ion-fury-voxels-in-polymer)
 
 This beta also fixes filtered ART shading, mirror artifacts, missing sky panels and a disappearing street at a sector boundary. [Changes and test coverage](docs/TESTING.md#0121-beta)
 
@@ -51,7 +51,7 @@ python3 -B scripts/check-metal-package.py dist/app.zip --runtime
 GitHub Actions builds both engines, exercises audio recovery and verifies a fresh ZIP extraction. Gameplay, renderer comparisons and the final Metal device check run separately on a physical Mac using local game data.
 
 - [Build instructions and dependency versions](docs/BUILD.md)
-- [Manual playthroughs, repeatable checks and limitations](docs/TESTING.md)
+- [My playthroughs, repeatable checks and limitations](docs/TESTING.md)
 - [Report a bug](https://github.com/ale-ehp/eduke32-metal/issues/new?template=bug.yml) · [Contribute a patch](CONTRIBUTING.md)
 
 ## Upstream and licensing

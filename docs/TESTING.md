@@ -4,7 +4,9 @@
 
 ### Manual playthroughs
 
-The port maintainer played each game in the Mac test set from start to finish in **Polymost** and again in **Polymer**, followed by a separate **noclip** pass to inspect geometry. This is the maintainer’s account of testing during development. The timed tours and fixed camera tests below are separate, repeatable checks. They do not measure campaign completion.
+During development, I played every game in my Mac test set from start to finish with **Polymost** and again with **Polymer**. I then used **noclip** in a separate pass to inspect the geometry.
+
+The timed tours and fixed camera tests below are separate, repeatable checks. They do not measure campaign completion.
 
 ### Release checks
 
@@ -197,7 +199,7 @@ A separate diagnostic build read the 4K output before and after the movement in 
 
 ### Renderer optimizations after a4d2f71
 
-The comparison above is the baseline. We repeated the 27 uncapped, offscreen runs on the same M4 Pro with the optimized engine. Each cell gives the median FPS before and after the change. Percentages use unrounded medians.
+The comparison above is the baseline. I repeated the 27 uncapped, offscreen runs on the same M4 Pro with the optimized engine. Each cell gives the median FPS before and after the change. Percentages use unrounded medians.
 
 | Scene | Classic 8-bit | Polymost, native Metal | Polymer, ANGLE Metal |
 | --- | ---: | ---: | ---: |
@@ -298,9 +300,9 @@ The public 0.1.12 work covered Duke shareware, Ion Fury: Aftershock gameplay, re
 
 ### Polymer rendering on Metal
 
-The public beta uses **Polymer (ANGLE Metal)** for dynamic lighting. GL4ES and ANGLE translate Polymer’s OpenGL draw calls into Metal work. We also built a direct Metal Polymer prototype that submits level geometry, indexed ART textures, and point-light passes to Metal. GPU captures confirmed direct draws for the tested scene, and the timed direct runs recorded zero ANGLE draw calls. Polymost has its own native Metal renderer in the public beta.
+The public beta uses **Polymer (ANGLE Metal)** for dynamic lighting. GL4ES and ANGLE translate Polymer’s OpenGL draw calls into Metal work. I also built a direct Metal Polymer prototype that submits level geometry, indexed ART textures, and point-light passes to Metal. GPU captures confirmed direct draws for the tested scene, and the timed direct runs recorded zero ANGLE draw calls. Polymost has its own native Metal renderer in the public beta.
 
-The same development build ran both renderers in Duke Nukem 3D Shareware E1L1 on an Apple silicon Mac, with a 3840×2160 render target, fullscreen output, and VSync disabled. Each timed run followed the same scripted movement route and used the same point light. We instrumented presentation separately to measure the cadence reported by macOS.
+The same development build ran both renderers in Duke Nukem 3D Shareware E1L1 on an Apple silicon Mac, with a 3840×2160 render target, fullscreen output, and VSync disabled. Each timed run followed the same scripted movement route and used the same point light. I instrumented presentation separately to measure the cadence reported by macOS.
 
 | Metric | GL4ES / ANGLE Metal | Direct Metal Polymer prototype |
 | --- | ---: | ---: |
@@ -312,7 +314,7 @@ ANGLE’s fences confirmed that the submitted GPU work reached completion. The m
 
 On the direct path, acquiring a drawable took about 3.5 ms at the median. Acquiring it later, committing the 4K scene earlier, and moving presentation to a separate thread produced similar frame rates. In a separate diagnostic, Metal completed about 217 frames per second even when GPU work consisted of clearing and compositing. Median GPU time was 0.87 ms and the drawable wait persisted. Under this presentation configuration, reducing scene shading alone failed to increase throughput. [Apple’s drawable acquisition reference](https://developer.apple.com/documentation/quartzcore/cametallayer/nextdrawable%28%29?changes=_2_2&language=objc)
 
-We also tested an optimization that removes redundant depth writes from additive light passes. Rendering identical input with the two versions gave byte-identical 4K RGB output and hardware depth in two fixed scenes. In the heavier scene it reduced the 95th-percentile GPU time from 4.63 ms to 3.61 ms, while completed frames per second fell from 227.4 to 223.0.
+I also tested an optimization that removes redundant depth writes from additive light passes. Rendering identical input with the two versions gave byte-identical 4K RGB output and hardware depth in two fixed scenes. In the heavier scene it reduced the 95th-percentile GPU time from 4.63 ms to 3.61 ms, while completed frames per second fell from 227.4 to 223.0.
 
 The prototype stayed below the 240-frame/s target in this workload and remains experimental.
 

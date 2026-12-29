@@ -29,6 +29,18 @@ The [Ion Fury comparison](UPSTREAM-PROPOSAL.md#reproduce-the-comparison) starts 
 
 These counts describe the local test installation. Other data revisions may differ. The check rejects a missing mesh batch, any mesh load failure, camera drift, fewer than 500 changed samples or a single byte of drift in the return frame. The two filters are checked independently.
 
+### Controlled light on voxel models
+
+The medkit comparison above measures the geometry change. In the fixed view no dynamic light reached the medkits. To measure lighting separately, the [point light probe](../scripts/qa-voxel-light.py) keeps the models on and adds a light at the medkit camera in sector 674. Its color is RGB (255, 128, 48) and its range is 4096 map units. Only the second view suppresses the light contribution to voxel geometry. Other surfaces remain lit.
+
+From the root of a built and packaged checkout, use the same local `fury/` directory as in the voxel comparison.
+
+```sh
+python3 -B scripts/qa-voxel-light.py /path/to/data
+```
+
+In the medkit area, 16,024 of 42,640 RGB samples changed with filter 0 and 16,030 with filter 5. Each full 4K frame matched its initial lit view byte for byte on return. The probe builds temporary objects and uses a hidden profile. The public app does not add a light to the game.
+
 ### Atomic map tour
 
 Use a local copy of Duke Nukem 3D Atomic Edition. The normal route reads the GRP directory and requires all 41 maps. The outdoor coordinates are specific to Atomic 1.4, CRC32 `f514a6ac`.

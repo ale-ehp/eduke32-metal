@@ -57,6 +57,8 @@ python3 -B scripts/qa-metal-returns.py /path/to/data --voxels-only
 
 In *The Washington Institute*, the test draws the same medkits with replacements on and off, faces a hydrant, then returns to the first view with replacements on. The test checks the medkit region for a visible difference and requires an exact match of the entire first and last 4K frames. [Measured results](TESTING.md#polymer-voxel-check)
 
+To isolate the light response while keeping the 3D models enabled, use the [controlled light test](TESTING.md#controlled-light-on-voxel-models). It uses the same Ion Fury files.
+
 ## Provenance
 
 The [modification index](MODIFICATION-NOTICES.tsv) lists files edited relative to the upstream snapshot. It excludes new translation units and vendor archives. File history and existing license headers matter when splitting a change for upstream. The [existing licenses and notices](LICENSES.md) remain in place.

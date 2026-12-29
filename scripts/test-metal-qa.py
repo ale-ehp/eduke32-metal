@@ -26,6 +26,7 @@ def load_script(name):
 
 qa = load_script("qa-metal")
 returns = load_script("qa-metal-returns")
+voxel_light = load_script("qa-voxel-light")
 atomic = load_script("duke-atomic-tour")
 
 
@@ -67,6 +68,15 @@ class MetalQA(unittest.TestCase):
         self.assertIn("gamevar ATgo 0", normal)
         self.assertIn("gamevar ATgo 1", outdoors)
         self.assertIn("setvar ATpos 0\n    setvar ATjump 0\n    startlevel", outdoors)
+
+    def test_voxel_lighting_requires_a_light_and_an_unlit_control(self):
+        log = ("QA point light added\nQA voxel lights 0 1 1\n"
+               "QA voxel lights 1 1 0\nQA voxel lights 3 2 2\n")
+        voxel_light.verify_light_passes(log)
+        for invalid in (log.split("\n", 1)[1], log.replace("1 1 0", "1 0 0"),
+                        log.replace("1 1 0", "1 1 1"), log.replace("3 2 2", "3 2 0")):
+            with self.assertRaises(RuntimeError):
+                voxel_light.verify_light_passes(invalid)
 
     def test_voxels_only_needs_just_ion_fury_and_exercises_both_filters(self):
         (self.root / "fury").mkdir()

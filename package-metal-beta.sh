@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 cd -- "$(dirname -- "$0")"
+version=0.1.21
+build_number=22
 app="${1:-$PWD/dist/EDuke32 Metal Beta.app}"
 if [ -e "$app" ]; then
     printf 'Choose an unused output path: %s\n' "$app" >&2
@@ -10,7 +12,8 @@ root="$app/Contents"
 frameworks="$root/Frameworks"
 resources="$root/Resources"
 mkdir -p "$root/MacOS" "$frameworks" "$resources/metal-deps/angle" "$resources/metal-deps/gl4es/lib" "$resources/Licenses"
-if [ ! -f metal-deps/angle/libEGL.dylib ] || [ ! -f metal-deps/angle/libGLESv2.dylib ]; then
+if [ ! -s metal-deps/angle/libEGL.dylib ] || [ ! -s metal-deps/angle/libGLESv2.dylib ] ||
+   [ ! -s .build/notices/Electron-LICENSE.txt ] || [ ! -s .build/notices/Electron-LICENSES.chromium.html ]; then
     ./scripts/fetch-angle.sh
 fi
 cp eduke32 voidsw "$root/MacOS/"
@@ -28,11 +31,11 @@ cp .build/sources/ogg/COPYING "$licenses/libogg-COPYING.txt"
 cp .build/sources/flac/COPYING.Xiph "$licenses/FLAC-COPYING.Xiph.txt"
 cp .build/sources/vpx/LICENSE "$licenses/libvpx-LICENSE.txt"
 cp .build/sources/vpx/PATENTS "$licenses/libvpx-PATENTS.txt"
-cp .build/notices/* "$licenses/"
+cp .build/notices/Electron-LICENSE.txt .build/notices/Electron-LICENSES.chromium.html "$licenses/"
 tar -xOf vendor/sources/angle-c5bf49e78850a5335a8fa2a7bfb53b559fbfc927.tar.gz \
     angle-c5bf49e78850a5335a8fa2a7bfb53b559fbfc927/LICENSE >"$licenses/ANGLE-LICENSE.txt"
 cp vendor/sources/chromium-LICENSE "$licenses/Chromium-LICENSE.txt"
-cat > "$root/Info.plist" <<'PLIST'
+cat > "$root/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -42,8 +45,8 @@ cat > "$root/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>eduke32.icns</string>
   <key>CFBundleExecutable</key><string>EDuke32 Metal Beta</string>
-  <key>CFBundleShortVersionString</key><string>0.1.20</string>
-  <key>CFBundleVersion</key><string>21</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$build_number</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
@@ -78,7 +81,7 @@ Contents/Resources/metal-deps/angle/libGLESv2.dylib|ANGLE GLESv2 (loaded by Meta
 Contents/Resources/metal-deps/gl4es/lib/libGL.dylib|GL4ES (loaded by Metal backend)
 LIST
 {
-    printf '%s\n' 'static NSString *const RuntimeRelease = @"0.1.20";'
+    printf 'static NSString *const RuntimeRelease = @"%s";\n' "$version"
     printf '%s\n' 'static const struct { __unsafe_unretained NSString *path, *name, *digest; } RuntimeFiles[] = {'
     while IFS='|' read -r path label; do
         lipo -verify_arch arm64 "$app/$path"

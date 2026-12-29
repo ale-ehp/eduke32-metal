@@ -61,6 +61,9 @@ def verify(root, runtime):
     tag = os.environ.get("GITHUB_REF", "")
     if tag.startswith("refs/tags/"):
         require(tag == f"refs/tags/v{version}-beta", f"Tag {tag} disagrees with app {version}")
+    for engine in ("eduke32", "voidsw"):
+        require(f"-metal-{version}-beta".encode() in (contents / "MacOS" / engine).read_bytes(),
+                f"{engine} does not match the app version")
     guide = (root / GUIDE).read_bytes()
     require(guide == (ROOT / "package" / GUIDE).read_bytes() and version.encode() in guide,
             "Missing or out-of-date offline guide")

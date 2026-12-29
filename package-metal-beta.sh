@@ -1,8 +1,7 @@
 #!/bin/sh
 set -eu
 cd -- "$(dirname -- "$0")"
-version=0.1.21
-build_number=22
+. ./package/metal-version.sh
 app="${1:-$PWD/dist/EDuke32 Metal Beta.app}"
 if [ -e "$app" ]; then
     printf 'Choose an unused output path: %s\n' "$app" >&2

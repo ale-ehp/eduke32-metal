@@ -18,7 +18,7 @@ On the roof in *Hollywood Holocaust*, Polymost produced 186 draw records for one
 | Duke Nukem 3D Shareware · E1L1 | 346 | 186 | 4 |
 | Ion Fury: Aftershock · Not From These Parts | 302,075 | 2,301 | 510 |
 
-I counted scene draws on an M4 Pro, excluding the final fullscreen triangle. With batching on and off, the 4K images matched for three views of each map at `r_texfilter 0` and `5`. This offscreen test measures draw calls only.
+I counted scene draws in native Polymost on an M4 Pro, excluding the final fullscreen triangle. With batching on and off, the 4K images matched for three views of each map at `r_texfilter 0` and `5`. This offscreen test measures draw calls only.
 
 [Frame walkthrough, memory layout and algorithms](docs/RENDERING.md) · [Reproduce the measurements](docs/TESTING.md#native-metal-draw-counts) · [Camera coordinates and hashes](docs/measurements/polymost-0.1.21.csv)
 
@@ -32,8 +32,9 @@ The voxel artwork ships with *Ion Fury* and *Aftershock*. EDuke32 already conver
 
 Start directly in **Polymer (ANGLE Metal)**. In *The Washington Institute*, walk around a medkit and toggle **Options → Display Setup → Voxels**. The box switches between the original sprite and the voxel mesh. The [medkit test](docs/TESTING.md#polymer-voxel-check) checks the geometry change. I used a [controlled point light](docs/TESTING.md#controlled-light-on-voxel-models) to measure the lighting contribution separately.
 
-![Hollywood Holocaust in Duke Nukem 3D, rendered with Polymer through ANGLE Metal](docs/images/duke3d-hollywood-holocaust-polymer.jpg)
-*Duke Nukem 3D, E1L1. Polymer through GL4ES and ANGLE Metal. The draw counts above are from native Polymost.*
+![An illuminated cinema marquee on the left and a burning dumpster farther down the street.](docs/images/duke3d-hollywood-holocaust-polymer.jpg)
+
+*The street outside the cinema in Hollywood Holocaust (Duke Nukem 3D, E1L1), rendered with Polymer via GL4ES and ANGLE Metal.*
 
 ## Run the app
 

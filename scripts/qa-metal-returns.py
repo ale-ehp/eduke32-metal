@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from typing import NamedTuple
 
 from qa_build import ROOT, build_probe, replace_once
 
@@ -142,6 +143,14 @@ CAPTURE = r'''
     constexpr size_t width=3840,height=2160;
     std::vector<uint32_t> pixels(width*height);
     if (polymostMetalEnabled()) {
+        std::fprintf(stderr, "QA draws %d %u %zu %zu %zu %zu %u\n", qaBatched, qaEncoded,
+                     capture.draws.size(), capture.vertices.size()/3, capture.tiles.size(),
+                     capture.palettes.size(), capture.skipped);
+        if (!qaView)
+            std::fprintf(stderr, "QA Metal %s unified=%d tier2=%d memorylessDepth=%d vertex=%zu material=%zu\n",
+                         device.name.UTF8String, device.hasUnifiedMemory,
+                         device.argumentBuffersSupport == MTLArgumentBuffersTier2,
+                         depth.storageMode == MTLStorageModeMemoryless, sizeof(Vertex), sizeof(BatchMaterial));
         auto output=inFlight[(nextSlot+inFlight.size()-1)%inFlight.size()].benchmarkOutput;
         if (output.width!=width || output.height!=height) std::abort();
         auto data=[device newBufferWithLength:width*height*4 options:MTLResourceStorageModeShared];
@@ -177,9 +186,27 @@ CAPTURE = r'''
 
 
 def instrument(name, text, sw):
+    if name == "polymer":
+        key = "static bool polymer_eyeinportal(int16_t from, int wallnum)\n{"
+        text = replace_once(text, key, key + '\n    if (Bgetenv("EDUKE32_METAL_QA_SKIP_EYE")) return false;')
+        key = "        portalVisibility = polymer_visibleportals(dacursectnum, viewProjection, hasSky);"
+        return replace_once(text, key, key + r'''
+        if (!depth && globalposy == -82375 && globalposx >= 83180 && globalposx <= 83182)
+        {
+            unsigned candidates = 0;
+            for (const auto &bounds : portalVisibility)
+                candidates += !bounds.empty();
+            fprintf(stderr, "QA portal %d %u %zu\n", globalposx, candidates, portalVisibility.size());
+        }''')
     if name == "metal_backend":
         return text + READBACK
     if name == "polymost_metal":
+        # Snapshot the scene counter before the compositor. Read it on the same
+        # thread as the offscreen frame, only when that frame is sampled.
+        key = "unsigned nextSlot = 0;"
+        text = replace_once(text, key, key + "\nunsigned qaEncoded;\nbool qaBatched;")
+        key = "    const int presentScale = uhd ?"
+        text = replace_once(text, key, "    qaEncoded = encodedDraws;\n    qaBatched = batch;\n" + key)
         key = "void metalRendererFrame()\n{"
         text = replace_once(text, key, "int qaView=0;\n" + key)
         text = replace_once(text, "    if (!loaded || benchmarkFinished || rawTime() < loaded + 3000000000ull)",
@@ -205,12 +232,14 @@ def instrument(name, text, sw):
     return replace_once(text, clamp, DUKE_FINAL + clamp)
 
 
-def build(directory, sw):
+def build(directory, sw, *, portal=False):
     game = "sw" if sw else "duke3d"
     sources = {n: Path(f"source/build/src/{n}.mm") for n in ("polymost_metal", "metal_backend")}
     sources["game"] = Path(f"source/{game}/src/game.cpp")
     if sw:
         sources["draw"] = Path("source/sw/src/draw.cpp")
+    if portal:
+        sources["polymer"] = Path("source/build/src/polymer.cpp")
     return build_probe(directory, sw, sources, instrument)
 
 
@@ -224,17 +253,36 @@ def check_sw_border(frame):
             raise RuntimeError(f"Missing {side} Shadow Warrior status-bar border")
 
 
-def check_portal(samples):
+def check_portal(samples, control=None):
     # A missing street leaves only the scripted skyline, gun and HUD. Compare
     # the center image with both neighbors to catch this even on a stable return.
     left, middle, right = samples
+
     def delta(a, b):
         return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
-    if min(delta(middle, left), delta(middle, right)) > 5 + 2 * delta(left, right):
+
+    difference = min(delta(middle, left), delta(middle, right))
+    threshold = 5 + 2 * delta(left, right)
+    if control is not None:
+        mode = "bypassed" if control else "enabled"
+        print(f"Eye test {mode}, smaller RGB difference {difference:.2f}, threshold {threshold:.2f}", flush=True)
+    if difference > threshold and not control:
         raise RuntimeError("Polymer lost the street at the Washington Institute portal")
+    if difference <= threshold and control:
+        raise RuntimeError("Disabling the eye test did not reproduce the missing street")
 
 
-def verify(directory, renderer, expected, texture_filter, voxel_view=False):
+def portal_counts(log):
+    samples = re.findall(r"^QA portal (\d+) (\d+) (\d+)$", log, re.M)
+    by_x = {int(x): (int(count), int(total)) for x, count, total in samples}
+    if len(set(samples)) != 3 or set(by_x) != {83182, 83181, 83180}:
+        raise RuntimeError("Missing or unstable portal samples")
+    if len({total for _, total in by_x.values()}) != 1 or any(not 0 < n <= t for n, t in by_x.values()):
+        raise RuntimeError("Invalid portal visibility counts")
+    return tuple(by_x[x][0] for x in (83182, 83181, 83180)), by_x[83181][1]
+
+
+def verify(directory, renderer, expected, texture_filter, voxel_view=False, *, portal_control=None):
     log = (directory / "boot.log").read_text(errors="replace")
     marker = "Metal room offscreen" if renderer == "native" else "EDuke32 QA EGL pbuffer 3840x2160"
     required = [marker, "no input focus", expected]
@@ -285,13 +333,37 @@ def verify(directory, renderer, expected, texture_filter, voxel_view=False):
         print(f"Polymer filter {texture_filter}: {meshes[1]} meshes, {changed} medkit-area RGB samples changed, "
               f"{SIZE} bytes identical on return", flush=True)
     if samples:
-        check_portal(samples)
+        check_portal(samples, portal_control)
     if len(set(digests)) != 3:
         raise RuntimeError("The three camera angles did not yield three distinct images")
     return tuple(digests)
 
 
-def capture(probe, data, renderer, level, texture_filter, mirror_order=None):
+class FrameCounts(NamedTuple):
+    batched: int
+    encoded: int
+    draws: int
+    triangles: int
+    tiles: int
+    palettes: int
+    skipped: int
+
+
+def batch_counts(log, batched):
+    readings = re.findall(r"^QA draws (\d+(?: \d+){6})$", log, re.M)
+    rows = [FrameCounts(*map(int, row.split())) for row in readings]
+    if len(rows) != 4 or rows[0] != rows[3]:
+        raise RuntimeError("Missing or inconsistent draw counts on return")
+    for row in rows:
+        if row.batched != batched or row.skipped or not (0 < row.encoded <= row.draws) or not row.triangles:
+            raise RuntimeError(f"Unexpected Metal path or incomplete frame: {row}")
+        if not batched and row.encoded != row.draws:
+            raise RuntimeError(f"Unbatched control did not issue one draw per record: {row}")
+    return rows[:3]
+
+
+def capture(probe, data, renderer, level, texture_filter, mirror_order=None, *, batched=None, portal_control=None):
+    """Return A/B/C digests, with counters only for the paired comparisons."""
     with tempfile.TemporaryDirectory(dir=probe.parent) as tmp:
         directory = Path(tmp)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("EDUKE32_METAL_", "ION_", "DYLD_"))}
@@ -300,6 +372,10 @@ def capture(probe, data, renderer, level, texture_filter, mirror_order=None):
                    SDL_MAC_BACKGROUND_APP="1", SDL_AUDIODRIVER="dummy")
         args = [str(probe), "-usecwd"]
         voxel_view = level == "voxels"
+        if batched is False:
+            env["EDUKE32_METAL_UNBATCHED"] = "1"
+        if portal_control:
+            env["EDUKE32_METAL_QA_SKIP_EYE"] = "1"
         if mirror_order:
             env["EDUKE32_METAL_QA_MIRROR_ORDER"] = mirror_order
         cfg = configparser.ConfigParser()
@@ -368,7 +444,47 @@ def capture(probe, data, renderer, level, texture_filter, mirror_order=None):
             log = (directory / "boot.log").read_text(errors="replace")
             if log.count("Skipping unpaired Ion Fury rotator ") != 1:
                 raise RuntimeError(f"Expected one unpaired rotator diagnostic for {level}")
-        return verify(directory, renderer, expected, texture_filter, voxel_view)
+        if portal_control is not None:
+            counts, total = portal_counts((directory / "boot.log").read_text(errors="replace"))
+            digests = verify(directory, renderer, expected, texture_filter, portal_control=portal_control)
+            return digests, counts, total
+        digests = verify(directory, renderer, expected, texture_filter, voxel_view)
+        if batched is None:
+            return digests
+        log = (directory / "boot.log").read_text(errors="replace")
+        if batched:
+            for line in log.splitlines():
+                if line.startswith("QA Metal "):
+                    print(line, flush=True)
+        return digests, batch_counts(log, batched)
+
+
+def compare_batches(probe, data, level):
+    label = "Duke Shareware E1L1" if isinstance(level, tuple) else "Aftershock 10_town_1"
+    for texture_filter in (0, 5):
+        case = (probe, data, "native", level, texture_filter)
+        control, single = capture(*case, batched=False)
+        result, grouped = capture(*case, batched=True)
+        if control != result:
+            raise RuntimeError(f"Batching changed the 4K readback for {level}, filter {texture_filter}")
+        for view, a, b, digest in zip("ABC", single, grouped, result):
+            if a._replace(batched=1, encoded=b.encoded) != b or b.encoded >= a.encoded:
+                raise RuntimeError(f"Changed input or no draw reduction in view {view}: {a} -> {b}")
+            print(f"PASS {label} filter {texture_filter} {view}, {b.triangles} triangles, "
+                  f"{b.tiles} tiles, {b.palettes} palettes, {a.encoded} -> {b.encoded} draws, "
+                  f"BGRA8 sha256={digest}", flush=True)
+
+
+def compare_portal(probe, data):
+    case = (probe, data, "polymer", "maps/z3a1.map", 0)
+    normal, visible, total = capture(*case, portal_control=False)
+    control, bypass, other_total = capture(*case, portal_control=True)
+    if total != other_total or visible[::2] != bypass[::2] or visible[1] <= bypass[1]:
+        raise RuntimeError(f"Unexpected portal candidate counts: {visible} vs {bypass}")
+    if normal[::2] != control[::2] or normal[1] == control[1]:
+        raise RuntimeError("Only the on-edge frame should change when disabling the eye test")
+    print(f"PASS Washington Institute at x=83182,83181,83180: candidates {visible} of {total}, "
+          f"eye test bypassed {bypass}, both neighboring frames unchanged", flush=True)
 
 
 def engine_checks(probe, data):
@@ -397,24 +513,37 @@ def engine_checks(probe, data):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("data", type=Path, help="Parent of the local game folders (only fury/ for --voxels-only)")
+    parser.add_argument("data", type=Path, help="Parent of the local game folders (duke/ for --batches duke, "
+                                               "fury/ for --voxels-only, --portal-only or --batches aftershock)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--engine-checks", action="store_true",
                       help="Also test map startup and repeat Polymer lighting across four launches")
     mode.add_argument("--voxels-only", action="store_true",
                       help="Run the two Ion Fury Polymer medkit checks without any other games")
+    mode.add_argument("--batches", choices=("duke", "aftershock"),
+                      help="Compare native Metal draw counts and 4K pixels with and without batching")
+    mode.add_argument("--portal-only", action="store_true",
+                      help="Compare the Ion Fury street crossing with and without the Polymer eye test")
     args = parser.parse_args()
     data = args.data.resolve()
     if args.engine_checks and not (data / "duke/DUKE3D.GRP").is_file():
         parser.error("--engine-checks requires duke/DUKE3D.GRP from Duke 3D Shareware")
-    required = ["fury/fury.grp", "fury/fury.grpinfo"]
-    if not args.voxels_only:
+    required = ["duke/DUKE3D.GRP"] if args.batches == "duke" else ["fury/fury.grp", "fury/fury.grpinfo"]
+    if not (args.voxels_only or args.batches or args.portal_only):
         required.extend(["atomic/duke3d.grp", "atomic/PLATOON.GRP", "atomic/PLATOON.GAM", "sw/SW.GRP", "sw/SW.RTS"])
     for path in required:
         if not (data / path).is_file():
             parser.error(f"Missing {path}")
     os.chdir(ROOT)
     with tempfile.TemporaryDirectory(prefix="metal-returns-") as tmp:
+        if args.portal_only:
+            compare_portal(build(Path(tmp) / "duke", False, portal=True), data)
+            return
+        if args.batches:
+            probe = build(Path(tmp) / "duke", False)
+            level = ("shareware", 1, 1) if args.batches == "duke" else "aftershock"
+            compare_batches(probe, data, level)
+            return
         voxel_cases = [("polymer", "voxels", f) for f in (0, 5)]
         for sw in ((False,) if args.voxels_only else (True, False)):
             probe = build(Path(tmp) / ("sw" if sw else "duke"), sw)

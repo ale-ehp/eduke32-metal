@@ -92,6 +92,48 @@ class MetalQA(unittest.TestCase):
         self.assertEqual([call.args for call in capture.call_args_list],
                          [("probe", self.root.resolve(), "polymer", "voxels", f) for f in (0, 5)])
 
+    def test_batch_counts_require_the_requested_path_and_a_complete_return(self):
+        a = "QA draws 1 4 186 346 42 2 0\n"
+        b = "QA draws 1 4 124 232 42 2 0\n"
+        c = "QA draws 1 4 175 325 43 2 0\n"
+        rows = returns.batch_counts(a + b + c + a, True)
+        self.assertEqual([row.draws for row in rows], [186, 124, 175])
+        for log, batched in ((a + b + c, True), (a + b + c + b, True), (a + b + c + a, False),
+                             (a + b + c.replace(" 0\n", " 1\n") + a, True),
+                             (a.replace("1 4", "0 4") * 4, False)):
+            with self.assertRaises(RuntimeError):
+                returns.batch_counts(log, batched)
+
+    def test_batch_probe_compares_both_filters_using_only_the_requested_game(self):
+        for game, level, files in (("duke", ("shareware", 1, 1), ["duke/DUKE3D.GRP"]),
+                                   ("aftershock", "aftershock", ["fury/fury.grp", "fury/fury.grpinfo"])):
+            data = self.root / game
+            for name in files:
+                (data / name).parent.mkdir(parents=True, exist_ok=True)
+                (data / name).touch()
+            single = returns.FrameCounts(0, 186, 186, 346, 42, 2, 0)
+            grouped = single._replace(batched=1, encoded=4)
+            outputs = [(("A", "B", "C"), [row] * 3) for row in (single, grouped)] * 2
+            with patch.object(sys, "argv", ["qa-metal-returns.py", str(data), "--batches", game]), \
+                 patch.object(os, "chdir"), patch.object(returns, "build", return_value="probe"), \
+                 patch.object(returns, "capture", side_effect=outputs) as capture, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                returns.main()
+            self.assertEqual([(call.args, call.kwargs) for call in capture.call_args_list],
+                             [(("probe", data.resolve(), "native", level, f), {"batched": b})
+                              for f in (0, 5) for b in (False, True)])
+
+    def test_batch_probe_rejects_pixel_drift_work_changes_and_no_reduction(self):
+        single = returns.FrameCounts(0, 186, 186, 346, 42, 2, 0)
+        grouped = single._replace(batched=1, encoded=4)
+        control = (("A", "B", "C"), [single] * 3)
+        for digest, row in (("changed", grouped), ("B", grouped._replace(triangles=345)),
+                            ("B", grouped._replace(encoded=186))):
+            test = (("A", digest, "C"), [grouped, row, grouped])
+            with patch.object(returns, "capture", side_effect=[control, test]), \
+                 contextlib.redirect_stdout(io.StringIO()), self.assertRaises(RuntimeError):
+                returns.compare_batches(None, None, "aftershock")
+
     def test_polymer_voxel_check_rejects_missing_meshes_and_camera_drift(self):
         header = ("EDuke32 QA EGL pbuffer 3840x2160\nno input focus\nTest map\n"
                   "Audio output disabled for this session.\n'r_vsync' is '0'\n"
@@ -154,8 +196,35 @@ class MetalQA(unittest.TestCase):
         left = bytes([51, 60, 35, 38, 42, 33] * 8)
         right = bytes([50, 60, 34, 39, 43, 33] * 8)
         returns.check_portal([left, left, right])
+        broken = bytes([68, 80, 140, 0, 0, 0] * 8)
         with self.assertRaisesRegex(RuntimeError, "lost the street"):
-            returns.check_portal([left, bytes([68, 80, 140, 0, 0, 0] * 8), right])
+            returns.check_portal([left, broken, right])
+        with contextlib.redirect_stdout(io.StringIO()):
+            returns.check_portal([left, broken, right], control=True)
+            with self.assertRaisesRegex(RuntimeError, "did not reproduce"):
+                returns.check_portal([left, left, right], control=True)
+
+    def test_portal_counts_reject_incomplete_or_unstable_traversal(self):
+        first = "QA portal 83182 386 2427\n"
+        middle = "QA portal 83181 386 2427\n"
+        last = "QA portal 83180 385 2427\n"
+        valid = first + middle + last + first
+        self.assertEqual(returns.portal_counts(valid), ((386, 386, 385), 2427))
+        for invalid in (first + last, valid + middle.replace("386", "1"),
+                        valid.replace("2427", "0"), valid.replace("2427", "999", 1)):
+            with self.assertRaises(RuntimeError):
+                returns.portal_counts(invalid)
+
+    def test_portal_control_only_changes_the_middle_view(self):
+        normal = (("A", "B", "C"), (386, 386, 385), 2427)
+        control = (("A", "D", "C"), (386, 1, 385), 2427)
+        with patch.object(returns, "capture", side_effect=[normal, control]), \
+             contextlib.redirect_stdout(io.StringIO()):
+            returns.compare_portal(None, None)
+        for bad in (normal, (("X", "D", "C"), *control[1:]), (control[0], (386, 1, 384), 2427),
+                    (normal[0], *control[1:])):
+            with patch.object(returns, "capture", side_effect=[normal, bad]), self.assertRaises(RuntimeError):
+                returns.compare_portal(None, None)
 
     def test_sw_border_must_survive_on_both_sides(self):
         # A stable black strip will pass a first vs last frame comparison.

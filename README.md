@@ -3,15 +3,40 @@
 [![macOS build and tests](https://github.com/ale-ehp/eduke32-metal/actions/workflows/macos.yml/badge.svg?branch=main)](https://github.com/ale-ehp/eduke32-metal/actions/workflows/macos.yml)
 [![Apple silicon · macOS 14+](https://img.shields.io/badge/Apple_silicon-macOS_14%2B-343a40)](docs/QUICKSTART.md)
 
-I added a native Metal path to [EDuke32](https://www.eduke32.com/)’s **Polymost** renderer on Apple silicon. BUILD computes visibility on the CPU. I use [arm64 SIMD](docs/BUILD.md#inspect-the-simd-transform) to transform the visible geometry, then Metal rasterizes the triangles and resolves palette colors in a fragment shader.
-
-**Polymer** keeps its OpenGL materials, lights and shadow passes. GL4ES translates the calls to OpenGL ES and ANGLE executes them on Metal. The included **VoidSW** engine uses this path for both hardware renderers.
+I added a native Metal backend to [EDuke32](https://www.eduke32.com/)’s **Polymost** renderer on Apple silicon. **Polymer** runs its OpenGL material and lighting passes [on Metal through GL4ES and ANGLE](#why-polymer-uses-angle). **VoidSW** uses this compatibility path for both hardware renderers.
 
 **[Download 0.1.21 Beta for Mac](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.21-beta/EDuke32-Metal-0.1.21-beta-macOS-app.zip)** · [Release notes, source and checksums](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.21-beta) · [Setup guide](docs/QUICKSTART.md) · [Maintainer review guide](docs/UPSTREAM-PROPOSAL.md)
 
-## From BUILD sectors to Metal draws
+## Algorithms and technical notes
 
-On the roof in *Hollywood Holocaust*, Polymost produced 186 draw records for one view. I kept the order of those records and merged only adjacent ranges with compatible depth, blending, culling, stencil and viewport state. A material index on each vertex lets the fragment shader select a different tile and palette inside the same draw.
+**[Why ANGLE](#why-polymer-uses-angle)** · **[Rendering on Apple silicon](docs/RENDERING.md)** · **[arm64 build](docs/BUILD.md#what-the-compiler-builds)** · **[SIMD disassembly](docs/BUILD.md#inspect-the-simd-transform)** · **[4K tests and measurements](docs/TESTING.md#native-metal-draw-counts)**
+
+| Algorithm | How it works in 0.1.21 |
+| --- | --- |
+| [Classic texture sampling](docs/RENDERING.md#classic-translucent-columns) | For a texture of height `H` and an unsigned 32-bit coordinate `v`, [`tvlineasm1`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/a-c.cpp#L466-L501) selects `row = floor(v × H / 2³²)`. On arm64, Clang emitted `umull` followed by `lsr #32`. |
+| [BUILD sector visibility](docs/RENDERING.md#polymost-visibility) | EDuke32’s [`polymost_scansector`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L6739-L6893) groups connected wall segments into *bunches*. Polymost compares their overlapping screen intervals and clips the visible strips before submitting polygons. |
+| [Clip coordinates](docs/RENDERING.md#vertex-data-and-draw-submission) | In [`submitGeometry`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L1395-L1462) I transform vertices on the CPU using arm64 SIMD. Before perspective division, `zMetal = (zGL + w) / 2` maps OpenGL depth from `[−w, w]` to Metal’s `[0, w]`. |
+| [Indexed ART filtering](docs/RENDERING.md#indexed-art-and-texture-filtering) | [`shadeRoom`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L316-L344) discards the fragment if the nearest ART texel is 255. For bilinear filtering, [`filteredArt`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L290-L314) excludes transparent neighbors. At offset `(¼, ¼)`, masking the third texel changes the weights from `(9, 3, 3, 1) / 16` to `(9, 3, 0, 1) / 13`. |
+| [Polymer portals](#polymer-visibility-at-a-sector-boundary) | [`polymer_visibleportals`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L2108-L2206) intersects each projected opening with the current sector’s visible rectangle. A neighbor goes back on the queue only when its rectangle grows. |
+| [Voxel lighting](#new-in-0121--ion-fury-voxels-in-polymer) | [`polymer_modellights`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L5111-L5142) tests the squared distance between the light and mesh center against `(lightRange + modelRadius)²`. The material shader evaluates the selected lights. |
+
+### Why Polymer uses ANGLE
+
+[Apple deprecated OpenGL in macOS 10.14](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Conceptual/OpenGL-MacProgGuide/index.html). In Polymost I can intercept [clipped polygon fans](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L3595-L3637) and submit their triangles directly to Metal. Polymer [assembles GLSL programs](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L6507-L6567) from material and light flags and [renders shadow maps](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L7130-L7190) into separate framebuffers. A native backend would need Metal equivalents for those shader variants and render passes.
+
+I chose [ANGLE](https://chromium.googlesource.com/angle/angle/+/main/README.md) to keep Polymer’s material and shadow code in EDuke32. ANGLE exposes OpenGL ES 3, which lacks the [matrix stack](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/metal-deps/gl4es-src/src/gl/matrix.c#L177-L215) and [`glVertexPointer`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/metal-deps/gl4es-src/src/gl/gl4es.c#L74-L115) interface Polymer uses. GL4ES supplies those entry points and [converts desktop GLSL to GLSL ES](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/metal-deps/gl4es-src/src/gl/shader.c#L147-L184). ANGLE then translates the shaders to Metal Shading Language (MSL) and encodes Metal commands.
+
+This path adds CPU work for GL state tracking. Shader translation happens when Polymer compiles a new variant. [The program cache](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L2829-L2833) lets later draws reuse it.
+
+[Trace a voxel draw through both libraries](docs/RENDERING.md#from-a-voxel-draw-to-metal) · [Identify the active renderer in the log](docs/RENDERING.md#identifying-the-active-renderer)
+
+### Apple GPU memory and synchronization
+
+In native Polymost, I rotate through [three sets of shared buffers](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L775-L837). Each vertex takes 32 bytes and each batched material takes 64. Before writing to a slot, the CPU checks whether the GPU has finished reading it. On my M4 Pro, [depth stays in tile memory](docs/RENDERING.md#apple-gpu-memory-and-synchronization) for the duration of a render pass. The compositor only needs the color image.
+
+### From BUILD sectors to Metal draws
+
+For a single rooftop view in *Hollywood Holocaust*, Polymost produced 186 draw records. I [scan the list once](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L968-L1056) and merge only contiguous vertex ranges with matching depth, blending, culling, mirror, color write and viewport state. This takes `O(D)` for `D` records and keeps transparent surfaces in order. A material index on each vertex lets the fragment shader select a different tile and palette inside the same draw.
 
 | Fixed view at 3840 × 2160 | Triangles | Metal draws without batching | With batching |
 | --- | ---: | ---: | ---: |
@@ -20,15 +45,24 @@ On the roof in *Hollywood Holocaust*, Polymost produced 186 draw records for one
 
 I counted scene draws in native Polymost on an M4 Pro, excluding the final fullscreen triangle. With batching on and off, the 4K images matched for three views of each map at `r_texfilter 0` and `5`. This offscreen test measures draw calls only.
 
-[Frame walkthrough, memory layout and algorithms](docs/RENDERING.md) · [Reproduce the measurements](docs/TESTING.md#native-metal-draw-counts) · [Camera coordinates and hashes](docs/measurements/polymost-0.1.21.csv)
+[Batching and fallback path](docs/RENDERING.md#batching-without-reordering) · [Reproduce the measurements](docs/TESTING.md#native-metal-draw-counts) · [Camera coordinates and hashes](docs/measurements/polymost-0.1.21.csv)
 
-## Polymer visibility at a sector boundary
+### Polymer visibility at a sector boundary
 
-In *The Washington Institute*, the street disappeared when the eye sat exactly on wall 6111. The projected opening collapsed to a line. I added a [segment and height test in BUILD coordinates](docs/RENDERING.md#projecting-a-sector-opening). At that position Polymer kept 386 candidate sectors. [Bypassing the test](docs/TESTING.md#polymer-portal-control) left just one and reproduced the missing street.
+In *The Washington Institute*, the street disappeared when the eye sat exactly on wall 6111. The projected opening collapsed to a line. I [check whether the eye lies on the wall segment](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L2087-L2106) and evaluate both sectors’ slopes at the camera position. BUILD z increases downward. The eye must lie between the lower ceiling and the higher floor.
 
-## New in 0.1.21 · Ion Fury voxels in Polymer
+```text
+max(ceilingA, ceilingB) < eyeZ < min(floorA, floorB)
+                −294272 < −649 < 9204
+```
 
-The voxel artwork ships with *Ion Fury* and *Aftershock*. EDuke32 already converted it to triangle meshes for Polymost. I connected that mesh loader to Polymer startup and added the draw path for sprite transforms, palettes, transparency and dynamic lights. Polymer computes flat normals when a light first reaches a mesh and caches them in a separate vertex buffer.
+The adjacent sector then inherits the current [visibility bounds](docs/RENDERING.md#projecting-a-sector-opening). At that position Polymer kept 386 candidate sectors. [Bypassing the test](docs/TESTING.md#polymer-portal-control) left just one and reproduced the missing street.
+
+### New in 0.1.21 · Ion Fury voxels in Polymer
+
+The voxel artwork ships with *Ion Fury* and *Aftershock*. EDuke32’s [`vox2poly`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/voxmodel.cpp#L428-L528) already merged exposed voxel faces into textured quads for Polymost. I connected that mesh loader to Polymer startup and added the draw path for sprite transforms, palettes, transparency and dynamic lights.
+
+When Polymer selects the first light for a mesh, I [compute one normal per clockwise quad](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L5144-L5173) with `normalize((p₃ − p₀) × (p₁ − p₀))`. I store it at all four corners in a [separate buffer](docs/RENDERING.md#ion-fury-voxel-meshes-and-light-passes). That adds 48 bytes per quad and keeps Polymost’s vertex layout unchanged.
 
 Start directly in **Polymer (ANGLE Metal)**. In *The Washington Institute*, walk around a medkit and toggle **Options → Display Setup → Voxels**. The box switches between the original sprite and the voxel mesh. The [medkit test](docs/TESTING.md#polymer-voxel-check) checks the geometry change. I used a [controlled point light](docs/TESTING.md#controlled-light-on-voxel-models) to measure the lighting contribution separately.
 
@@ -55,7 +89,9 @@ In EDuke32, **U** cycles Classic, native Polymost and Polymer if unbound. Select
 
 ## Build and verify
 
-Use an arm64 Mac, the Xcode Command Line Tools, GNU make, CMake, pkg-config and Python 3. Keep spaces out of the checkout path. The build compiles two engines with separate object directories. Packaging verifies the SHA-256 digest of a pinned Electron archive and extracts ANGLE’s `libEGL` and `libGLESv2`.
+[`build-metal.sh`](build-metal.sh) builds `eduke32` and `voidsw` with `METAL_BACKEND=1`. On arm64, [`GNUmakefile`](GNUmakefile#L321-L340) selects the C++ Classic rasterizer and compiles the Metal backend as Objective-C++. Native Polymost [compiles its shaders](source/build/src/polymost_metal.mm#L566-L583) for the selected GPU at runtime.
+
+Use an arm64 Mac, the Xcode Command Line Tools, GNU make, CMake, pkg-config and Python 3. Keep spaces out of the checkout path. Packaging verifies the SHA-256 digest of a pinned Electron archive and extracts ANGLE’s `libEGL` and `libGLESv2`.
 
 ```sh
 shasum -c vendor/source-sha256.txt

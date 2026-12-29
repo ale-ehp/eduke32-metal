@@ -2,7 +2,7 @@
 
 In [EDuke32 Metal 0.1.21 Beta](https://github.com/ale-ehp/eduke32-metal/tree/v0.1.21-beta), the CPU produces a different input for each renderer. Classic fills a framebuffer with palette indices. Native Polymost builds a stream of clip-space triangles. Polymer submits surfaces and light passes through OpenGL. The source links use the release tag, based on EDuke32 r10673-0baaeaab4. I added the [measurement scripts](TESTING.md#native-metal-draw-counts) after release.
 
-[Classic columns](#classic-translucent-columns) · [Polymost visibility](#polymost-visibility) · [Draw batching](#batching-without-reordering) · [ART filtering](#indexed-art-and-texture-filtering) · [GPU memory](#apple-gpu-memory-and-synchronization) · [Portals](#projecting-a-sector-opening) · [Voxels](#ion-fury-voxel-meshes-and-light-passes)
+[Classic columns](#classic-translucent-columns) · [Polymost visibility](#polymost-visibility) · [Draw batching](#batching-without-reordering) · [ART filtering](#indexed-art-and-texture-filtering) · [GPU memory](#apple-gpu-memory-and-synchronization) · [GL4ES and ANGLE](#polymer-on-the-compatibility-path) · [Renderer diagnostics](#identifying-the-active-renderer) · [Portals](#projecting-a-sector-opening) · [Voxels](#ion-fury-voxel-meshes-and-light-passes)
 
 ## Where the frame starts
 
@@ -105,7 +105,40 @@ At [one-to-one UHD with pacing](https://github.com/ale-ehp/eduke32-metal/blob/v0
 
 ## Polymer on the compatibility path
 
-[`metal_backend.mm`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/metal_backend.mm#L159-L221) creates an SDL Metal view, requests the ANGLE Metal backend, creates an ES 3 context and checks the reported renderer. Even native Polymost starts with a compatibility context. [On a mode change](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/metal_backend.mm#L375-L405), I drain pending native work, use `eglMakeCurrent` to select a 1 × 1 pbuffer for native rendering or the window surface for ANGLE, then restore the swap interval. The initialization draw on the window is never presented.
+In [`makeContext`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/metal_backend.mm#L159-L229) I set `EGL_PLATFORM_ANGLE_TYPE_ANGLE` to `EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE` in the call to `eglGetPlatformDisplayEXT`, request an OpenGL ES 3 context and check that `GL_RENDERER` contains `Metal`. I then give GL4ES a function that resolves OpenGL ES entry points in ANGLE. [The loader](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/metal_backend.mm#L119-L145) opens `libEGL.dylib` and `libGLESv2.dylib` from ANGLE and `libGL.dylib` from GL4ES.
+
+### From a voxel draw to Metal
+
+1. **EDuke32** sets the [model-view matrix and vertex arrays](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L5243-L5288) for the voxel mesh. Each material pass calls `glDrawElements` with six indices per quad. [`polymer_bindmaterial`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L5970-L6060) builds a bit mask from the material and current light. [`polymer_getprogram`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L2829-L2833) looks up that mask in a cache. On a miss, [`polymer_compileprogram`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L6507-L6567) concatenates the selected GLSL fragments and links a program.
+2. **GL4ES** tracks the [matrix stack](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/metal-deps/gl4es-src/src/gl/matrix.c#L177-L215) and [vertex and normal array state](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/metal-deps/gl4es-src/src/gl/gl4es.c#L74-L115) that Polymer sets through the desktop GL API. Its [`glShaderSource` wrapper](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/metal-deps/gl4es-src/src/gl/shader.c#L147-L184) calls `ConvertShader` when the input needs conversion to GLSL ES.
+3. **ANGLE** selects [MSL output](https://github.com/google/angle/blob/c5bf49e78850a5335a8fa2a7bfb53b559fbfc927/src/libANGLE/renderer/metal/CompilerMtl.mm#L20-L26) for the Metal shader translator. Its [program implementation](https://github.com/google/angle/blob/c5bf49e78850a5335a8fa2a7bfb53b559fbfc927/src/libANGLE/renderer/metal/ProgramMtl.mm#L289-L333) builds Metal shader libraries. Its [command encoder](https://github.com/google/angle/blob/c5bf49e78850a5335a8fa2a7bfb53b559fbfc927/src/libANGLE/renderer/metal/mtl_command_buffer.mm#L315-L332) issues the indexed draw. These links point to the [base revision used by Electron](BUILD.md#dependency-revisions).
+
+### Identifying the active renderer
+
+All three hardware modes initialize ANGLE. In a window, [switching to native Polymost](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/metal_backend.mm#L375-L405) drains outstanding Metal work and binds the compatibility context to a 1 × 1 EGL pbuffer. The native renderer takes over the `CAMetalLayer`. Switching back binds EGL to the window again. The initial compatibility draw is never presented.
+
+For the offscreen test, I ran Duke Nukem 3D Shareware E1L1 on an M4 Pro with 0.1.21 Beta. All three logs identified the same ANGLE Metal device. Both Polymost paths also reported the same EDuke32 renderer number. To distinguish them, [the QA runner](../scripts/qa-metal.py#L282-L289) checks which render target the engine created.
+
+| `--compare-renderer` | `renderer` in `renderer.csv` | Marker in `boot.log` |
+| --- | ---: | --- |
+| `polymost` | 3 | `Metal room offscreen` |
+| `polymost-angle` | 3 | `EDuke32 QA EGL pbuffer 3840x2160` |
+| `polymer` | 4 | `EDuke32 QA EGL pbuffer 3840x2160` and `Initializing Polymer subsystem` |
+
+The 3840 × 2160 pbuffer replaces the window for these offscreen GL tests. It is separate from the 1 × 1 pbuffer used while native Metal draws the scene.
+
+```sh
+app="/path/to/EDuke32 Metal Beta.app"
+grp="/path/to/DUKE3D.GRP"
+run=$(mktemp -d)
+for mode in polymost polymost-angle polymer
+do
+    python3 -B scripts/qa-metal.py "$app" "$grp" "$run/$mode" \
+        --background --offscreen --compare-renderer "$mode" || break
+    head -n 2 "$run/$mode/renderer.csv"
+    grep -E 'Metal room offscreen|EDuke32 QA EGL pbuffer|Initializing Polymer subsystem' "$run/$mode/boot.log"
+done
+```
 
 ### Projecting a sector opening
 

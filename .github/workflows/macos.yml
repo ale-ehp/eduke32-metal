@@ -42,6 +42,8 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           shasum -c vendor/source-sha256.txt
+      - name: Test launcher archive selection without game data
+        run: python3 scripts/test-launcher-archives.py
       - name: Build EDuke32 and VoidSW
         run: ./build-metal.sh
       - name: Test audio failure and recovery without a device

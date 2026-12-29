@@ -40,6 +40,7 @@ The [macOS workflow](../.github/workflows/macos.yml) builds EDuke32 and VoidSW o
 ```sh
 python3 -B scripts/check-project.py
 python3 -B scripts/test-metal-qa.py
+python3 -B scripts/test-launcher-archives.py
 python3 -B scripts/test-metal-audio.py
 ./package-transfer.sh --public "dist/EDuke32 Metal Beta.app" dist/app.zip
 python3 -B scripts/check-metal-package.py dist/app.zip --runtime
@@ -47,6 +48,8 @@ sh scripts/check-nonmetal.sh
 ```
 
 The last check links EDuke32 and VoidSW with `METAL_BACKEND=0` in a temporary directory. It catches accidental references to Metal symbols in the ordinary macOS build and leaves the packaged engines untouched.
+
+The launcher test checks archive discovery from a linked folder using temporary files. To include a local Shadow Warrior archive, run `python3 -B scripts/test-launcher-archives.py --sw-grp /path/to/SW.GRP`. The test opens no game window and leaves the archive and player profiles untouched.
 
 The audio probe links temporary code against the existing engine objects. It requests an unsupported PCM format twice, checks that the failed mixer has no available voices, retries with the silent driver and checks shutdown. The probe never opens the physical output.
 

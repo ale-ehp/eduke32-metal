@@ -25,6 +25,8 @@ Try a medkit in *The Washington Institute*. Move around it and compare its silho
 
 ## Shadow Warrior
 
+In the 0.1.21 Beta download, choose the original `SW.GRP` or the folder containing it. The launcher in the current source tree also follows symbolic links to the archive and its folder.
+
 The Shadow Warrior profile runs the bundled VoidSW executable. In **Options → Screen Menu**, choose 8-bit **Colour** for Classic or 32-bit for Polymost. To use Polymer, select 32-bit **Colour**, enable **Polymer**, then choose **Apply Settings**. The VoidSW console accepts `setrendermode 0`, `setrendermode 3`, or `setrendermode 4` for Classic, Polymost, and Polymer, respectively.
 
 ## Profiles

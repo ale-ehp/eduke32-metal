@@ -113,7 +113,7 @@ static NSString *gameName(NSString *game)
     return names[game];
 }
 
-static NSDictionary *selectionAt(NSURL *url, BOOL *cancelled)
+static NSMutableArray<NSDictionary *> *gameChoicesAt(NSURL *url)
 {
     NSFileManager *fm = NSFileManager.defaultManager;
     BOOL isFolder;
@@ -121,18 +121,32 @@ static NSDictionary *selectionAt(NSURL *url, BOOL *cancelled)
         return nil;
     NSArray<NSURL *> *files;
     if (isFolder)
-        files = [fm contentsOfDirectoryAtURL:url includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
+        files = [fm contentsOfDirectoryAtURL:url.URLByResolvingSymlinksInPath includingPropertiesForKeys:nil
+                                     options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
     else
         files = @[url];
     NSMutableArray<NSDictionary *> *choices = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
     for (NSURL *file in files)
     {
         if ([file.pathExtension caseInsensitiveCompare:@"grp"] != NSOrderedSame)
             continue;
-        NSString *game = gameAt(file);
+        // Check the same file the profile will reopen. SW's size check would
+        // otherwise measure the link while the CRC reads its target.
+        NSURL *archive = file.URLByResolvingSymlinksInPath;
+        if (!archive.path.length || [seen containsObject:archive.path])
+            continue;
+        [seen addObject:archive.path];
+        NSString *game = gameAt(archive);
         if (game)
-            [choices addObject:@{@"Game": game, @"Archive": file.URLByResolvingSymlinksInPath.path}];
+            [choices addObject:@{@"Game": game, @"Archive": archive.path}];
     }
+    return choices;
+}
+
+static NSDictionary *selectionAt(NSURL *url, BOOL *cancelled)
+{
+    NSMutableArray<NSDictionary *> *choices = gameChoicesAt(url);
     if (choices.count <= 1)
         return choices.firstObject;
     NSSize size = NSMakeSize(400, 26);

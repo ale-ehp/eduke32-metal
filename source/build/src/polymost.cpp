@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-10, 2026-12-17.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-10, 2026-12-17, 2026-12-18, 2026-12-24.
 
 /**************************************************************************************************
 "POLYMOST" code originally written by Ken Silverman

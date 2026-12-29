@@ -125,7 +125,8 @@ void setupLibraries() {
     SDL_free(base);
     auto load = [&](const char *name) {
         char file[4096];
-        if (snprintf(file,sizeof(file),"%s/%s",path.c_str(),name) >= sizeof(file))
+        int const length = snprintf(file, sizeof(file), "%s/%s", path.c_str(), name);
+        if (length < 0 || static_cast<size_t>(length) >= sizeof(file))
             fail(name);
         void *lib = dlopen(file, RTLD_LOCAL|RTLD_NOW|RTLD_FIRST);
         if (!lib) { fprintf(stderr,"EDuke32 Metal dlopen %s: %s\n",file,dlerror()); fail(name); }

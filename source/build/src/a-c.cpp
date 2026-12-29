@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-24.
+
 // A.ASM replacement using C
 // Mainly by Ken Silverman, with things melded with my port by
 // Jonathon Fowler (jf@jonof.id.au)

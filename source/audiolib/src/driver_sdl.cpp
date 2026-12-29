@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-08.
+// Modified for the EDuke32 Metal beta on 2026-12-08, 2026-12-24.
 
 /*
  Copyright (C) 2009 Jonathon Fowler <jf@jonof.id.au>

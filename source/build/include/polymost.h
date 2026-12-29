@@ -1,5 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-10, 2026-12-24.
-// Modified for the EDuke32 Metal beta on 2026-12-06.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-10, 2026-12-18, 2026-12-24.
 
 #ifndef polymost_h_
 # define polymost_h_

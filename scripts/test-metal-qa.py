@@ -68,14 +68,30 @@ class MetalQA(unittest.TestCase):
         self.assertIn("gamevar ATgo 1", outdoors)
         self.assertIn("setvar ATpos 0\n    setvar ATjump 0\n    startlevel", outdoors)
 
+    def test_voxels_only_needs_just_ion_fury_and_exercises_both_filters(self):
+        (self.root / "fury").mkdir()
+        for filename in ("fury.grp", "fury.grpinfo"):
+            (self.root / "fury" / filename).touch()
+        with patch.object(sys, "argv", ["qa-metal-returns.py", str(self.root), "--voxels-only"]), \
+             patch.object(os, "chdir"), patch.object(returns, "build", return_value="probe") as build, \
+             patch.object(returns, "capture", return_value=("A", "B", "C")) as capture, \
+             contextlib.redirect_stdout(io.StringIO()):
+            returns.main()
+        self.assertEqual(build.call_count, 1)
+        self.assertFalse(build.call_args.args[1])
+        self.assertEqual([call.args for call in capture.call_args_list],
+                         [("probe", self.root.resolve(), "polymer", "voxels", f) for f in (0, 5)])
+
     def test_polymer_voxel_check_rejects_missing_meshes_and_camera_drift(self):
         header = ("EDuke32 QA EGL pbuffer 3840x2160\nno input focus\nTest map\n"
                   "Audio output disabled for this session.\n'r_vsync' is '0'\n"
                   "'r_maxfps' is '-2'\n'r_texfilter' is '0'\n")
-        for angle, reason in ((0, "No voxel meshes"), (1, "voxel on/off camera")):
+        partial = "Generated 3D meshes for 4 voxels\nCould not build voxel mesh for test.kvx\n"
+        for angle, messages, reason in ((0, "", "No voxel meshes"), (1, "", "voxel on/off camera"),
+                                        (0, partial, "mesh failed")):
             cameras = "".join(f"QA cam {i} 1 2 3 {a} 5 6 mode 4\n"
                               for i, a in enumerate((0, angle, 256, 0)))
-            (self.root / "boot.log").write_text(header + cameras)
+            (self.root / "boot.log").write_text(header + cameras + messages)
             with self.assertRaisesRegex(RuntimeError, reason):
                 returns.verify(self.root, "polymer", "Test map", 0, voxel_view=True)
 

@@ -37,9 +37,25 @@ Start with the macOS window and render surface lifecycle. Agree on the integrati
 | 3. Native Polymost | [Draw submission and MSL](../source/build/src/polymost_metal.mm), [Polymost integration](../source/build/src/polymost.cpp) | Indexed ART sampling, palette and shade, masking, depth, transparent draws, vertex reuse and frame completion |
 | 4. Polymer voxels | [Mesh preparation](../source/build/src/engine.cpp), [voxel data](../source/build/src/voxmodel.cpp), [skin lifetime](../source/build/src/mdsprite.cpp), [Polymer](../source/build/src/polymer.cpp), [implementation commit](https://github.com/ale-ehp/eduke32-metal/commit/bf9e962) | `videoProcessVoxels` at direct startup, `polymer_drawvoxel`, normals, texture orientation, palettes, dynamic light passes and sprite fallback |
 
-In r10673, Classic already has a software voxel path. Mesh preparation for the hardware renderers ran on Polymost startup. Polymer skipped voxel models. The port shares the mesh preparation step and submits the geometry through Polymer’s materials and lights. This change can be reviewed independently of the native MSL draw path.
-
 The Finder launcher, audio output picker, dependency repair, distribution scripts, vendored libraries and test tours can stay outside the initial platform patch. [Build details](BUILD.md) · [Test matrix](TESTING.md)
+
+## Ion Fury voxels in Polymer
+
+The original voxel artwork comes from the game. The [renderer change](https://github.com/ale-ehp/eduke32-metal/commit/bf9e96229eba69595b6279ec34c958ca592d140d) makes that artwork visible in Polymer. It can be reviewed separately from native Metal.
+
+In the **r10673** snapshot, Classic draws voxels in software. Polymost prepares polygon meshes on startup. Polymer skips voxel models. This port runs `videoProcessVoxels` for both hardware renderers, including a direct launch in Polymer. No preliminary switch to Polymost is needed.
+
+In [polymer.cpp](../source/build/src/polymer.cpp), `polymer_drawvoxel` positions the mesh using the sprite’s pivot, scale, offsets and flips. It sets up the palette or diffuse texture and reuses Polymer’s light selection and material passes. `polymer_bindvoxelnormals` builds a normal for each face when lighting needs it. Disabling automatic voxel replacements restores the original sprites for the medkits.
+
+### Reproduce the comparison
+
+After [building and packaging](BUILD.md), place your local `fury.grp` and `fury.grpinfo` together in `/path/to/data/fury/`. This test only needs Ion Fury.
+
+```sh
+python3 -B scripts/qa-metal-returns.py /path/to/data --voxels-only
+```
+
+In *The Washington Institute*, the test draws the same medkits with replacements on and off, faces a hydrant, then returns to the first view with replacements on. The test checks the medkit region for a visible difference and requires an exact match of the entire first and last 4K frames. [Measured results](TESTING.md#polymer-voxel-check)
 
 ## Provenance
 

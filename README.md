@@ -13,7 +13,7 @@ Play Duke Nukem 3D, Ion Fury, Aftershock and Shadow Warrior on an Apple silicon 
 
 Start **Ion Fury** or **Aftershock** directly in **Polymer (ANGLE Metal)**. The renderer now draws the games’ voxel models with dynamic lighting. Turn **Options → Display Setup → Voxels** off and on to compare the original sprites with the 3D objects. No separate model pack is required.
 
-In *The Washington Institute*, try looking at a medkit from different angles. The [4K test](docs/TESTING.md#exact-return-frames) changes the setting at a fixed camera, looks at a hydrant, then checks that the original view returns pixel for pixel. The test installation generated 260 voxel meshes.
+In *The Washington Institute*, try looking at a medkit from different angles. The [4K test](docs/TESTING.md#polymer-voxel-check) changes the setting at a fixed camera, looks at a hydrant, then checks that the original view returns pixel for pixel. The test installation generated 260 voxel meshes. [How Polymer draws the voxels and how to reproduce the test](docs/UPSTREAM-PROPOSAL.md#ion-fury-voxels-in-polymer)
 
 This beta also fixes filtered ART shading, mirror artifacts, missing sky panels and a disappearing street at a sector boundary. [Changes and test coverage](docs/TESTING.md#0121-beta)
 

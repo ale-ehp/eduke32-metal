@@ -18,6 +18,17 @@ Apple M4 Pro, macOS 27.2.1. Game data and saves stay local. The [Mac review guid
 | [Audio startup](https://github.com/ale-ehp/eduke32-metal/issues/36) | Simulated device failure during a nine-second Ion Fury launch, with effects enabled | The device error remained visible. False reports of corrupt effects went from 817 to zero. A separate device-free test exercised two failures, a silent retry and shutdown. |
 | App ZIP | Clean extraction, arm64, signatures, dependencies and offline repair | All nine signed binaries passed inspection. The eight files in the recovery archive matched their installed copies byte for byte. |
 
+### Polymer voxel check
+
+The [Ion Fury comparison](UPSTREAM-PROPOSAL.md#reproduce-the-comparison) starts directly in Polymer, with a fresh profile for each filter. Only the local `fury/` directory is required. The probe samples RGB every fourth pixel along each axis in the medkit region of *The Washington Institute*, away from the HUD. The final comparison includes every pixel and the alpha channel.
+
+| `r_texfilter` | Meshes built | RGB samples changed with replacements off | First and last frame, replacements on |
+| --- | ---: | ---: | --- |
+| 0 | 260 | 20,990 of 42,640 | All 33,177,600 bytes identical |
+| 5 | 260 | 22,377 of 42,640 | All 33,177,600 bytes identical |
+
+These counts describe the local test installation. Other data revisions may differ. The check rejects a missing mesh batch, any mesh load failure, camera drift, fewer than 500 changed samples or a single byte of drift in the return frame. The two filters are checked independently.
+
 ### Atomic map tour
 
 Use a local copy of Duke Nukem 3D Atomic Edition. The normal route reads the GRP directory and requires all 41 maps. The outdoor coordinates are specific to Atomic 1.4, CRC32 `f514a6ac`.

@@ -252,8 +252,11 @@ def verify(directory, renderer, expected, texture_filter, voxel_view=False):
     if voxel_view:
         if poses[0] != poses[1] or poses[0] != poses[3] or poses[0] == poses[2]:
             raise RuntimeError("Incorrect voxel on/off camera sequence")
-        if not re.search(r"Generated 3D meshes for [1-9]\d* voxels", log):
+        meshes = re.search(r"Generated 3D meshes for ([1-9]\d*) voxels", log)
+        if not meshes:
             raise RuntimeError("No voxel meshes were generated")
+        if "Could not build voxel mesh for " in log:
+            raise RuntimeError("A voxel mesh failed to load")
     elif poses[0] != poses[3] or len(set(poses)) != 3:
         raise RuntimeError("The camera did not visit three views and return to the start")
     paths = [directory / f"capture.{i:02d}.raw" for i in range(4)]
@@ -279,6 +282,8 @@ def verify(directory, renderer, expected, texture_filter, voxel_view=False):
                       for i in range((3840*y+760)*4, (3840*y+2070)*4, 16))
         if changed < 500:
             raise RuntimeError("Disabling voxel replacements did not change the medkits")
+        print(f"Polymer filter {texture_filter}: {meshes[1]} meshes, {changed} medkit-area RGB samples changed, "
+              f"{SIZE} bytes identical on return", flush=True)
     if samples:
         check_portal(samples)
     if len(set(digests)) != 3:
@@ -392,25 +397,34 @@ def engine_checks(probe, data):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("data", type=Path, help="Local folder containing atomic, fury and sw subfolders")
-    parser.add_argument("--engine-checks", action="store_true",
-                        help="Also test map startup and repeat Polymer lighting across four launches")
+    parser.add_argument("data", type=Path, help="Parent of the local game folders (only fury/ for --voxels-only)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--engine-checks", action="store_true",
+                      help="Also test map startup and repeat Polymer lighting across four launches")
+    mode.add_argument("--voxels-only", action="store_true",
+                      help="Run the two Ion Fury Polymer medkit checks without any other games")
     args = parser.parse_args()
     data = args.data.resolve()
     if args.engine_checks and not (data / "duke/DUKE3D.GRP").is_file():
         parser.error("--engine-checks requires duke/DUKE3D.GRP from Duke 3D Shareware")
-    for path in ("atomic/duke3d.grp", "atomic/PLATOON.GRP", "atomic/PLATOON.GAM",
-                 "fury/fury.grp", "fury/fury.grpinfo", "sw/SW.GRP", "sw/SW.RTS"):
+    required = ["fury/fury.grp", "fury/fury.grpinfo"]
+    if not args.voxels_only:
+        required.extend(["atomic/duke3d.grp", "atomic/PLATOON.GRP", "atomic/PLATOON.GAM", "sw/SW.GRP", "sw/SW.RTS"])
+    for path in required:
         if not (data / path).is_file():
             parser.error(f"Missing {path}")
     os.chdir(ROOT)
     with tempfile.TemporaryDirectory(prefix="metal-returns-") as tmp:
-        for sw in (True, False):
+        voxel_cases = [("polymer", "voxels", f) for f in (0, 5)]
+        for sw in ((False,) if args.voxels_only else (True, False)):
             probe = build(Path(tmp) / ("sw" if sw else "duke"), sw)
-            cases = [(mode, i, 0) for mode in ("sw", "sw-polymer") for i in range(1, 5)] if sw else [
-                ("polymer", ("platoon", 1, 2), 0), ("native", "aftershock", 0),
-                ("native", "aftershock", 5), ("polymer", "aftershock", 0),
-                ("polymer", "voxels", 0), ("polymer", "voxels", 5)]
+            if sw:
+                cases = [(renderer, i, 0) for renderer in ("sw", "sw-polymer") for i in range(1, 5)]
+            elif args.voxels_only:
+                cases = voxel_cases
+            else:
+                cases = [("polymer", ("platoon", 1, 2), 0), ("native", "aftershock", 0),
+                         ("native", "aftershock", 5), ("polymer", "aftershock", 0)] + voxel_cases
             for case in cases:
                 digests = capture(probe, data, *case)
                 print("PASS", *case, digests[0], flush=True)

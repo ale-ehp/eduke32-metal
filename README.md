@@ -68,34 +68,64 @@ Start directly in **Polymer (ANGLE Metal)**. In *The Washington Institute*, walk
 
 #### Voxel and sprite comparison
 
-Each GIF shows **voxels for 4 seconds**, then **sprites for 4 seconds**. Hover over a GIF for both frame rates.
+Each view alternates between **voxels** and **sprites** every four seconds. Hover over an image for both frame rates.
 
 <p align="center">
-  <img width="49%" src="docs/images/ion-fury/medkit.gif" alt="A white medical case and two upright magazines in a pink-lit room, alternating between voxels and sprites." title="Cultural Divide · Voxels 1,520 FPS · Sprites 1,554 FPS · 4K offscreen">
-  <img width="49%" src="docs/images/ion-fury/hydrant.gif" alt="A green fire hydrant on a city street between two parked cars, alternating between voxels and sprites." title="The Washington Institute · Voxels 125 FPS · Sprites 127 FPS · 4K offscreen">
+  <picture>
+    <source media="(max-width: 395px)" srcset="docs/images/ion-fury/medkit-159.webp">
+    <source media="(max-width: 500px)" srcset="docs/images/ion-fury/medkit-208.webp">
+    <source media="(max-width: 1100px)" srcset="docs/images/ion-fury/medkit-320.webp">
+    <img width="49%" src="docs/images/ion-fury/medkit-411.webp" alt="A white medical case and two upright magazines in a pink-lit room, alternating between voxels and sprites." title="Cultural Divide · Voxels 1,520 FPS · Sprites 1,554 FPS · 4K offscreen">
+  </picture>
+  <picture>
+    <source media="(max-width: 395px)" srcset="docs/images/ion-fury/hydrant-159.webp">
+    <source media="(max-width: 500px)" srcset="docs/images/ion-fury/hydrant-208.webp">
+    <source media="(max-width: 1100px)" srcset="docs/images/ion-fury/hydrant-320.webp">
+    <img width="49%" src="docs/images/ion-fury/hydrant-411.webp" alt="A green fire hydrant on a city street between two parked cars, alternating between voxels and sprites." title="The Washington Institute · Voxels 125 FPS · Sprites 127 FPS · 4K offscreen">
+  </picture>
   <br>
-  <img width="49%" src="docs/images/ion-fury/arcade.gif" alt="A red can in front of the neon sign at Flynn’s Arcade, alternating between voxels and sprites." title="The All-Seeing Eye · Voxels 573 FPS · Sprites 595 FPS · 4K offscreen">
-  <img width="49%" src="docs/images/ion-fury/diner.gif" alt="A hamburger and an open carton of noodles on a diner counter, alternating between voxels and sprites." title="D.C. Meltdown · Voxels 366 FPS · Sprites 374 FPS · 4K offscreen">
+  <picture>
+    <source media="(max-width: 395px)" srcset="docs/images/ion-fury/arcade-159.webp">
+    <source media="(max-width: 500px)" srcset="docs/images/ion-fury/arcade-208.webp">
+    <source media="(max-width: 1100px)" srcset="docs/images/ion-fury/arcade-320.webp">
+    <img width="49%" src="docs/images/ion-fury/arcade-411.webp" alt="A red can in front of the neon sign at Flynn’s Arcade, alternating between voxels and sprites." title="The All-Seeing Eye · Voxels 573 FPS · Sprites 595 FPS · 4K offscreen">
+  </picture>
+  <picture>
+    <source media="(max-width: 395px)" srcset="docs/images/ion-fury/diner-159.webp">
+    <source media="(max-width: 500px)" srcset="docs/images/ion-fury/diner-208.webp">
+    <source media="(max-width: 1100px)" srcset="docs/images/ion-fury/diner-320.webp">
+    <img width="49%" src="docs/images/ion-fury/diner-411.webp" alt="A hamburger and an open carton of noodles on a diner counter, alternating between voxels and sprites." title="D.C. Meltdown · Voxels 366 FPS · Sprites 374 FPS · 4K offscreen">
+  </picture>
   <br>
-  <img width="49%" src="docs/images/ion-fury/first-aid.gif" alt="Two olive green first aid bags against a concrete wall, alternating between voxels and sprites." title="The Washington Institute · Voxels 1,564 FPS · Sprites 1,601 FPS · 4K offscreen">
-  <img width="49%" src="docs/images/ion-fury/armor-shard.gif" alt="A blue-edged armor shard beside a large pink drink cup, alternating between voxels and sprites." title="The All-Seeing Eye · Voxels 1,503 FPS · Sprites 1,540 FPS · 4K offscreen">
+  <picture>
+    <source media="(max-width: 395px)" srcset="docs/images/ion-fury/first-aid-159.webp">
+    <source media="(max-width: 500px)" srcset="docs/images/ion-fury/first-aid-208.webp">
+    <source media="(max-width: 1100px)" srcset="docs/images/ion-fury/first-aid-320.webp">
+    <img width="49%" src="docs/images/ion-fury/first-aid-411.webp" alt="Two olive green first aid bags against a concrete wall, alternating between voxels and sprites." title="The Washington Institute · Voxels 1,564 FPS · Sprites 1,601 FPS · 4K offscreen">
+  </picture>
+  <picture>
+    <source media="(max-width: 395px)" srcset="docs/images/ion-fury/armor-shard-159.webp">
+    <source media="(max-width: 500px)" srcset="docs/images/ion-fury/armor-shard-208.webp">
+    <source media="(max-width: 1100px)" srcset="docs/images/ion-fury/armor-shard-320.webp">
+    <img width="49%" src="docs/images/ion-fury/armor-shard-411.webp" alt="A blue-edged armor shard beside a large pink drink cup, alternating between voxels and sprites." title="The All-Seeing Eye · Voxels 1,503 FPS · Sprites 1,540 FPS · 4K offscreen">
+  </picture>
 </p>
 
 <details>
-<summary>Still frames and frame rates, side by side</summary>
+<summary>Frame rates for all six views</summary>
 
-| Voxel meshes | Original sprites |
-| --- | --- |
-| ![Medkit and SMG magazines, voxels](docs/images/ion-fury/medkit-voxels.jpg)<br>Medkit and SMG magazines · 1,520 FPS | ![Medkit and SMG magazines, sprites](docs/images/ion-fury/medkit-sprites.jpg)<br>Medkit and SMG magazines · 1,554 FPS |
-| ![Fire hydrant, voxels](docs/images/ion-fury/hydrant-voxels.jpg)<br>Fire hydrant · 125 FPS | ![Fire hydrant, sprites](docs/images/ion-fury/hydrant-sprites.jpg)<br>Fire hydrant · 127 FPS |
-| ![Soda can, voxels](docs/images/ion-fury/arcade-voxels.jpg)<br>Soda can · 573 FPS | ![Soda can, sprites](docs/images/ion-fury/arcade-sprites.jpg)<br>Soda can · 595 FPS |
-| ![Burger and noodles, voxels](docs/images/ion-fury/diner-voxels.jpg)<br>Burger and noodles · 366 FPS | ![Burger and noodles, sprites](docs/images/ion-fury/diner-sprites.jpg)<br>Burger and noodles · 374 FPS |
-| ![First aid bags, voxels](docs/images/ion-fury/first-aid-voxels.jpg)<br>First aid bags · 1,564 FPS | ![First aid bags, sprites](docs/images/ion-fury/first-aid-sprites.jpg)<br>First aid bags · 1,601 FPS |
-| ![Armor shard and cup, voxels](docs/images/ion-fury/armor-shard-voxels.jpg)<br>Armor shard and cup · 1,503 FPS | ![Armor shard and cup, sprites](docs/images/ion-fury/armor-shard-sprites.jpg)<br>Armor shard and cup · 1,540 FPS |
+| Scene | Map | Voxels (FPS) | Sprites (FPS) |
+| --- | --- | ---: | ---: |
+| Medkit and SMG magazines | Cultural Divide | 1,520 | 1,554 |
+| Fire hydrant | The Washington Institute | 125 | 127 |
+| Soda can | The All-Seeing Eye | 573 | 595 |
+| Burger and noodles | D.C. Meltdown | 366 | 374 |
+| First aid bags | The Washington Institute | 1,564 | 1,601 |
+| Armor shard and cup | The All-Seeing Eye | 1,503 | 1,540 |
+
+I captured each pair in *Ion Fury* with Polymer on an M4 Pro. I fixed the camera, paused the simulation and changed only `usevoxels`. The FPS labels show five-second offscreen averages at 3840 × 2160 with VSync and the frame cap disabled. [Frame counts and camera coordinates](docs/measurements/ion-fury-polymer-0.1.21.csv)
 
 </details>
-
-I captured each pair in *Ion Fury* with Polymer on an M4 Pro. I fixed the camera, paused the simulation and changed only `usevoxels`. The FPS labels show five-second offscreen averages at 3840 × 2160 with VSync and the frame cap disabled. I scaled the GIFs to 1920 × 1080. [Frame counts and camera coordinates](docs/measurements/ion-fury-polymer-0.1.21.csv)
 
 ## Run the app
 

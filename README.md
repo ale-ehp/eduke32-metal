@@ -66,9 +66,36 @@ When Polymer selects the first light for a mesh, I [compute one normal per clock
 
 Start directly in **Polymer (ANGLE Metal)**. In *The Washington Institute*, walk around a medkit and toggle **Options → Display Setup → Voxels**. The box switches between the original sprite and the voxel mesh. The [medkit test](docs/TESTING.md#polymer-voxel-check) checks the geometry change. I used a [controlled point light](docs/TESTING.md#controlled-light-on-voxel-models) to measure the lighting contribution separately.
 
-![An illuminated cinema marquee on the left and a burning dumpster farther down the street.](docs/images/duke3d-hollywood-holocaust-polymer.jpg)
+#### Voxel and sprite comparison
 
-*The street outside the cinema in Hollywood Holocaust (Duke Nukem 3D, E1L1), rendered with Polymer via GL4ES and ANGLE Metal.*
+**[Open the interactive 4K gallery](https://ale-ehp.github.io/eduke32-metal/)** · Hover over a thumbnail for both frame rates. Select a scene, then hover over the image or tap it to see the original sprites.
+
+<p align="center">
+  <a href="https://ale-ehp.github.io/eduke32-metal/#medkit"><img width="49%" src="docs/images/ion-fury/medkit-voxels.jpg" alt="A white medical case and two upright magazines in a pink-lit room. Open the 4K comparison." title="Cultural Divide · Voxels 1,520 FPS · Sprites 1,554 FPS · 4K offscreen"></a>
+  <a href="https://ale-ehp.github.io/eduke32-metal/#hydrant"><img width="49%" src="docs/images/ion-fury/hydrant-voxels.jpg" alt="A green fire hydrant on a city street between two parked cars. Open the 4K comparison." title="The Washington Institute · Voxels 125 FPS · Sprites 127 FPS · 4K offscreen"></a>
+  <br>
+  <a href="https://ale-ehp.github.io/eduke32-metal/#arcade"><img width="49%" src="docs/images/ion-fury/arcade-voxels.jpg" alt="A red can in front of the neon sign at Flynn’s Arcade. Open the 4K comparison." title="The All-Seeing Eye · Voxels 573 FPS · Sprites 595 FPS · 4K offscreen"></a>
+  <a href="https://ale-ehp.github.io/eduke32-metal/#diner"><img width="49%" src="docs/images/ion-fury/diner-voxels.jpg" alt="A hamburger and an open carton of noodles on a diner counter. Open the 4K comparison." title="D.C. Meltdown · Voxels 366 FPS · Sprites 374 FPS · 4K offscreen"></a>
+  <br>
+  <a href="https://ale-ehp.github.io/eduke32-metal/#first-aid"><img width="49%" src="docs/images/ion-fury/first-aid-voxels.jpg" alt="Two olive green first aid bags against a concrete wall. Open the 4K comparison." title="The Washington Institute · Voxels 1,564 FPS · Sprites 1,601 FPS · 4K offscreen"></a>
+  <a href="https://ale-ehp.github.io/eduke32-metal/#armor-shard"><img width="49%" src="docs/images/ion-fury/armor-shard-voxels.jpg" alt="A blue-edged armor shard beside a large pink drink cup. Open the 4K comparison." title="The All-Seeing Eye · Voxels 1,503 FPS · Sprites 1,540 FPS · 4K offscreen"></a>
+</p>
+
+<details>
+<summary>Compare the six pairs side by side in this README</summary>
+
+| Voxel meshes | Original sprites |
+| --- | --- |
+| ![Medkit and SMG magazines, voxels](docs/images/ion-fury/medkit-voxels.jpg) | ![Medkit and SMG magazines, sprites](docs/images/ion-fury/medkit-sprites.jpg) |
+| ![Fire hydrant, voxels](docs/images/ion-fury/hydrant-voxels.jpg) | ![Fire hydrant, sprites](docs/images/ion-fury/hydrant-sprites.jpg) |
+| ![Soda can, voxels](docs/images/ion-fury/arcade-voxels.jpg) | ![Soda can, sprites](docs/images/ion-fury/arcade-sprites.jpg) |
+| ![Burger and noodles, voxels](docs/images/ion-fury/diner-voxels.jpg) | ![Burger and noodles, sprites](docs/images/ion-fury/diner-sprites.jpg) |
+| ![First aid bags, voxels](docs/images/ion-fury/first-aid-voxels.jpg) | ![First aid bags, sprites](docs/images/ion-fury/first-aid-sprites.jpg) |
+| ![Armor shard and cup, voxels](docs/images/ion-fury/armor-shard-voxels.jpg) | ![Armor shard and cup, sprites](docs/images/ion-fury/armor-shard-sprites.jpg) |
+
+</details>
+
+I captured each pair in *Ion Fury* with Polymer on an M4 Pro. I fixed the camera, paused the simulation and changed only `usevoxels`. The overlays show five-second offscreen averages at 3840 × 2160 with VSync and the frame cap disabled. [Frame counts, camera coordinates and image hashes](https://github.com/ale-ehp/eduke32-metal/blob/gh-pages/measurements.csv)
 
 ## Run the app
 

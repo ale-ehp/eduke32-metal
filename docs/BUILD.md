@@ -34,7 +34,10 @@ python3 -B scripts/test-metal-qa.py
 python3 -B scripts/test-metal-audio.py
 ./package-transfer.sh --public "dist/EDuke32 Metal Beta.app" dist/app.zip
 python3 -B scripts/check-metal-package.py dist/app.zip --runtime
+sh scripts/check-nonmetal.sh
 ```
+
+The last check links EDuke32 and VoidSW with `METAL_BACKEND=0` in a temporary directory. It catches accidental references to Metal symbols in the ordinary macOS build and leaves the packaged engines untouched.
 
 The audio probe links temporary code against the existing engine objects. It requests an unsupported PCM format twice, checks that the failed mixer has no available voices, retries with the silent driver and checks shutdown. The probe never opens the physical output.
 

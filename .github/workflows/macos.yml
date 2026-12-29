@@ -29,7 +29,7 @@ jobs:
           python3 -B scripts/test-metal-qa.py
   apple-silicon:
     name: Build, test and verify the app
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 30
     env:
       JOBS: '3'
@@ -51,3 +51,5 @@ jobs:
           ./package-metal-beta.sh
           ./package-transfer.sh --public "dist/EDuke32 Metal Beta.app" dist/app.zip
           python3 scripts/check-metal-package.py dist/app.zip
+      - name: Link both engines without the Metal backend
+        run: sh scripts/check-nonmetal.sh

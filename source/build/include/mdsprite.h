@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-25.
+
 #ifndef mdsprite_h_
 # define mdsprite_h_
 
@@ -212,8 +214,9 @@ typedef struct
     vec3f_t piv;
     int32_t is8bit;
     uint32_t texid8bit;
+    bool indexedTransposed;
 #ifdef USE_OPENGL
-    GLuint vbo, vboindex;
+    GLuint vbo, vboindex, vbonormals;
 #endif
 } voxmodel_t;
 
@@ -236,6 +239,7 @@ void voxvboalloc(voxmodel_t *vm);
 void voxvbofree(voxmodel_t *vm);
 #endif
 
+uint32_t voxbindtexture(voxmodel_t *m, uint8_t pal, bool indexed);
 void voxfree(voxmodel_t *m);
 voxmodel_t *voxload(const char *filnam);
 int32_t polymost_voxdraw(voxmodel_t *m, tspriteptr_t const tspr);

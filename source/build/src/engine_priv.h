@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-18.
+
 // "Build Engine & Tools" Copyright (c) 1993-1997 Ken Silverman
 // Ken Silverman's official web site: "http://www.advsys.net/ken"
 // See the included license file "BUILDLIC.TXT" for license info.

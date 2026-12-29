@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-29.
 
 // Base services interface declaration
 // for the Build Engine
@@ -85,8 +85,8 @@ void calc_ylookup(int32_t bpl, int32_t lastyidx);
 int32_t videoCheckMode(int32_t *x, int32_t *y, int32_t c, int32_t fs, int32_t forced);
 int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs);
 #if defined(__APPLE__) && defined(RENDERTYPESDL) && defined(USE_OPENGL) && defined(POLYMER)
-inline constexpr int videoUhdWidth = 3840;
-inline constexpr int videoUhdHeight = 2160;
+constexpr int videoUhdWidth = 3840;
+constexpr int videoUhdHeight = 2160;
 bool videoConfigureUhdTarget(bool enable);
 uint32_t videoUhdFramebuffer();
 #endif

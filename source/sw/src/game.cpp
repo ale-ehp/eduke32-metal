@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-09.
+// Modified for the EDuke32 Metal beta on 2026-12-09, 2026-12-18.
 
 //-------------------------------------------------------------------------
 /*

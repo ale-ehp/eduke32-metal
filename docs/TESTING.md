@@ -1,5 +1,140 @@
 # Compatibility and testing
 
+## 0.1.21 Beta
+
+### Manual playthroughs
+
+The port maintainer played each game in the Mac test set from start to finish in **Polymost** and again in **Polymer**, followed by a separate **noclip** pass to inspect geometry. This is the maintainer’s account of testing during development. The timed tours and fixed camera tests below are separate, repeatable checks. They do not measure campaign completion.
+
+### Release checks
+
+Apple M4 Pro, macOS 27.2.1. Game data and saves stay local. The [Mac review guide](UPSTREAM-PROPOSAL.md) includes a short test using a clean profile.
+
+| Check | Coverage | Observed result |
+| --- | --- | --- |
+| Duke Nukem 3D Atomic 1.4 | 41 map entries in each hardware renderer, then 26 outdoor starts in each | Both routes completed in order. The outdoor test verified open sky, noclip and jetpack inventory at each entry. |
+| Ion Fury with Aftershock | 28 campaign slots and 16 expansion slots per renderer, including Finito | All 44 slots passed in Polymost and Polymer. The menu paused the timer, the hub exit preserved movement, and fresh entries had valid wall coordinates. |
+| [Polymer voxels](https://github.com/ale-ehp/eduke32-metal/issues/39) | Direct startup and on/off comparison of the same medkits with filters 0 and 5 | The test installation built 260 meshes. Switching models off changed the medkits. Re-enabling them and returning to the same camera restored identical 4K pixels. |
+| [Audio startup](https://github.com/ale-ehp/eduke32-metal/issues/36) | Simulated device failure during a nine-second Ion Fury launch, with effects enabled | The device error remained visible. False reports of corrupt effects went from 817 to zero. A separate device-free test exercised two failures, a silent retry and shutdown. |
+| App ZIP | Clean extraction, arm64, signatures, dependencies and offline repair | All nine signed binaries passed inspection. The eight files in the recovery archive matched their installed copies byte for byte. |
+
+### Polymer voxel check
+
+The [Ion Fury comparison](UPSTREAM-PROPOSAL.md#reproduce-the-comparison) starts directly in Polymer, with a fresh profile for each filter. Only the local `fury/` directory is required. The probe samples RGB every fourth pixel along each axis in the medkit region of *The Washington Institute*, away from the HUD. The final comparison includes every pixel and the alpha channel.
+
+| `r_texfilter` | Meshes built | RGB samples changed with replacements off | First and last frame, replacements on |
+| --- | ---: | ---: | --- |
+| 0 | 260 | 20,990 of 42,640 | All 33,177,600 bytes identical |
+| 5 | 260 | 22,377 of 42,640 | All 33,177,600 bytes identical |
+
+These counts describe the local test installation. Other data revisions may differ. The check rejects a missing mesh batch, any mesh load failure, camera drift, fewer than 500 changed samples or a single byte of drift in the return frame. The two filters are checked independently.
+
+### Atomic map tour
+
+Use a local copy of Duke Nukem 3D Atomic Edition. The normal route reads the GRP directory and requires all 41 maps. The outdoor coordinates are specific to Atomic 1.4, CRC32 `f514a6ac`.
+
+```sh
+app="./dist/EDuke32 Metal Beta.app"
+grp="/path/to/duke3d.grp"
+python3 -B scripts/duke-atomic-tour.py --app "$app" --grp "$grp" --check
+python3 -B scripts/duke-atomic-tour.py --app "$app" --grp "$grp" --outdoors --noclip --check
+```
+
+Remove `--check` to play for 20 seconds per map in native Polymost and then Polymer. The tour uses separate profiles in `dist/atomic-tour/` and enables invincibility on entry. Start moving or press **G**. **Esc** pauses, **B** restarts the current map, **Page Up** and **Page Down** change maps, and **K** records a location in `markers.csv`. **U** displays the active renderer. The last Polymer map stays open. Use `--polymer-only` for a single Polymer pass.
+
+With `--noclip` the tour also supplies a jetpack on every map. **J** toggles flight, **Space** climbs and **Left Ctrl** descends with the default bindings.
+
+### Renderer checks
+
+These checks use Duke Nukem 3D shareware E1L1 (GRP checksum `983ad923`). Start each case with a fresh profile. Coordinates below are Build camera positions. The local readback probe froze the simulation after 90 game ticks and sampled the 3840 × 2160 output every 12 frames on an Apple M4 Pro.
+
+| Case | How to repeat | Expected result |
+| --- | --- | --- |
+| [Native Polymost filtering](https://github.com/ale-ehp/eduke32-metal/issues/22) | Compare `r_texfilter 0` and `r_texfilter 5` on the rooftop and in the bathroom. Face the mirror from (28032, 39744, −5500), sector 313, angle 1536, horizon 100. | Filtering smooths the tiles while retaining the dark walls and ceiling. The same check applies to the orange panels in Aftershock's *The All-Seeing Eye*. |
+| [Polymer reflections](https://github.com/ale-ehp/eduke32-metal/issues/23) | At the same position, set horizon 55 and leave dynamic lighting enabled. Hold still and repeat across several launches. | The reflection shows red carpet below the enemy without intermittent grey bands. |
+| [Polymer model startup](https://github.com/ale-ehp/eduke32-metal/issues/24) | Start directly in Polymer with the DEF below. Use (16700, 46300, −1536), sector 263, angle 0, horizon 55. | With `r_models 1` the checker tetrahedron replaces the bin by the security panel. With `r_models 0` the original bin returns. |
+
+Generate the test assets with `python3 scripts/make-duke-fixtures.py <test-directory>`. Save the following line as `bin.def` next to the generated files and use `-h bin.def` with that directory on the game search path.
+
+```text
+model "beta-tetrahedron.md3" { scale 0.8 skin { pal 0 file "beta-checker.png" } frame { name "fixture" tile 1062 } }
+```
+
+In the bathroom wall sample (850 × 860 pixels from the top-left offset 200, 600), the mean RGB channel value was 31.31 with nearest sampling and 31.40 with bilinear filtering. The filtered 0.1.20 result was 89.50. Native Metal uses the filter's nearest or linear setting on the base ART level. It does not generate mipmaps. Use Polymost ANGLE for replacement textures, models and custom skies.
+
+### Multi-game visual regression checks
+
+The local readback probe captures three directions and returns to the original view. Compare the same camera coordinates, angle, horizon and sector across renderers. For scripted moves, replay recorded camera positions. Keep dynamic lighting on for the main Polymer checks. Use a fresh, hidden profile at 3840 × 2160 with `r_vsync 0` and `r_maxfps -2`. The two native Polymost profiles use `r_texfilter 0` and `5`. For Shadow Warrior use the two ANGLE profiles.
+
+| Case | How to repeat | Expected result |
+| --- | --- | --- |
+| [Polymer geometry](https://github.com/ale-ehp/eduke32-metal/issues/26) | In Atomic E1L3 use (23808, 51002, 8480), angle 1540, horizon 140, sector 104. In E4L2 use (37440, 24764, −2048), angle 512, horizon 100, sector 200. Repeat across launches. | The right wall in Death Row and the ceiling above the Duke-Burger mirror stay intact. |
+| Reflections and opaque surfaces | Alternate the two mirrors in E2L6 and E2L7. Face angle 0 at horizon 100 in E2L7, switching between (32188, 19200, 4096) in sector 73 and (39420, 44032, 15872) in sector 145. Turn back and forth at the E2L6, E3L4 and Arrange 13 starts. | The reflected ceiling and floor stay covered. No gaps expose the sky through a wall or ceiling. |
+| [Ion Fury](https://github.com/ale-ehp/eduke32-metal/issues/27) | Start *Twist of Freight* in the campaign and Arrange Mode. Look above the rails. | The interior remains dark and the numbered grid stays hidden. |
+| [Ion Fury portal crossing](https://github.com/ale-ehp/eduke32-metal/issues/35) | In *The Washington Institute*, face angle 1024 at horizon 100. At Y = −82375, Z = −649 move from X = 83182 through 83181 to 83180, using sectors 980, 980 and 1240. | In Polymer the road, cars and pool remain visible at all three positions. The middle view previously showed just the skyline, a blue band and the HUD. |
+| [Aftershock](https://github.com/ale-ehp/eduke32-metal/issues/28) | Check the tower in *Not From These Parts*, the sky over *Costive Canal* and the volcano in *Finito*. | The sky is visible above the skyline. No repeated wall bands cross the background. |
+| [Platoon](https://github.com/ale-ehp/eduke32-metal/issues/29) | Check E2L2, E2L4 and E2L5 in both ANGLE paths. Look through the E1L6 window in sector 371 and compare with Classic. | Clouds retain their detail. The orange sky and the row of palms are visible in E1L6. |
+| [Shadow Warrior](https://github.com/ale-ehp/eduke32-metal/issues/30) | In *Master Leep’s Temple*, inspect the courtyard from the start and again after 40 simulation steps with the horizon raised by 48. | The mountains appear above the wall in both views. |
+
+The earlier development sweep on [PR #25](https://github.com/ale-ehp/eduke32-metal/pull/25) included 133 EDuke32 levels and variants across Duke 3D Shareware, Atomic, Platoon, Retaliation, Ion Fury, Arrange Mode and Aftershock, plus all four VoidSW shareware levels. The 407 runs yield 1,628 readbacks. These are sampled views. A full playthrough can expose additional issues.
+
+All 407 runs returned to the starting image byte for byte. The number of runs with an `ERROR|` entry fell from 24 on ea39d2b to zero. The game files were unchanged. Script warnings remain visible.
+
+* [Ion Fury rotators](https://github.com/ale-ehp/eduke32-metal/issues/33) affect campaign levels 12 and 14, Arrange 4, 12 and 14, and Aftershock 9 and 11. Expect one informational message per launch. EDuke32 leaves the unpaired marker inactive and registers a rotating bridge only after finding a pivot. The exception checks the original map identity and marker. An unknown orphan still produces a mapping error.
+* [Platoon E2L1](https://github.com/ale-ehp/eduke32-metal/issues/34) uses `NOMIDI.mid` for silence. With `PLATOON.GAM`, the engine stops the previous track if normal lookup finds neither the file nor a replacement. Other missing tracks still produce errors. The command-line flags `-ns` and `-nm` take effect after the last settings load.
+
+### Exact return frames
+
+After `./build-metal.sh` and `./scripts/fetch-angle.sh` (or packaging the app), use `python3 -B scripts/qa-metal-returns.py /path/to/data`. The 14 cases cover repeatable rendering, the [Shadow Warrior status-bar border](https://github.com/ale-ehp/eduke32-metal/issues/31) and [Polymer voxels](https://github.com/ale-ehp/eduke32-metal/issues/39). Use the following local data directories.
+
+| Directory | Files | Profiles |
+| --- | --- | --- |
+| `sw/` | `SW.GRP` and `SW.RTS` from Shadow Warrior shareware | Polymost ANGLE and Polymer in levels 1–4 |
+| `atomic/` | `duke3d.grp`, `PLATOON.GRP`, `PLATOON.GAM` | Polymer in Platoon E1L2 |
+| `fury/` | `fury.grp` and `fury.grpinfo` with Aftershock | Native Polymost filters 0 and 5, plus Polymer in Not From These Parts and The Washington Institute |
+
+The runner compiles camera and readback probes in a temporary directory, linking the existing renderer objects. Each case uses a fresh hidden profile and captures four 3840 × 2160 images offscreen. Each test requires three distinct images. The camera visits three positions except during the voxel toggle check. The fourth pose must match the first and all 33,177,600 bytes must agree, including alpha. The runner prints a digest for each successful return and removes its temporary files.
+
+In The Washington Institute, the camera faces two medkits. The runner captures them with voxels enabled and disabled at the same position, switches voxels back on, looks at a fire hydrant and returns to the medkits. It checks mesh generation, a visible difference in the medkits and exact restoration with texture filters 0 and 5.
+
+Shadow Warrior draws the tiled strips on both sides of the status bar before the 3D view. A full-screen clear can erase both strips and still produce identical return frames. At 4K the runner samples a row inside each 480-pixel strip and rejects a uniform color on either side. For a manual check, look for the tiles at both bottom corners with the default status bar.
+
+The Aftershock script draws the background in `EVENT_DISPLAYROOMS`. Apply its fixed camera before the event and again before drawing the main world. Applying the camera only after the event lets the background use a different view. The camera override is confined to the test probe. Relative turns are applied once.
+
+### Startup and Polymer lighting across launches
+
+Add Duke 3D Shareware at `duke/DUKE3D.GRP` and use the Ion Fury installation with Arrange Mode and Aftershock. Run the extended checks with the same data directory.
+
+```sh
+python3 -B scripts/qa-metal-returns.py /path/to/data --engine-checks
+```
+
+In addition to the 14 return cases, the runner crosses the portal in The Washington Institute, checks the eight startup cases above, visits the Atomic E2L7 mirrors in both orders and launches each of the ten [lighting cases](https://github.com/ale-ehp/eduke32-metal/issues/32) four times. Compare all three views across launches. Offscreen renderer comparisons derive flicker from the sprite and simulation tick. Ordinary gameplay keeps its random flicker.
+
+In a separate 80-launch check with lights on and off, 26 of 30 lit views varied across launches on ea39d2b. All 30 repeated exactly after the change. With lighting disabled, all 30 repeated in both builds. In E2L7, switching the mirror order previously changed 41 pixels. Polymer now checks whether a light reached the sector before applying it to a wall or floor sprite drawn later. The two visit orders agree with lighting enabled, including when using VBOs.
+
+### Playable Ion Fury tour
+
+Use the directory containing the installed Aftershock edition of `fury.grp` and its matching `fury.grpinfo`. The launcher gets a separate profile under `dist/ion-tour/`. The script adds a temporary CON module on the command line and leaves the game files unchanged. Each play session keeps its own saves.
+
+```sh
+python3 -B scripts/ion-fury-tour.py --engine "dist/EDuke32 Metal Beta.app" --data /path/to/data/fury
+python3 -B scripts/ion-fury-tour.py --status
+python3 -B scripts/ion-fury-tour.py --jump 11
+```
+
+The visible tour runs in a 1600 × 900 window with music disabled. It starts with native Polymost. Use `--renderer polymer --start 11` to investigate The Washington Institute. The default `--seconds 20` counts 600 simulation ticks in single player. Esc pauses the tour throughout the menu. Page Up and Page Down go back and forward. A direct jump waits until gameplay resumes. The 28 campaign maps precede the 16 Aftershock maps, including Finito at slot 44. After the last interval the game remains open.
+
+The tour enables voxel replacements and shows the active renderer on each map. Press U during play to display it again. In the temporary tour profile this key no longer cycles video modes. Switching to a different renderer in the menu suspends the timer and jumps until you restore the selected mode.
+
+Use `--start 9 --renderer polymost --god` to start at D.C. Meltdown with god mode. The tour enables it on each level entry and displays a confirmation when the game reports it active. Omit `--god` for normal damage.
+
+If you walk back into an earlier sector, you can play there for the rest of the current interval. For example, taking the exit from slot 10 to slot 9 leaves you in D.C. Meltdown until the timer advances to slot 11. Entering the next scheduled map early starts its full interval immediately. A tour jump clears any unfinished transfer so the next map can accept movement.
+
+Tour jumps clear the previous map's wall origins and sector flags. Ion Fury then initializes the new map or restores its saved state on a return visit. Start a fresh tour to use this fix. Older tour saves can already contain coordinates from another map.
+
+Add `--check` to the launch command for a hidden, silent test of the menu pause, an accelerated tour and a direct jump. On first entry to each of the 44 maps, the test compares every cached wall origin with the loaded wall coordinates before moving sectors activate. It also simulates the exit from Nukage Nightmare to D.C. Meltdown and checks that you can move there and in The Washington Institute. It verifies voxel mesh generation at startup and the requested renderer on every entry. Include `--renderer polymer` to test Polymer. With `--god` it checks the confirmation on all 44 maps. The test removes its own profiles and leaves the visible session alone.
+
 ## 0.1.20 Beta
 
 ### Native UHD and background audio
@@ -181,12 +316,12 @@ We also tested an optimization that removes redundant depth writes from additive
 
 The prototype stayed below the 240-frame/s target in this workload and remains experimental.
 
-### Still open
+## Limitations and follow-up
 
-- [ ] Independently test 0.1.15 from a clean Apple silicon Mac or macOS account, including Finder startup, audio output, peripherals and saved settings.
-- [ ] Add targeted validation for NAM and WWII GI with their respective data, and rerun Aftershock on 0.1.15. Confirm audio and controllers separately from the visual QA.
-- [ ] Extend the coverage beyond the routes above and repeat the 0.1.15 fullscreen and renderer-transition checks.
-- [ ] Track the backend-specific fixes and scope gaps linked below.
+- Native Polymost uses original ART and voxel data. Use Polymost ANGLE for replacement textures and MD2/MD3 models. Indexed ART on the compatibility path still needs additional palette and transparency checks.
+- Fullscreen uses the desktop’s logical resolution. The optional 3840 × 2160 target scales to the drawable. Offscreen throughput cannot establish visible frame pacing.
+- The release checks above used one physical Mac. Independent Finder startup, audio device, controller and save/restore checks on other Macs are welcome. [Report an issue](https://github.com/ale-ehp/eduke32-metal/issues/new?template=bug.yml)
+- The separate DOSBox results do not establish native support for those titles.
 
 ### Related issues
 

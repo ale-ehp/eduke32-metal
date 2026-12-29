@@ -17,6 +17,11 @@ import time
 RENDERERS = {"classic": (0, 8), "polymost": (3, 32), "polymer": (4, 32)}
 
 
+# The compatibility profile selects GL4ES via mode 5. Both Polymost paths
+# report renderer 3. Keep the standard three-renderer rotation unchanged.
+COMPARISON_PROFILES = {**RENDERERS, "polymost-angle": (5, 32)}
+
+
 def report_comparison(data, name):
     rows = list(csv.DictReader(line for line in data.decode().splitlines() if not line.startswith("#")))
     if len(rows) != 1:
@@ -27,7 +32,8 @@ def report_comparison(data, name):
         raise SystemExit("Invalid renderer comparison values")
     if set(row) != set("renderer bpp width height frames elapsed_ns x0 y0 x1 y1 maxfps vsync".split()):
         raise SystemExit("Invalid renderer comparison columns")
-    if (row["renderer"], row["bpp"]) != RENDERERS[name] or (row["width"], row["height"]) != (3840, 2160):
+    expected = RENDERERS["polymost" if name == "polymost-angle" else name]
+    if (row["renderer"], row["bpp"]) != expected or (row["width"], row["height"]) != (3840, 2160):
         raise SystemExit("Unexpected renderer, color depth or internal resolution")
     if row["maxfps"] != -2 or row["vsync"] != 0:
         raise SystemExit("Renderer comparison requires uncapped motion with VSync off")
@@ -140,7 +146,7 @@ def main():
                         help="Use a hidden, silent window with no input focus (default 960 by 540)")
     parser.add_argument("--offscreen", action="store_true",
                         help="Measure uncapped motion in --background without the display")
-    parser.add_argument("--compare-renderer", choices=[*RENDERERS, "all"],
+    parser.add_argument("--compare-renderer", choices=[*COMPARISON_PROFILES, "all"],
                         help="Measure 4K throughput including GPU completion. 'all' runs three rounds.")
     parser.add_argument("--silent", action="store_true", help="Disable music and game sounds")
     parser.add_argument("--vsync", action="store_true", help="Enable VSync for this run")
@@ -192,7 +198,7 @@ def run_one(args, parser):
     screen = cfg["Screen Setup"]
     screen["MetalRenderer"] = "5" if args.angle else "3"
     if args.compare_renderer:
-        screen["MetalRenderer"], screen["ScreenBPP"] = map(str, RENDERERS[args.compare_renderer])
+        screen["MetalRenderer"], screen["ScreenBPP"] = map(str, COMPARISON_PROFILES[args.compare_renderer])
     if args.window:
         screen["ScreenMode"] = "0"
         screen["ScreenWidth"], screen["ScreenHeight"] = map(str, args.window)
@@ -273,8 +279,10 @@ def run_one(args, parser):
         if args.background:
             log = (output / "boot.log").read_text(errors="replace")
             verify_background(log, engine_maxfps, vsync)
-            marker = ("EDuke32 QA EGL pbuffer 3840x2160" if args.compare_renderer in ("classic", "polymer")
+            marker = ("EDuke32 QA EGL pbuffer 3840x2160" if args.compare_renderer in ("classic", "polymer", "polymost-angle")
                       else "Metal room offscreen")
+            if args.compare_renderer == "polymost-angle" and "GL4ES using ANGLE" not in log:
+                raise SystemExit("Engine did not confirm Polymost via GL4ES and ANGLE")
             if args.offscreen and (marker not in log or "Metal room presented" in log or "Metal room command:" in log):
                 raise SystemExit("Offscreen benchmark failed or used the display path")
             if args.compare_renderer:

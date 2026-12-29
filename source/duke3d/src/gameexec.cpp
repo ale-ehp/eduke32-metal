@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-18.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 2016 EDuke32 developers and contributors

@@ -213,6 +213,9 @@ NSURL *EDuke32CheckDependencies(NSURL *bundle, NSURL *support, BOOL showDetails,
 {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSMutableString *details = [NSMutableString string];
+    [details appendFormat:@"EDuke32 Metal %@ Beta (build %@)\nRuntime ID %@\n\n",
+        RuntimeRelease, [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"],
+        [RuntimePayloadDigest substringToIndex:12]];
     NSString *systemError = checkSystem(details);
     [details appendString:@"CoreAudio, AppKit, Security, system libraries — provided by macOS\n"];
     [details appendString:@"\nBundled runtime (SHA-256 of signed arm64 files)\n"];

@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-10, 2026-12-17.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-10, 2026-12-17, 2026-12-18, 2026-12-24, 2026-12-29.
 
 /**************************************************************************************************
 "POLYMOST" code originally written by Ken Silverman
@@ -928,10 +928,14 @@ void polymost_initdrawpoly(void)
 
 #if defined(__APPLE__) && defined(__aarch64__)
     appleStreamUpload = AppleStreamUpload::Default;
+#ifdef EDUKE32_METAL_BACKEND
     // GL4ES may defer the draw while Polymost is already reusing its CPU vertices.
     // Upload each draw on ANGLE. Native Metal reads the CPU vertices synchronously.
     const char *upload = g_metalBackend == MetalBackendMode::Full ? "replace" :
                          metalBackendActive() ? "client" : Bgetenv("ION_GL_STREAM");
+#else
+    const char *upload = Bgetenv("ION_GL_STREAM");
+#endif
     if (!persistentStreamBuffer && upload &&
         glinfo.version && !Bstrncmp(glinfo.version, "2.1", 3))
     {
@@ -5358,7 +5362,12 @@ static void polymost_flatskyrender(vec2f_t const* const dpxy, int32_t const n, i
     int const npot = (1<<(picsiz[globalpicnum]&15)) != tilesiz[globalpicnum].x;
     int const xpanning = (r_parallaxskypanning?global_cf_xpanning:0);
 
-    polymost_setClamp((npot || xpanning != 0) ? 0 : 2);
+    // A short, repeating ART sky needs vertical wrapping on ANGLE too.
+    // Keep distinct panels clamped so filtering cannot bleed across seams.
+    bool repeatSky = metalBackendActive() && tilesiz[globalpicnum].y * int64_t(daptileyscale) < (256 << 16);
+    for (int panel = 1; repeatSky && panel < (1 << dapskybits); ++panel)
+        repeatSky = dapskyoff[panel] == dapskyoff[0];
+    polymost_setClamp((npot || xpanning != 0 || repeatSky) ? 0 : 2);
 
     int picnumbak = globalpicnum;
     int32_t const ogclipdist = globalclipdist;

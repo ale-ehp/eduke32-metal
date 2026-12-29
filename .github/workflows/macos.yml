@@ -1,0 +1,43 @@
+name: macOS
+on:
+  push:
+    branches: [main]
+    tags: ['v*-beta']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apple-silicon:
+    name: Build, test and verify the app
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      JOBS: '3'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check sources and offline tests
+        run: |
+          test "$(uname -m)" = arm64
+          shasum -c vendor/source-sha256.txt
+          for script in ./*.sh scripts/*.sh; do sh -n "$script"; done
+          python3 scripts/test-metal-qa.py
+      - name: Build EDuke32 and VoidSW
+        run: ./build-metal.sh
+      - name: Test audio failure and recovery without a device
+        run: python3 scripts/test-metal-audio.py
+      - name: Package and verify a fresh extraction
+        run: |
+          ./package-metal-beta.sh
+          ./package-transfer.sh --public "dist/EDuke32 Metal Beta.app" dist/app.zip
+          python3 scripts/check-metal-package.py dist/app.zip

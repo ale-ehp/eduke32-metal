@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Check a public app ZIP on macOS, including its offline repair payload."""
+import argparse
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = "EDuke32 Metal Beta.app"
+GUIDE = "1 - EDuke32 Metal Beta Guide.html"
+RUNTIME = {
+    "MacOS/eduke32", "MacOS/voidsw",
+    "Frameworks/libSDL2-2.0.0.dylib", "Frameworks/libFLAC.14.dylib", "Frameworks/libogg.0.dylib",
+    "Resources/metal-deps/angle/libEGL.dylib", "Resources/metal-deps/angle/libGLESv2.dylib",
+    "Resources/metal-deps/gl4es/lib/libGL.dylib",
+}
+NOTICES = {
+    "ANGLE-LICENSE.txt", "BUILD-ATTRIBUTION.txt", "BUILDLIC.TXT", "Chromium-LICENSE.txt",
+    "Electron-LICENSE.txt", "Electron-LICENSES.chromium.html", "FLAC-COPYING.Xiph.txt",
+    "GL4ES-LICENSE.txt", "SDL2-LICENSE.txt", "gpl-2.0.txt", "libogg-COPYING.txt",
+    "libvpx-LICENSE.txt", "libvpx-PATENTS.txt",
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def verify_binary(path, minimum):
+    subprocess.run(["codesign", "--verify", "--strict", path], check=True)
+    subprocess.run(["lipo", "-verify_arch", "arm64", path], check=True)
+    load = subprocess.check_output(["otool", "-arch", "arm64", "-l", path], text=True)
+    target = re.search(r"^\s*minos (\d+\.\d+)", load, re.MULTILINE)
+    require(target and tuple(map(int, target[1].split("."))) <= minimum,
+            f"Missing or incompatible macOS deployment target in {path.name}")
+    # otool -L also lists each dylib's own install name. Only inspect loads.
+    dependencies = re.findall(r"cmd LC_(?:LOAD|LOAD_WEAK|REEXPORT|LOAD_UPWARD)_DYLIB\s+cmdsize \d+\s+name (.+?) \(offset", load)
+    require(dependencies, f"No load commands found for {path.name}")
+    for dep in dependencies:
+        if dep.startswith(("/System/Library/", "/usr/lib/")):
+            continue
+        require(dep.startswith("@rpath/") and dep.replace("@rpath/", "Frameworks/") in RUNTIME,
+                f"Unexpected dependency in {path.name} — {dep}")
+
+
+def verify(root, runtime):
+    app = root / APP
+    contents = app / "Contents"
+    resources = contents / "Resources"
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+    info = plistlib.loads((contents / "Info.plist").read_bytes())
+    version = info["CFBundleShortVersionString"]
+    launcher = contents / "MacOS" / info["CFBundleExecutable"]
+    require(info["LSMinimumSystemVersion"] == "14.0", "Unexpected minimum macOS version")
+    require(info["CFBundleIdentifier"] == "local.eduke32.metal.beta", "Unexpected bundle ID")
+    tag = os.environ.get("GITHUB_REF", "")
+    if tag.startswith("refs/tags/"):
+        require(tag == f"refs/tags/v{version}-beta", f"Tag {tag} disagrees with app {version}")
+    guide = (root / GUIDE).read_bytes()
+    require(guide == (ROOT / "package" / GUIDE).read_bytes() and version.encode() in guide,
+            "Missing or out-of-date offline guide")
+    notices = root / "Licenses"
+    require(version in (notices / "README.md").read_text(), "Out-of-date archive notices")
+    for src in (ROOT / "docs/third-party").glob("*.txt"):
+        require((notices / src.name).read_bytes() == src.read_bytes(), f"Incorrect notice {src.name}")
+    for name in NOTICES:
+        path = resources / "Licenses" / name
+        require(path.stat().st_size, f"Empty notice {name}")
+        if name in {"BUILDLIC.TXT", "BUILD-ATTRIBUTION.txt", "gpl-2.0.txt"}:
+            require((notices / name).read_bytes() == path.read_bytes(), f"Mismatched notice {name}")
+
+    files = {path.relative_to(contents).as_posix() for path in contents.rglob("*")
+             if path.is_file() and (path.suffix == ".dylib" or path.parent.name == "MacOS")}
+    require(files == RUNTIME | {"MacOS/" + launcher.name}, f"Unexpected runtime files {files}")
+    with zipfile.ZipFile(resources / "runtime-repair.zip") as payload:
+        names = sorted("Contents/" + name for name in RUNTIME)
+        require(sorted(payload.namelist()) == names, "Unexpected repair archive contents")
+        for name in names:
+            require(payload.read(name) == (app / name).read_bytes(), f"Repair mismatch for {name}")
+    for name in sorted(files):
+        verify_binary(contents / name, (14, 0))
+
+    if runtime:
+        env = dict(os.environ, EDUKE32_METAL_BETA_SUPPORT=str(root / "test-profile"))
+        report = subprocess.check_output([launcher, "--check-dependencies"], env=env, text=True, timeout=30)
+        require(f"EDuke32 Metal {version} Beta (build {info['CFBundleVersion']})" in report and
+                report.count("— verified") == len(RUNTIME), report)
+        print(report.strip())
+    print(f"PASS {version} build {info['CFBundleVersion']} · {len(files)} signed arm64 binaries · repair and notices")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--runtime", action="store_true", help="Run the launcher check on a Mac with Metal")
+    args = parser.parse_args()
+    with zipfile.ZipFile(args.archive) as z:
+        for name in z.namelist():
+            path = Path(name)
+            require(path.parts[0] in {APP, GUIDE, "Licenses", "__MACOSX"} and ".." not in path.parts,
+                    f"Unexpected package entry {name}")
+            require(path.suffix.lower() not in {".grp", ".grpinfo", ".rts", ".map", ".art", ".con", ".esv",
+                                                ".sav", ".cfg", ".log", ".dmo"}, f"Unexpected data file {name}")
+    with tempfile.TemporaryDirectory(prefix="Metal ZIP test ") as tmp:
+        subprocess.run(["ditto", "-x", "-k", args.archive, tmp], check=True)
+        verify(Path(tmp), args.runtime)
+
+
+if __name__ == "__main__":
+    main()

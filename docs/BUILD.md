@@ -24,9 +24,27 @@ To build the C and C++ dependencies separately, run `./scripts/build-dependencie
 
 The packaged ANGLE runtime reports downstream revision `014b624a1886`. The Electron source and its `DEPS` files identify the base revisions and patch order. This procedure uses the two verified libraries from the Electron release. Reproducing the Electron and Chromium build bit for bit is outside its scope. The app bundles third-party notices under `Contents/Resources/Licenses`. The source kit excludes the compiled Electron app and game data.
 
+## Check the build without game data
+
+The [macOS workflow](../.github/workflows/macos.yml) builds EDuke32 and VoidSW on an arm64 runner. To repeat the tests locally after packaging, use a fresh filename for the ZIP.
+
+```sh
+python3 -B scripts/check-project.py
+python3 -B scripts/test-metal-qa.py
+python3 -B scripts/test-metal-audio.py
+./package-transfer.sh --public "dist/EDuke32 Metal Beta.app" dist/app.zip
+python3 -B scripts/check-metal-package.py dist/app.zip --runtime
+```
+
+The audio probe links temporary code against the existing engine objects. It requests an unsupported PCM format twice, checks that the failed mixer has no available voices, retries with the silent driver and checks shutdown. The probe never opens the physical output.
+
+The ZIP check extracts into a temporary directory, validates the signatures, arm64 slices, deployment targets, library paths, version strings, notices and offline repair files. The optional `--runtime` runs the launcher’s dependency check on a Mac with Metal and a fresh support directory. CI omits this hardware-dependent step. The app is ad hoc signed by default.
+
+The engine log, app manifest and runtime report use [one version file](../package/metal-version.sh). A release also needs updated download links, offline guide and archive notices. Build with `./build-metal.sh` before packaging so both engines identify the same release.
+
 ## Run checks in the background
 
-Run `python3 scripts/test-metal-qa.py` for offline checks of the image reader, timing report and option validation. For the engine tests, supply a local Duke shareware archive. Use a fresh output directory for each run.
+Run `python3 -B scripts/test-metal-qa.py` for offline checks of the image reader, timing report and option validation. For the engine tests, supply a local Duke shareware archive. Use a fresh output directory for each run.
 
 ```sh
 app="./dist/EDuke32 Metal Beta.app"

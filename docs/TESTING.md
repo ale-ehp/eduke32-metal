@@ -1,6 +1,39 @@
 # Compatibility and testing
 
-## Unreleased renderer checks
+## 0.1.21 Beta
+
+### Manual playthroughs
+
+The port maintainer played each game in the Mac test set from start to finish in **Polymost** and again in **Polymer**, followed by a separate **noclip** pass to inspect geometry. This is the maintainer’s account of testing during development. The timed tours and fixed camera tests below are separate, repeatable checks. They do not measure campaign completion.
+
+### Release checks
+
+Apple M4 Pro, macOS 27.2.1. Game data and saves stay local. The [Mac review guide](UPSTREAM-PROPOSAL.md) includes a short test using a clean profile.
+
+| Check | Coverage | Observed result |
+| --- | --- | --- |
+| Duke Nukem 3D Atomic 1.4 | 41 map entries in each hardware renderer, then 26 outdoor starts in each | Both routes completed in order. The outdoor test verified open sky, noclip and jetpack inventory at each entry. |
+| Ion Fury with Aftershock | 28 campaign slots and 16 expansion slots per renderer, including Finito | All 44 slots passed in Polymost and Polymer. The menu paused the timer, the hub exit preserved movement, and fresh entries had valid wall coordinates. |
+| [Polymer voxels](https://github.com/ale-ehp/eduke32-metal/issues/39) | Direct startup and on/off comparison of the same medkits with filters 0 and 5 | The test installation built 260 meshes. Switching models off changed the medkits. Re-enabling them and returning to the same camera restored identical 4K pixels. |
+| [Audio startup](https://github.com/ale-ehp/eduke32-metal/issues/36) | Simulated device failure during a nine-second Ion Fury launch, with effects enabled | The device error remained visible. False reports of corrupt effects went from 817 to zero. A separate device-free test exercised two failures, a silent retry and shutdown. |
+| App ZIP | Clean extraction, arm64, signatures, dependencies and offline repair | All nine signed binaries passed inspection. The eight files in the recovery archive matched their installed copies byte for byte. |
+
+### Atomic map tour
+
+Use a local copy of Duke Nukem 3D Atomic Edition. The normal route reads the GRP directory and requires all 41 maps. The outdoor coordinates are specific to Atomic 1.4, CRC32 `f514a6ac`.
+
+```sh
+app="./dist/EDuke32 Metal Beta.app"
+grp="/path/to/duke3d.grp"
+python3 -B scripts/duke-atomic-tour.py --app "$app" --grp "$grp" --check
+python3 -B scripts/duke-atomic-tour.py --app "$app" --grp "$grp" --outdoors --noclip --check
+```
+
+Remove `--check` to play for 20 seconds per map in native Polymost and then Polymer. The tour uses separate profiles in `dist/atomic-tour/` and enables invincibility on entry. Start moving or press **G**. **Esc** pauses, **B** restarts the current map, **Page Up** and **Page Down** change maps, and **K** records a location in `markers.csv`. **U** displays the active renderer. The last Polymer map stays open. Use `--polymer-only` for a single Polymer pass.
+
+With `--noclip` the tour also supplies a jetpack on every map. **J** toggles flight, **Space** climbs and **Left Ctrl** descends with the default bindings.
+
+### Renderer checks
 
 These checks use Duke Nukem 3D shareware E1L1 (GRP checksum `983ad923`). Start each case with a fresh profile. Coordinates below are Build camera positions. The local readback probe froze the simulation after 90 game ticks and sampled the 3840 × 2160 output every 12 frames on an Apple M4 Pro.
 
@@ -32,7 +65,7 @@ The local readback probe captures three directions and returns to the original v
 | [Platoon](https://github.com/ale-ehp/eduke32-metal/issues/29) | Check E2L2, E2L4 and E2L5 in both ANGLE paths. Look through the E1L6 window in sector 371 and compare with Classic. | Clouds retain their detail. The orange sky and the row of palms are visible in E1L6. |
 | [Shadow Warrior](https://github.com/ale-ehp/eduke32-metal/issues/30) | In *Master Leep’s Temple*, inspect the courtyard from the start and again after 40 simulation steps with the horizon raised by 48. | The mountains appear above the wall in both views. |
 
-Coverage includes 133 EDuke32 levels and variants across Duke 3D Shareware, Atomic, Platoon, Retaliation, Ion Fury, Arrange Mode and Aftershock, plus all four VoidSW shareware levels. The 407 runs yield 1,628 readbacks. These are sampled views. A full playthrough can expose additional issues.
+The earlier development sweep on [PR #25](https://github.com/ale-ehp/eduke32-metal/pull/25) included 133 EDuke32 levels and variants across Duke 3D Shareware, Atomic, Platoon, Retaliation, Ion Fury, Arrange Mode and Aftershock, plus all four VoidSW shareware levels. The 407 runs yield 1,628 readbacks. These are sampled views. A full playthrough can expose additional issues.
 
 All 407 runs returned to the starting image byte for byte. The number of runs with an `ERROR|` entry fell from 24 on ea39d2b to zero. The game files were unchanged. Script warnings remain visible.
 
@@ -41,7 +74,7 @@ All 407 runs returned to the starting image byte for byte. The number of runs wi
 
 ### Exact return frames
 
-After running `./build-metal.sh` for both games, use `python3 -B scripts/qa-metal-returns.py /path/to/data`. The 14 cases cover repeatable rendering, the [Shadow Warrior status-bar border](https://github.com/ale-ehp/eduke32-metal/issues/31) and [Polymer voxels](https://github.com/ale-ehp/eduke32-metal/issues/39). Use the following local data directories.
+After `./build-metal.sh` and `./scripts/fetch-angle.sh` (or packaging the app), use `python3 -B scripts/qa-metal-returns.py /path/to/data`. The 14 cases cover repeatable rendering, the [Shadow Warrior status-bar border](https://github.com/ale-ehp/eduke32-metal/issues/31) and [Polymer voxels](https://github.com/ale-ehp/eduke32-metal/issues/39). Use the following local data directories.
 
 | Directory | Files | Profiles |
 | --- | --- | --- |
@@ -65,7 +98,7 @@ Add Duke 3D Shareware at `duke/DUKE3D.GRP` and use the Ion Fury installation wit
 python3 -B scripts/qa-metal-returns.py /path/to/data --engine-checks
 ```
 
-In addition to the eight return cases, the runner crosses the portal in The Washington Institute, checks the eight startup cases above, visits the Atomic E2L7 mirrors in both orders and launches each of the ten [lighting cases](https://github.com/ale-ehp/eduke32-metal/issues/32) four times. Compare all three views across launches. Offscreen renderer comparisons derive flicker from the sprite and simulation tick. Ordinary gameplay keeps its random flicker.
+In addition to the 14 return cases, the runner crosses the portal in The Washington Institute, checks the eight startup cases above, visits the Atomic E2L7 mirrors in both orders and launches each of the ten [lighting cases](https://github.com/ale-ehp/eduke32-metal/issues/32) four times. Compare all three views across launches. Offscreen renderer comparisons derive flicker from the sprite and simulation tick. Ordinary gameplay keeps its random flicker.
 
 In a separate 80-launch check with lights on and off, 26 of 30 lit views varied across launches on ea39d2b. All 30 repeated exactly after the change. With lighting disabled, all 30 repeated in both builds. In E2L7, switching the mirror order previously changed 41 pixels. Polymer now checks whether a light reached the sector before applying it to a wall or floor sprite drawn later. The two visit orders agree with lighting enabled, including when using VBOs.
 
@@ -272,12 +305,12 @@ We also tested an optimization that removes redundant depth writes from additive
 
 The prototype stayed below the 240-frame/s target in this workload and remains experimental.
 
-### Still open
+## Limitations and follow-up
 
-- [ ] Independently test 0.1.15 from a clean Apple silicon Mac or macOS account, including Finder startup, audio output, peripherals and saved settings.
-- [ ] Add targeted validation for NAM and WWII GI with their respective data, and rerun Aftershock on 0.1.15. Confirm audio and controllers separately from the visual QA.
-- [ ] Extend the coverage beyond the routes above and repeat the 0.1.15 fullscreen and renderer-transition checks.
-- [ ] Track the backend-specific fixes and scope gaps linked below.
+- Native Polymost uses original ART and voxel data. Use Polymost ANGLE for replacement textures and MD2/MD3 models. Indexed ART on the compatibility path still needs additional palette and transparency checks.
+- Fullscreen uses the desktop’s logical resolution. The optional 3840 × 2160 target scales to the drawable. Offscreen throughput cannot establish visible frame pacing.
+- The release checks above used one physical Mac. Independent Finder startup, audio device, controller and save/restore checks on other Macs are welcome. [Report an issue](https://github.com/ale-ehp/eduke32-metal/issues/new?template=bug.yml)
+- The separate DOSBox results do not establish native support for those titles.
 
 ### Related issues
 

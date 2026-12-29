@@ -1,0 +1,73 @@
+name: Report a Mac bug
+description: Help reproduce a rendering, startup, audio or input problem.
+title: "[Mac] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check [existing reports](https://github.com/ale-ehp/eduke32-metal/issues) first.
+        Keep game files, personal saves and private paths out of public reports.
+  - type: input
+    id: version
+    attributes:
+      label: Beta version or commit
+      description: Hold Option at launch and open Dependencies for the build number and runtime ID.
+      placeholder: 0.1.21 Beta, build 22
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac chip and macOS version
+      placeholder: Apple M4 Pro, macOS 27.2.1
+    validations:
+      required: true
+  - type: dropdown
+    id: renderer
+    attributes:
+      label: Affected renderer
+      multiple: true
+      options:
+        - Classic (8-bit)
+        - Polymost (Native Metal / MSL)
+        - Polymer (ANGLE Metal)
+        - Polymost ANGLE (Mods)
+        - VoidSW Polymost (ANGLE Metal)
+        - Startup or unknown
+    validations:
+      required: true
+  - type: input
+    id: scene
+    attributes:
+      label: Game, edition, map and mods
+      placeholder: Ion Fury with Aftershock, The Washington Institute
+  - type: input
+    id: display
+    attributes:
+      label: Display mode and relevant settings
+      placeholder: 1600 × 900 window, VSync off, voxels on
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the starting location, frequency and whether the issue follows a renderer switch.
+      placeholder: |
+        1. Start the game with...
+        2. Walk toward...
+        3. Turn to face...
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and observed behavior
+      description: Include any comparison with another renderer or earlier beta.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log excerpt
+      description: Remove names and personal paths. A few lines around the first failure are usually enough.
+      render: text

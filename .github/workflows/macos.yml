@@ -15,9 +15,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  offline:
+    name: QA scripts, links and notices
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          for script in ./*.sh scripts/*.sh package/*.sh; do sh -n "$script"; done
+          python3 -B scripts/check-project.py
+          python3 -B scripts/test-metal-qa.py
   apple-silicon:
     name: Build, test and verify the app
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 30
     env:
       JOBS: '3'
@@ -26,12 +38,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check sources and offline tests
+      - name: Check architecture and dependency sources
         run: |
           test "$(uname -m)" = arm64
           shasum -c vendor/source-sha256.txt
-          for script in ./*.sh scripts/*.sh; do sh -n "$script"; done
-          python3 scripts/test-metal-qa.py
       - name: Build EDuke32 and VoidSW
         run: ./build-metal.sh
       - name: Test audio failure and recovery without a device

@@ -1,37 +1,49 @@
-# EDuke32 Metal Beta 0.1.20 quick start
+# EDuke32 Metal Beta 0.1.21 quick start
 
 EDuke32 Metal is an independent community port of the EDuke32 engine for Apple silicon, with Metal rendering. It requires macOS 14 or later and your own game files. The Finder picker registers supported base games. The bundled engine can also load maps and mods compatible with this version of EDuke32. Graphics compatibility depends on the renderer and the assets used.
 
-1. Download the [0.1.20 macOS app ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.20-beta/EDuke32-Metal-0.1.20-beta-macOS-app.zip).
+1. Download the [0.1.21 macOS app ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.21-beta/EDuke32-Metal-0.1.21-beta-macOS-app.zip).
 2. Double-click the ZIP in Finder and open **EDuke32 Metal Beta.app**. The offline HTML guide is next to it. Supply the game's installation folder or its archive. Select `DUKE3D.GRP` for Duke Nukem 3D, including shareware, the archive from your installation for Ion Fury or Aftershock (for example, `fury.grp`), or `SW.GRP` for Shadow Warrior. Leave any supplied `.grpinfo` next to the game archive. If a folder contains several recognized games, the picker asks which one to launch.
 3. To switch games, choose **Choose Game…** in **Setup**. If Setup is hidden, quit the game, hold **Option (⌥)** while reopening the app, and choose **Choose Game…**. You can also run `open -n -a "/path/to/EDuke32 Metal Beta.app" --args --choose-game`.
 4. To change the renderer or display format, open **Options → Display Setup → Video Mode** in the game and apply your choices. **16:9 4K UHD** renders at 3840×2160 and scales the image to fit while preserving its proportions. **21:9 Native** uses the entire drawable. On a 3440×1440 surface, the 16:9 mode uses the central 2560×1440 pixels.
 5. Press **U** during play to cycle through Classic, native Polymost, and Polymer. An existing custom binding takes precedence. You can also select **Polymost ANGLE (Mods)** in the video menu.
 
-To verify the 0.1.20 download, save the matching `.zip.sha256` file next to the ZIP and run `shasum -c EDuke32-Metal-0.1.20-beta-macOS-app.zip.sha256` in Terminal from that folder. The same release page provides the matching source archive. [Release downloads](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.20-beta)
+To verify the 0.1.21 download, save the matching `.zip.sha256` file next to the ZIP and run `shasum -c EDuke32-Metal-0.1.21-beta-macOS-app.zip.sha256` in Terminal from that folder. The same release page provides the matching source archive. [Release downloads](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.21-beta)
 
 | Setup choice | Rendering |
 | --- | --- |
 | **Classic (8-bit)** | Indexed software rendering. |
 | **Polymost (Native Metal / MSL)** | Draws level geometry, ART textures, sprites, and the game interface directly with Metal. |
 | **Polymost ANGLE (Mods)** | Runs Polymost through GL4ES and ANGLE. Use it for replacement textures, models, and mods that rely on the compatibility path. |
-| **Polymer (ANGLE Metal)** | Runs Polymer's dynamic lighting through GL4ES and ANGLE. |
+| **Polymer (ANGLE Metal)** | Draws dynamic lights, voxel replacements and models through GL4ES and ANGLE. |
 
-To use Polymer, choose **Polymer (ANGLE Metal)**. In the 4K evaluation, this mode processed more frames than the experimental direct Metal Polymer renderer, with similar presentation cadence. [Polymer test results](TESTING.md#polymer-rendering-on-metal)
+## Ion Fury and Aftershock voxels
+
+In 0.1.21, **Polymer (ANGLE Metal)** can draw voxel models supplied by the game. Select Polymer in Setup and enter a level. Under **Options → Display Setup → Voxels**, switch the setting off to see the original sprites, then on to restore their 3D replacements. You can also use `r_voxels 0` and `r_voxels 1` in the console. The menu entry appears when the game provides voxel definitions.
+
+Try a medkit in *The Washington Institute*. Move around it and compare its silhouette and lighting with the sprite. A fresh launch directly into Polymer now prepares the meshes. No switch to Polymost is needed. [Technical test](TESTING.md#exact-return-frames)
+
+## Shadow Warrior
 
 The Shadow Warrior profile runs the bundled VoidSW executable. In **Options → Screen Menu**, choose 8-bit **Colour** for Classic or 32-bit for Polymost. To use Polymer, select 32-bit **Colour**, enable **Polymer**, then choose **Apply Settings**. The VoidSW console accepts `setrendermode 0`, `setrendermode 3`, or `setrendermode 4` for Classic, Polymost, and Polymer, respectively.
 
-Each game has its own settings and saves under `~/Library/Application Support/EDuke32 Metal Beta/Profiles`. The beta remembers the selection in its own `Game.plist` and reads game files from the chosen location. The beta and the stable app use separate profiles.
+## Profiles
+
+Each game has its own settings and saves under `~/Library/Application Support/EDuke32 Metal Beta/Profiles`. The beta remembers the selection in its own `Game.plist` and reads game files from the chosen location. The beta keeps its profiles separate from upstream EDuke32.
 
 ## Tested games, maps, and mods
 
-The [test matrix](TESTING.md) covers the games, maps, and mods tested in 0.1.12, 0.1.15, 0.1.16, 0.1.17, 0.1.18, 0.1.19 and 0.1.20, along with separate DOSBox checks. The [QA tracker](https://github.com/ale-ehp/eduke32-metal/issues/1) lists renderer limitations and open issues.
+See [manual playthroughs and renderer checks](TESTING.md#0121-beta) for the scope of each test. The separate DOSBox checks use the games’ DOS executables.
+
+### User maps and mods
+
+Register the base game in the Finder picker first. The EDuke32 executable inside `EDuke32 Metal Beta.app/Contents/MacOS/` accepts `-map` for a user map, `-g` for an additional archive, `-j` for a search directory, `-mh` for a DEF module and `-mx` for a CON module. Use `-h` or `-x` to replace the main definitions or game script. Follow the mod’s own installation instructions. Choose Polymost ANGLE for high-resolution replacement textures and MD2 or MD3 models.
 
 ## Dependency checks and offline repair
 
 Before starting the engine, the launcher checks macOS, the Apple silicon CPU, and the Metal device. It verifies the bundled SDL, FLAC, libogg, ANGLE EGL/GLESv2, GL4ES, and the engine that incorporates libvpx. Select game data separately.
 
-To view the dependency list at any time, hold **Option (⌥)** while opening the app and choose **Dependencies…**. The launcher saves the report to `~/Library/Application Support/EDuke32 Metal Beta/Runtime Dependencies.txt`. To run the check from Terminal, use one of the following commands.
+The report includes the beta version, build number, runtime ID and Metal device. To view the dependency list at any time, hold **Option (⌥)** while opening the app and choose **Dependencies…**. The launcher saves the report to `~/Library/Application Support/EDuke32 Metal Beta/Runtime Dependencies.txt`. To run the check from Terminal, use one of the following commands.
 
 ```sh
 open -n -a "/path/to/EDuke32 Metal Beta.app" --args --dependencies

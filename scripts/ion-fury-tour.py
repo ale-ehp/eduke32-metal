@@ -35,15 +35,15 @@ gamearray ITcommand 2 GAMEARRAY_INT16
 gamearray ITstatus 2 GAMEARRAY_INT16
 definequote 15990 ion-jump.bin
 definequote 15991 ion-time.bin
-definequote 15992 Tour completato - puoi continuare a giocare
-definequote 15993 Prossimo livello tra 3 secondi
-definequote 15980 Renderer attivo - Classic 8-bit
-definequote 15983 Renderer attivo - Polymost
-definequote 15984 Renderer attivo - Polymer
-definequote 15985 Tour in pausa - ripristina il renderer selezionato
+definequote 15992 Tour complete - keep playing or quit
+definequote 15993 Next map in 3 seconds
+definequote 15980 Active renderer - Classic 8-bit
+definequote 15983 Active renderer - Polymost
+definequote 15984 Active renderer - Polymer
+definequote 15985 Tour paused - restore the selected renderer
 """]
     if god:
-        lines.append("definequote 15994 God mode attiva")
+        lines.append("definequote 15994 God mode on")
     for i in range(1, 45):
         title = f"Ion Fury {i}/28" if i <= 28 else f"Aftershock {i-28}/16"
         lines.append(f"definequote {15900+i} Tour {i}/44 - {title}")
@@ -337,7 +337,7 @@ def check(engine, data, menu, god=False, renderer=3):
                     raise SystemExit(log[-1500:])
                 if "Tour QA stale wall origins" in log:
                     raise SystemExit("Incorrect wall coordinates on level entry\n" + log[-900:])
-                if "Tour in pausa - ripristina" in log:
+                if "Tour paused - restore" in log:
                     raise SystemExit("Renderer changed during the tour\n" + log[-900:])
                 if "no input focus" not in log:
                     time.sleep(0.2)
@@ -352,14 +352,14 @@ def check(engine, data, menu, god=False, renderer=3):
                         raise SystemExit("Menu did not hold the timer and the jump")
                     print("PASS menu pause", paused)
                     return
-                if not menu and "Tour completato" in log:
+                if not menu and "Tour complete" in log:
                     steps = [int(n) for n in re.findall(r"Tour (\d+)/44", log)]
                     if steps != list(range(1, 45)) or status(session) != (44, TICKS):
                         raise SystemExit(f"Unexpected tour sequence {steps}")
-                    if god and log.count("God mode attiva") != len(MAPS):
+                    if god and log.count("God mode on") != len(MAPS):
                         raise SystemExit("God mode did not persist across all 44 levels")
                     expected = "Polymer" if renderer == 4 else "Polymost"
-                    if log.count(f"Renderer attivo - {expected}") != log.count("Entering: "):
+                    if log.count(f"Active renderer - {expected}") != log.count("Entering: "):
                         raise SystemExit(f"Missing in-game confirmation of {expected}")
                     print(f"PASS {expected} on every level entry")
                     meshes = re.search(r"Generated 3D meshes for ([1-9]\d*) voxels", log)

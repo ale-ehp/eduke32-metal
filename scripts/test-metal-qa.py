@@ -7,6 +7,7 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,12 +15,18 @@ import unittest
 from unittest.mock import patch
 
 scripts = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("qa", scripts / "qa-metal.py")
-qa = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(qa)
-return_spec = importlib.util.spec_from_file_location("returns", scripts / "qa-metal-returns.py")
-returns = importlib.util.module_from_spec(return_spec)
-return_spec.loader.exec_module(returns)
+
+
+def load_script(name):
+    spec = importlib.util.spec_from_file_location(name, scripts / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+qa = load_script("qa-metal")
+returns = load_script("qa-metal-returns")
+atomic = load_script("duke-atomic-tour")
 
 
 class MetalQA(unittest.TestCase):
@@ -27,6 +34,50 @@ class MetalQA(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_atomic_routes_have_distinct_destinations(self):
+        self.assertEqual(len(set(atomic.MAPS)), 41)
+        self.assertEqual(len(atomic.OUTDOORS), 26)
+        self.assertTrue(set(atomic.OUTDOORS) < set(atomic.MAPS))
+        for route in (atomic.MAPS, atomic.OUTDOORS):
+            entries, jumps = atomic.route_code(route)
+            for i, (episode, level) in enumerate(route, 1):
+                self.assertIn(f"VOLUME {episode-1} ifvare LEVEL {level-1} setvar ATpos {i}", entries)
+                self.assertIn(f"ATjump {i} {{ setvar ATep {episode-1} setvar ATlv {level-1} }}", jumps)
+
+    def test_atomic_checks_archive_before_launch(self):
+        grp = self.root / "DUKE3D.GRP"
+        names = [f"E{e}L{n}.MAP".encode() for e, n in atomic.MAPS]
+        header = struct.pack("<12sI", b"KenSilverman", len(names))
+        directory = b"".join(struct.pack("<12sI", name, 1) for name in names)
+        valid = header + directory + bytes(len(names))
+        grp.write_bytes(valid)
+        atomic.verify(grp)
+        for data in (header[:4], header, valid[:-1], valid.replace(b"E1L1.MAP", b"E1L2.MAP")):
+            grp.write_bytes(data)
+            with self.assertRaises(ValueError):
+                atomic.verify(grp)
+
+    def test_atomic_noclip_only_equips_jetpack_when_requested(self):
+        normal = atomic.module(3, 600, True)
+        outdoors = atomic.module(4, 600, False, atomic.OUTDOORS, noclip=True)
+        for command in ("setu[].clipping 1", "setp[myconnectindex].jetpack_amount 1600"):
+            self.assertNotIn(command, normal)
+            self.assertIn(command, outdoors)
+        self.assertIn("gamevar ATgo 0", normal)
+        self.assertIn("gamevar ATgo 1", outdoors)
+        self.assertIn("setvar ATpos 0\n    setvar ATjump 0\n    startlevel", outdoors)
+
+    def test_polymer_voxel_check_rejects_missing_meshes_and_camera_drift(self):
+        header = ("EDuke32 QA EGL pbuffer 3840x2160\nno input focus\nTest map\n"
+                  "Audio output disabled for this session.\n'r_vsync' is '0'\n"
+                  "'r_maxfps' is '-2'\n'r_texfilter' is '0'\n")
+        for angle, reason in ((0, "No voxel meshes"), (1, "voxel on/off camera")):
+            cameras = "".join(f"QA cam {i} 1 2 3 {a} 5 6 mode 4\n"
+                              for i, a in enumerate((0, angle, 256, 0)))
+            (self.root / "boot.log").write_text(header + cameras)
+            with self.assertRaisesRegex(RuntimeError, reason):
+                returns.verify(self.root, "polymer", "Test map", 0, voxel_view=True)
 
     def test_camera_return_requires_exact_pixels_and_distinct_views(self):
         (self.root / "boot.log").write_text(

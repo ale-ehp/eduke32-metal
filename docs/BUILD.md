@@ -4,6 +4,15 @@ This beta is based on EDuke32 r10673-0baaeaab4. The release source archive inclu
 
 On an Apple silicon Mac, install Xcode or the Command Line Tools, CMake, pkg-config, GNU make, and Python 3. The build downloads ANGLE from the Electron release over HTTPS. The local build was tested with Xcode 27.2. Use a source checkout path without spaces for GNU make. You can move the finished app to a path with spaces.
 
+**Packaging the 0.1.21 source archive with Xcode 26.** If `lipo` reports an unknown architecture followed by a file path, apply the [two-line compatibility fix](https://github.com/ale-ehp/eduke32-metal/commit/3b4fcd72a354956a7a8f2bb0739bebca9e4e5ed4) before packaging. The fix puts the input file before `-verify_arch` in both scripts. Current checkouts include it. The published Mac app needs no changes.
+
+```sh
+curl -fL https://github.com/ale-ehp/eduke32-metal/commit/3b4fcd72a354956a7a8f2bb0739bebca9e4e5ed4.patch -o xcode26.patch
+git apply --check xcode26.patch && git apply xcode26.patch
+```
+
+### Build the engines and app
+
 ```sh
 shasum -c vendor/source-sha256.txt
 ./build-metal.sh

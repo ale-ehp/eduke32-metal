@@ -16,7 +16,7 @@ source/build/src/glsurface.cpp	// Modified for the EDuke32 Metal beta on 2026-12
 source/build/src/mdsprite.cpp	// Modified for the EDuke32 Metal beta on 2026-12-25.
 source/build/src/palette.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.
 source/build/src/polymer.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24, 2026-12-25.
-source/build/src/polymost.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-10, 2026-12-17, 2026-12-18, 2026-12-24.
+source/build/src/polymost.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-10, 2026-12-17, 2026-12-18, 2026-12-24, 2026-12-29.
 source/build/src/sdlayer.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24.
 source/build/src/texcache.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-24.
 source/build/src/voxmodel.cpp	// Modified for the EDuke32 Metal beta on 2026-12-18, 2026-12-25.

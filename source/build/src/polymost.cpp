@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-10, 2026-12-17, 2026-12-18, 2026-12-24.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-10, 2026-12-17, 2026-12-18, 2026-12-24, 2026-12-29.
 
 /**************************************************************************************************
 "POLYMOST" code originally written by Ken Silverman
@@ -928,10 +928,14 @@ void polymost_initdrawpoly(void)
 
 #if defined(__APPLE__) && defined(__aarch64__)
     appleStreamUpload = AppleStreamUpload::Default;
+#ifdef EDUKE32_METAL_BACKEND
     // GL4ES may defer the draw while Polymost is already reusing its CPU vertices.
     // Upload each draw on ANGLE. Native Metal reads the CPU vertices synchronously.
     const char *upload = g_metalBackend == MetalBackendMode::Full ? "replace" :
                          metalBackendActive() ? "client" : Bgetenv("ION_GL_STREAM");
+#else
+    const char *upload = Bgetenv("ION_GL_STREAM");
+#endif
     if (!persistentStreamBuffer && upload &&
         glinfo.version && !Bstrncmp(glinfo.version, "2.1", 3))
     {

@@ -33,7 +33,7 @@ def require(condition, message):
 
 def verify_binary(path, minimum):
     subprocess.run(["codesign", "--verify", "--strict", path], check=True)
-    subprocess.run(["lipo", "-verify_arch", "arm64", path], check=True)
+    subprocess.run(["lipo", path, "-verify_arch", "arm64"], check=True)
     load = subprocess.check_output(["otool", "-arch", "arm64", "-l", path], text=True)
     target = re.search(r"^\s*minos (\d+\.\d+)", load, re.MULTILINE)
     require(target and tuple(map(int, target[1].split("."))) <= minimum,

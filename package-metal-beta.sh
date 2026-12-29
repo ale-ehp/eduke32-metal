@@ -83,7 +83,7 @@ LIST
     printf 'static NSString *const RuntimeRelease = @"%s";\n' "$version"
     printf '%s\n' 'static const struct { __unsafe_unretained NSString *path, *name, *digest; } RuntimeFiles[] = {'
     while IFS='|' read -r path label; do
-        lipo -verify_arch arm64 "$app/$path"
+        lipo "$app/$path" -verify_arch arm64
         digest="$(/usr/bin/shasum -a 256 "$app/$path" | cut -d ' ' -f1)"
         printf '    { @"%s", @"%s", @"%s" },\n' "$path" "$label" "$digest"
         (cd "$app" && /usr/bin/zip -q -X "$payload" "$path")

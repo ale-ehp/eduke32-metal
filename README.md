@@ -3,19 +3,37 @@
 [![macOS build and tests](https://github.com/ale-ehp/eduke32-metal/actions/workflows/macos.yml/badge.svg?branch=main)](https://github.com/ale-ehp/eduke32-metal/actions/workflows/macos.yml)
 [![Apple silicon · macOS 14+](https://img.shields.io/badge/Apple_silicon-macOS_14%2B-343a40)](docs/QUICKSTART.md)
 
-Play Duke Nukem 3D, Ion Fury, Aftershock and Shadow Warrior on an Apple silicon Mac. This independent community port of [EDuke32](https://www.eduke32.com/) draws Polymost directly with Metal and runs Polymer through GL4ES and ANGLE Metal. Shadow Warrior uses the bundled VoidSW engine.
+I added a native Metal path to [EDuke32](https://www.eduke32.com/)’s **Polymost** renderer on Apple silicon. BUILD computes visibility on the CPU. I use [arm64 SIMD](docs/BUILD.md#inspect-the-simd-transform) to transform the visible geometry, then Metal rasterizes the triangles and resolves palette colors in a fragment shader.
+
+**Polymer** keeps its OpenGL materials, lights and shadow passes. GL4ES translates the calls to OpenGL ES and ANGLE executes them on Metal. The included **VoidSW** engine uses this path for both hardware renderers.
 
 **[Download 0.1.21 Beta for Mac](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.21-beta/EDuke32-Metal-0.1.21-beta-macOS-app.zip)** · [Release notes, source and checksums](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.21-beta) · [Setup guide](docs/QUICKSTART.md) · [Maintainer review guide](docs/UPSTREAM-PROPOSAL.md)
 
-![Hollywood Holocaust in Duke Nukem 3D, rendered with Polymer through ANGLE Metal](docs/images/duke3d-hollywood-holocaust-polymer.jpg)
+## From BUILD sectors to Metal draws
+
+On the roof in *Hollywood Holocaust*, Polymost produced 186 draw records for one view. I kept the order of those records and merged only adjacent ranges with compatible depth, blending, culling, stencil and viewport state. A material index on each vertex lets the fragment shader select a different tile and palette inside the same draw.
+
+| Fixed view at 3840 × 2160 | Triangles | Metal draws without batching | With batching |
+| --- | ---: | ---: | ---: |
+| Duke Nukem 3D Shareware · E1L1 | 346 | 186 | 4 |
+| Ion Fury: Aftershock · Not From These Parts | 302,075 | 2,301 | 510 |
+
+I counted scene draws on an M4 Pro, excluding the final fullscreen triangle. With batching on and off, the 4K images matched for three views of each map at `r_texfilter 0` and `5`. This offscreen test measures draw calls only.
+
+[Frame walkthrough, memory layout and algorithms](docs/RENDERING.md) · [Reproduce the measurements](docs/TESTING.md#native-metal-draw-counts) · [Camera coordinates and hashes](docs/measurements/polymost-0.1.21.csv)
+
+## Polymer visibility at a sector boundary
+
+In *The Washington Institute*, the street disappeared when the eye sat exactly on wall 6111. The projected opening collapsed to a line. I added a [segment and height test in BUILD coordinates](docs/RENDERING.md#projecting-a-sector-opening). At that position Polymer kept 386 candidate sectors. [Bypassing the test](docs/TESTING.md#polymer-portal-control) left just one and reproduced the missing street.
 
 ## New in 0.1.21 · Ion Fury voxels in Polymer
 
-Start **Ion Fury** or **Aftershock** directly in **Polymer (ANGLE Metal)**. The renderer now draws the games’ voxel models with dynamic lighting. Turn **Options → Display Setup → Voxels** off and on to compare the original sprites with the 3D objects. No separate model pack is required.
+The voxel artwork ships with *Ion Fury* and *Aftershock*. EDuke32 already converted it to triangle meshes for Polymost. I connected that mesh loader to Polymer startup and added the draw path for sprite transforms, palettes, transparency and dynamic lights. Polymer computes flat normals when a light first reaches a mesh and caches them in a separate vertex buffer.
 
-In *The Washington Institute*, try looking at a medkit from different angles. The [4K test](docs/TESTING.md#polymer-voxel-check) changes the setting at a fixed camera, looks at a hydrant, then checks that the original view returns pixel for pixel. On my test installation, Polymer generated 260 voxel meshes. [How Polymer draws the voxels and how to reproduce the test](docs/UPSTREAM-PROPOSAL.md#ion-fury-voxels-in-polymer)
+Start directly in **Polymer (ANGLE Metal)**. In *The Washington Institute*, walk around a medkit and toggle **Options → Display Setup → Voxels**. The box switches between the original sprite and the voxel mesh. The [medkit test](docs/TESTING.md#polymer-voxel-check) checks the geometry change. I used a [controlled point light](docs/TESTING.md#controlled-light-on-voxel-models) to measure the lighting contribution separately.
 
-This beta also fixes filtered ART shading, mirror artifacts, missing sky panels and a disappearing street at a sector boundary. [Changes and test coverage](docs/TESTING.md#0121-beta)
+![Hollywood Holocaust in Duke Nukem 3D, rendered with Polymer through ANGLE Metal](docs/images/duke3d-hollywood-holocaust-polymer.jpg)
+*Duke Nukem 3D, E1L1. Polymer through GL4ES and ANGLE Metal. The draw counts above are from native Polymost.*
 
 ## Run the app
 
@@ -36,7 +54,7 @@ In EDuke32, **U** cycles Classic, native Polymost and Polymer if unbound. Select
 
 ## Build and verify
 
-Start in a checkout without spaces in its path. Install the Xcode Command Line Tools, GNU make, CMake, pkg-config and Python 3. Packaging downloads a pinned Electron archive for the two ANGLE libraries and verifies its SHA-256 digest.
+Use an arm64 Mac, the Xcode Command Line Tools, GNU make, CMake, pkg-config and Python 3. Keep spaces out of the checkout path. The build compiles two engines with separate object directories. Packaging verifies the SHA-256 digest of a pinned Electron archive and extracts ANGLE’s `libEGL` and `libGLESv2`.
 
 ```sh
 shasum -c vendor/source-sha256.txt
@@ -56,4 +74,4 @@ GitHub Actions builds both engines, exercises audio recovery and verifies a fres
 
 ## Upstream and licensing
 
-Based on [EDuke32](https://voidpoint.io/terminx/eduke32) **r10673-0baaeaab4**. This community beta is distributed free of charge. The upstream GPL and BUILD terms and individual component notices apply. See [licenses and attribution](docs/LICENSES.md) and the [review guide](docs/UPSTREAM-PROPOSAL.md) for the source layout and proposed patch boundaries.
+This independent port is based on [EDuke32](https://voidpoint.io/terminx/eduke32) **r10673-0baaeaab4**. This community beta is distributed free of charge. The upstream GPL and BUILD terms and individual component notices apply. See [licenses and attribution](docs/LICENSES.md) and the [review guide](docs/UPSTREAM-PROPOSAL.md) for the source layout and proposed patch boundaries.

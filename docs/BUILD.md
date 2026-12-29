@@ -2,7 +2,7 @@
 
 This beta is based on EDuke32 r10673-0baaeaab4. The release source archive includes the beta's changes and the pinned dependency sources needed to build it. [Upstream EDuke32 repository](https://voidpoint.io/terminx/eduke32)
 
-On an Apple silicon Mac, install Xcode or the Command Line Tools, CMake, pkg-config, GNU make, and Python 3. The build downloads ANGLE from the Electron release over HTTPS. I tested the local build with Xcode 27.2. Use a source checkout path without spaces for GNU make. You can move the finished app to a path with spaces.
+On an Apple silicon Mac, install Xcode or the Command Line Tools, CMake, pkg-config, GNU make, and Python 3. Packaging downloads ANGLE from the Electron release over HTTPS. I tested the local build with Xcode 27.2. Use a source checkout path without spaces for GNU make. You can move the finished app to a path with spaces.
 
 **Packaging the 0.1.21 source archive with Xcode 26.** If `lipo` reports an unknown architecture followed by a file path, apply the [two-line compatibility fix](https://github.com/ale-ehp/eduke32-metal/commit/3b4fcd72a354956a7a8f2bb0739bebca9e4e5ed4) before packaging. The fix puts the input file before `-verify_arch` in both scripts. Current checkouts include it. The published Mac app needs no changes.
 
@@ -11,13 +11,63 @@ curl -fL https://github.com/ale-ehp/eduke32-metal/commit/3b4fcd72a354956a7a8f2bb
 git apply --check xcode26.patch && git apply xcode26.patch
 ```
 
-### Build the engines and app
+## Build the engines and app
 
 ```sh
 shasum -c vendor/source-sha256.txt
 ./build-metal.sh
 ./package-metal-beta.sh
 ```
+
+### What the compiler builds
+
+[`build-metal.sh`](../build-metal.sh) invokes GNU make twice, with `MACOSX_DEPLOYMENT_TARGET=14.0`, `METAL_BACKEND=1` and `LTO=0`. I keep separate object directories because `STARTUP_WINDOW` changes the compilation flags.
+
+| Executable | Object directory | `STARTUP_WINDOW` | Hardware renderers in the app |
+| --- | --- | ---: | --- |
+| `eduke32` | `.build/obj-metal-startup` | 1 | Native Polymost, Polymost ANGLE, Polymer |
+| `voidsw` | `.build/obj-voidsw-metal` | 0 | Polymost ANGLE, Polymer |
+
+On arm64, [`Common.mak`](../Common.mak#L395-L403) sets `NOASM=1`. [`GNUmakefile`](../GNUmakefile#L321-L340) selects `a-c.cpp` for the classic rasterizer. The Darwin Metal block defines `EDUKE32_METAL_BACKEND`, compiles `metal_backend.mm` and `polymost_metal.mm` as Objective-C++ with ARC, and links Metal, QuartzCore and Foundation. The engines share those build rules. Runtime mode selection determines which path submits the frame.
+
+Keep `USE_OPENGL=1`. Polymer and the compatibility renderer still compile against the engine’s GL API. [`setupLibraries`](../source/build/src/metal_backend.mm#L119-L145) loads GL4ES and the ANGLE ES and EGL libraries with `dlopen` at runtime. This explains why they have no ordinary load commands in `otool -L`. For native Polymost, [`initializePipeline`](../source/build/src/polymost_metal.mm#L566-L583) compiles the embedded Metal Shading Language source with `newLibraryWithSource` on the selected device. Linking the executable alone cannot catch a shader compilation failure.
+
+### Inspect the arm64 binaries
+
+```sh
+file eduke32 voidsw
+for engine in eduke32 voidsw
+do
+    xcrun vtool -show-build "$engine"
+    otool -L "$engine" | grep -E 'Metal.framework|QuartzCore.framework'
+done
+```
+
+On my Xcode 27.2 build, both executables were arm64 Mach-O files with `minos 14.0` and `sdk 27.2`. The SDK field follows the local toolchain. The [native draw comparison](TESTING.md#native-metal-draw-counts) exercises shader compilation, argument buffers and GPU readback with Duke shareware. The [portal check](TESTING.md#polymer-portal-control) exercises the GL4ES and ANGLE path with Ion Fury.
+
+### Inspect the SIMD transform
+
+With Apple Clang 21.0.0 (Xcode 27.2) I checked the arm64 instructions in `submitGeometry` after the standard build. This command uses Xcode’s LLVM tools.
+
+```sh
+xcrun llvm-objdump --disassemble --demangle --no-show-raw-insn \
+    .build/obj-metal-startup/build/polymost_metal.o |
+    sed -n '/^[0-9a-f]* <submitGeometry(/,/^$/p' |
+    grep -E 'fm(ul|la)\.4s' | head -n 8
+```
+
+These four instructions from my build form one column of the model-view and rotation product.
+
+```asm
+fmul.4s  v3, v3, v4[0]
+fmla.4s  v3, v2, v4[1]
+fmla.4s  v3, v1, v4[2]
+fmla.4s  v3, v0, v4[3]
+```
+
+Each register contains four 32-bit floats. The first multiply scales a column by the first coefficient. Three fused multiply-adds accumulate the remaining columns. The four lanes here represent four components of one column. Register allocation and instruction order depend on the compiler. See [Arm’s matrix example](https://developer.arm.com/-/media/Arm%20Developer%20Community/PDF/Neon%20Programmers%20Guide/102159_0104_01_CodingForNeon.pdf?revision=a3235e10-ded9-4ac8-a415-badcafdd56a6#page=35) and [the Metal vertex layout](RENDERING.md#vertex-data-and-draw-submission).
+
+### Dependency revisions
 
 To build the C and C++ dependencies separately, run `./scripts/build-dependencies.sh` before building the engine. `./scripts/fetch-angle.sh` downloads the official Electron v43.8.13 macOS arm64 archive, verifies its SHA-256 checksum, and extracts the two ANGLE libraries and their notices. The build compiles SDL 2.30.3, FLAC 1.5.0, libogg 1.3.6, and libvpx 1.16.0 from the included source archives. `metal-deps/gl4es-src` contains the complete GL4ES source used by the port, including the Darwin adaptation.
 

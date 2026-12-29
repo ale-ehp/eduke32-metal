@@ -20,6 +20,56 @@ Apple M4 Pro, macOS 27.2.1. Game data and saves stay local. The [Mac review guid
 | [Audio startup](https://github.com/ale-ehp/eduke32-metal/issues/36) | Simulated device failure during a nine-second Ion Fury launch, with effects enabled | The device error remained visible. False reports of corrupt effects went from 817 to zero. A separate device-free test exercised two failures, a silent retry and shutdown. |
 | App ZIP | Clean extraction, arm64, signatures, dependencies and offline repair | All nine signed binaries passed inspection. The eight files in the recovery archive matched their installed copies byte for byte. |
 
+### Native Metal draw counts
+
+I ran this comparison after release, using the [0.1.21 renderer](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm) and the [current test script](../scripts/qa-metal-returns.py). The new `--batches` option is in `main`. I built the tagged engines separately and repeated the measurements with the same probe. The counters and all 12 pairs of frame hashes agreed.
+
+On my M4 Pro (12 CPU cores, 16 GPU cores, 24 GiB, macOS 27.2.1, Xcode 27.2), the probe reported unified memory, Tier 2 argument buffers and memoryless depth. I used Duke Nukem 3D Shareware 1.3D (`983ad923`) and Ion Fury with Aftershock (`e175fb41`). Both identifiers are GRP CRC32 values.
+
+| Map and view | Triangles | Tile textures | Palette textures | Individual draws | Batched draws |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| E1L1 A | 346 | 42 | 2 | 186 | 4 |
+| E1L1 B | 232 | 42 | 2 | 124 | 4 |
+| E1L1 C | 325 | 43 | 2 | 175 | 4 |
+| `10_town_1.map` A | 302,075 | 210 | 32 | 2,301 | 510 |
+| `10_town_1.map` B | 267,073 | 191 | 28 | 2,135 | 395 |
+| `10_town_1.map` C | 209,564 | 180 | 29 | 1,822 | 420 |
+
+The [measurement CSV](measurements/polymost-0.1.21.csv) contains the camera coordinates, BUILD angles, counts and full-frame SHA-256 values for both filters. Each digest is common to the individual and batched runs on this Mac. The script compares the two local runs on the test machine, so it does not depend on these reference hashes.
+
+Each row had the same counts with `r_texfilter 0` and `5`. The counter increments at [`drawPrimitives`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L1054-L1055) for the scene, including sprites, overlays and text. The separate compositor triangle is excluded. Readback includes the compositor output. For timing, use the [motion benchmark](BUILD.md#measure-offscreen-throughput).
+
+Use a current checkout. After `./build-metal.sh` and `./scripts/fetch-angle.sh`, run either command with your own game files. The first requires only `duke/DUKE3D.GRP`. The second requires `fury/fury.grp` and `fury/fury.grpinfo` with Aftershock.
+
+```sh
+python3 -B scripts/qa-metal-returns.py /path/to/data --batches duke
+python3 -B scripts/qa-metal-returns.py /path/to/data --batches aftershock
+```
+
+The probe freezes the simulation after 90 game ticks and samples every 12th frame in an A → B → C → A sequence. It first sets `EDUKE32_METAL_UNBATCHED=1`, then starts a fresh process with batching enabled. For each filter it checks that both runs submit the same number of records, triangles, tiles and palettes, report zero skipped draws and take the requested [submission path](RENDERING.md#batching-without-reordering).
+
+Each run checks the first and last 3840 × 2160 BGRA8 buffers byte for byte. Across the two runs the script compares SHA-256 digests of the 33,177,600 bytes at each of the three views. A pixel change, silent fallback or lack of draw reduction fails the comparison. Counts can vary with game data.
+
+### Polymer portal control
+
+In *The Washington Institute* the eye crosses wall 6111 from sector 980 to 1240. At x = 83,181 the eye is on the wall. The two ceilings are at z = −294,272 and −707,968. The floors are at 9,204 and 32,137. The eye at −649 lies inside the [shared opening](RENDERING.md#projecting-a-sector-opening).
+
+In a temporary build I made `polymer_eyeinportal` return false for the control run. This bypasses the same check in the projected visibility pass and in the sector walk. I counted sectors with nonempty projected bounds before drawing. The map contains 2,427 sectors. A candidate may still be occluded.
+
+| Eye x at y = −82,375 | Normal | Eye test bypassed | 4K readback across runs |
+| ---: | ---: | ---: | --- |
+| 83,182 | 386 | 386 | Identical |
+| 83,181 | 386 | 1 | Street missing in the control |
+| 83,180 | 385 | 385 | Identical |
+
+The ordinary A → B → C → A check alone would miss this failure. Both runs return to A exactly. To test B, the script samples one pixel in 127 and computes the mean absolute RGB channel difference `d`. It flags a discontinuity when `min(d(A,B), d(B,C)) > 5 + 2d(A,C)` on the 0–255 scale. The smaller neighbor difference was 0.26 with the fix and 46.35 with the eye test bypassed. The threshold was 6.14 in both runs. This threshold is specific to the three adjacent views.
+
+After building `main` and fetching ANGLE, use the same local `fury/` directory as the medkit test. The negative control is compiled only into the temporary probe.
+
+```sh
+python3 -B scripts/qa-metal-returns.py /path/to/data --portal-only
+```
+
 ### Polymer voxel check
 
 The [Ion Fury comparison](UPSTREAM-PROPOSAL.md#reproduce-the-comparison) starts directly in Polymer, with a fresh profile for each filter. Only the local `fury/` directory is required. The probe samples RGB every fourth pixel along each axis in the medkit region of *The Washington Institute*, away from the HUD. The final comparison includes every pixel and the alpha channel.

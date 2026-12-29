@@ -1,0 +1,159 @@
+# Rendering on Apple silicon
+
+In [EDuke32 Metal 0.1.21 Beta](https://github.com/ale-ehp/eduke32-metal/tree/v0.1.21-beta), the CPU produces a different input for each renderer. Classic fills a framebuffer with palette indices. Native Polymost builds a stream of clip-space triangles. Polymer submits surfaces and light passes through OpenGL. The source links use the release tag, based on EDuke32 r10673-0baaeaab4. I added the [measurement scripts](TESTING.md#native-metal-draw-counts) after release.
+
+[Classic columns](#classic-translucent-columns) · [Polymost visibility](#polymost-visibility) · [Draw batching](#batching-without-reordering) · [ART filtering](#indexed-art-and-texture-filtering) · [GPU memory](#apple-gpu-memory-and-synchronization) · [Portals](#projecting-a-sector-opening) · [Voxels](#ion-fury-voxel-meshes-and-light-passes)
+
+## Where the frame starts
+
+[`G_DrawRooms`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/duke3d/src/game.cpp#L1189-L1216) passes the eye position, sector number, Q16 angle and horizon to [`renderDrawRoomsQ16`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/engine.cpp#L9619-L9667). A full turn is 2,048 BUILD angle units. The game animates the visible sprites before `renderDrawMasks`. [`G_DisplayRest` and `videoNextPage`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/duke3d/src/game.cpp#L6618-L6637) follow the world draw.
+
+| Mode | Work on the arm64 CPU | Path to the screen |
+| --- | --- | --- |
+| Classic | Rasterize walls, planes and sprites into an 8-bit indexed framebuffer | [`glsurface_blitBuffer`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/sdlayer.cpp#L2297-L2335) presents the software image through the compatibility context |
+| Native Polymost | Determine visibility, clip polygons, transform and expand vertices, group draw records | Metal command queue, MSL vertex and fragment functions, `CAMetalLayer` |
+| Polymost ANGLE | Use Polymost’s OpenGL submission path, including model and texture replacements | GL4ES → OpenGL ES → ANGLE Metal |
+| Polymer | Traverse sectors, prepare surfaces and select lights for material passes | GL4ES → OpenGL ES → ANGLE Metal |
+
+VoidSW uses the compatibility path for both hardware renderers. Native Polymost is available in EDuke32.
+
+## Classic translucent columns
+
+On arm64, [`tvlineasm1` and `tvlineasm2`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/a-c.cpp#L460-L548) are C++ routines. Each step down the screen advances an unsigned 32-bit texture coordinate `v`. For a texture of height `H`, [`ourmulscale32`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/a-c.cpp#L123-L126) takes the upper half of the 64-bit product.
+
+```text
+row = floor(v × H / 2³²)
+```
+
+For `H = 2ᵏ` this gives the same row as shifting right by `32 − k` bits. I [moved the height calculation outside the pixel loop](https://github.com/ale-ehp/eduke32-metal/commit/58d7b4fb280de0200cb6b9ae80d286e6c0b11876) so a single sampling rule covers arbitrary heights. At `v = 0xC0000000` the sampler reads row 96 of a 128-pixel column or row 75 of a 100-pixel column.
+
+In my arm64 build, Clang emitted `umull` followed by `lsr #32` in `tvlineasm1`. A texel of 255 leaves the destination unchanged. Otherwise the shaded source index and destination index form the two bytes of a lookup into the translucency table. Reverse translucency swaps the two byte positions.
+
+## Polymost visibility
+
+A BUILD sector has a floor, a ceiling and loops of directed walls. `wall[i].point2` gives the next endpoint. A nonnegative `nextsector` connects the edge to a neighboring sector. Whether the camera can see through the opening also depends on the floors, ceilings and the part of the screen still visible.
+
+1. [`polymost_scansector`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L6739-L6893) visits sectors, collects sprites and projects front-facing wall segments. It marks visited sectors in `gotsector`. Consecutive scans form a *bunch* until their wall endpoints stop connecting or their projected x intervals overlap.
+2. [`polymost_bunchfront`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L6714-L6737) compares bunches where their x intervals overlap. [The selection loop](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L7278-L7342) rechecks candidates when the frontmost one changes. Sorting by the distance to each wall’s midpoint would lose that ordering for long, oblique walls.
+3. [`polymost_domost`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L4073-L4170) maintains the upper and lower boundaries of the remaining visible strips. [`polymost_drawalls`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L6688-L6711) can discover more sectors through a visible opening.
+
+That work belongs to EDuke32. I intercept the resulting [polygon fan](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L3595-L3637) together with its matrices, viewport, tile and render state. Polymost depends on submission order. Opaque room geometry writes depth using `Always`. Masked walls and sprites can then test against it with `LessEqual`.
+
+## Vertex data and draw submission
+
+[`submitGeometry`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L1395-L1462) uses [four-lane Arm SIMD instructions](BUILD.md#inspect-the-simd-transform) on the CPU. With the optional rotation `R` set to the identity when absent, the transform is
+
+```text
+clip = projection × (modelView × R) × (x, y, z, 1)
+clip.z = (clip.z + clip.w) / 2
+viewportY = captureHeight - glY - viewportHeight
+```
+
+The depth conversion maps the OpenGL interval `[−w, w]` to Metal’s `[0, w]` before perspective division. The original source z travels separately for the visibility calculation in the fragment shader. The MSL vertex function reads the clip position directly, so it has no model or projection matrices to multiply.
+
+Each vertex occupies **32 bytes**. The first `float4` holds clip coordinates. The second holds `u`, `v`, source z and a material index for batched geometry. A fan of `n` inputs needs `n` transforms and emits `3(n − 2)` vertices. The indexed voxel path recognizes two triangles sharing a diagonal and transforms four corners for six output vertices.
+
+### Batching without reordering
+
+[The batch vertex function](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L367-L396) passes a flat material index to the fragment shader. Each [64-byte entry](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L83-L94) contains three `float4` values, two texture indices and padding. A Tier 2 argument buffer holds up to 512 tile textures and 64 palette textures. [`useResource`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L901-L919) declares the indirect texture reads to Metal, following Apple’s [argument buffer residency rules](https://developer.apple.com/documentation/metal/tracking-the-resource-residency-of-argument-buffers).
+
+I [scan the draw list once](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L968-L1056). The next vertex range must be contiguous. Its viewport, depth test, depth writes, depth clamp, comparison mode, culling, mirror phase, color writes, blending and active blend factors must agree. Changing any of those starts a new draw. A tile change alone only changes the material index. This costs `O(D)` for grouping `D` records and preserves the order of translucent surfaces.
+
+[The fallback](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L803-L837) binds individual textures and material values if the tables exceed their limits or the argument and material buffers are unavailable. Setting `EDUKE32_METAL_UNBATCHED=1` disables batching at [pipeline initialization](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L566-L583).
+
+In the [Aftershock A view](TESTING.md#native-metal-draw-counts), 2,301 records became 510 scene draws. Both paths still submitted 302,075 triangles. That is `302,075 × 3 × 32 = 28,999,200` bytes of vertex data per frame. Batching added `2,301 × 64 = 147,264` bytes of material records. The savings are in draw calls and state binding. The renderer still copies the expanded vertices and shades the same scene.
+
+## Indexed ART and texture filtering
+
+BUILD stores an 8-bit ART tile by columns. I [upload it](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L658-L711) as an `R8Uint` texture of size `height × width` and swap u and v in the shader. Voxel atlases keep their packed rows in `RGBA8Uint`. The first use of a resource in a frame checks its cached bytes. Changed data gets a new texture so a previous frame can finish sampling the old one.
+
+[`makePalette`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L424-L436) expands a shade table to a 256-column `RGBA8Unorm` texture. For palette index `i` and row `r`, the RGB entry is `basePalette[shadeTable[256r + i]]`, treating the base palette as triplets.
+
+[`shadeRoom`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L316-L353) has two independent interpolations. The first varies the palette shade with distance. Write `N` for the row count, `t` for the shade interpolation flag and `z` for the interpolated source depth.
+
+```text
+s = clamp(shade + clamp(visibility × z − 0.5 × t, 0, N), 0, N − 1)
+r = floor(s)
+C(i) = mix(palette[r, i], palette[min(r + 1, N − 1), i], fract(s) × t)
+```
+
+The second interpolation is spatial. A palette index has no linear relationship to RGB. [`filteredArt`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L284-L314) computes four weights around `uv × size − 0.5`, resolves each valid index to `C(i)`, then averages colors. Wrap and clamp apply independently to each axis.
+
+For example, at fractional coordinates `(¼, ¼)` the weights are `(9, 3, 3, 1) / 16`. If the third texel is transparent (index 255), the surviving weights are `(9, 3, 0, 1) / 13`. If the **nearest** texel is transparent, the shader discards the fragment before filtering. The mask keeps its original silhouette. The native ART shader selects this four-tap path from the [magnification filter](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L899-L902) and reads mip level zero.
+
+## Apple GPU memory and synchronization
+
+On my M4 Pro with 24 GiB of memory the probe reported `unified=1 tier2=1 memorylessDepth=1`. Apple documents the distinction between [shared, private and memoryless storage](https://developer.apple.com/documentation/metal/choosing-a-resource-storage-mode-for-apple-gpus).
+
+| Resource | Storage and lifetime |
+| --- | --- |
+| Vertices, materials and argument buffer | CPU-writable `Shared` buffers in a [three-slot ring](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L775-L837). The CPU still copies the expanded vertices into the current slot. |
+| UHD color, when compositing | `Private` BGRA8Unorm. The scene writes it and the compositor samples it. |
+| Depth and optional mirror stencil | [`Memoryless` with a `Private` fallback](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L456-L468). Each encoder clears them at entry and sets the store action to `DontCare`. |
+
+Unified memory lets both processors address the shared buffers. It still matters **when** each processor accesses them. Each slot retains its last command buffer. Before overwriting a slot, the CPU waits if that command buffer has yet to complete. The [slot count](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L114-L160) governs buffer reuse independently of the layer’s drawable pool. See Apple’s [CPU/GPU synchronization example](https://developer.apple.com/documentation/metal/synchronizing-cpu-and-gpu-work).
+
+Apple GPUs [render in tiles](https://developer.apple.com/documentation/metal/tailor-your-apps-for-apple-gpus-and-tile-based-deferred-rendering). A pass-local depth attachment can stay in tile memory. At 3840 × 2160, one full `Depth32Float` image represents 33,177,600 bytes (31.64 MiB). That is the logical image size. Measuring external memory traffic would require GPU counters.
+
+### Mirrors and presentation
+
+A [stencil mask](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L625-L654) writes reference 1 with color writes off. Reflected geometry passes where stencil equals 1. For the main camera I [start a new encoder](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L936-L955), reload the color attachment, clear depth to 1 and detach stencil. Keeping the reflected depth would occlude parts of the main room.
+
+At [one-to-one UHD with pacing](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L735-L773), the scene can draw straight into the drawable. With a different drawable size or uncapped, unsynchronized UHD output, a [fullscreen triangle](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L1128-L1145) samples the private color texture. The centered viewport is `16k × 9k`, with `k = min(floor(width/16), floor(height/9))`.
+
+[`nextDrawable`](https://developer.apple.com/documentation/quartzcore/cametallayer/nextdrawable%28%29) can block. The [timing code](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L1185-L1221) records that wait and the slot wait inside CPU encoding time. Command buffer start and end timestamps describe GPU execution. The drawable’s presentation callback measures a different event. The offscreen probe replaces the drawable with a texture and cannot measure display pacing.
+
+## Polymer on the compatibility path
+
+[`metal_backend.mm`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/metal_backend.mm#L159-L221) creates an SDL Metal view, requests the ANGLE Metal backend, creates an ES 3 context and checks the reported renderer. Even native Polymost starts with a compatibility context. [On a mode change](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/metal_backend.mm#L375-L405), I drain pending native work, use `eglMakeCurrent` to select a 1 × 1 pbuffer for native rendering or the window surface for ANGLE, then restore the swap interval. The initialization draw on the window is never presented.
+
+### Projecting a sector opening
+
+Polymer keeps its own sector traversal. I added a [visibility prepass](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L2265-L2292) for the Metal path. It starts with the camera sector covering normalized screen coordinates `[−1, 1]²`. [`polymer_projectportal`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L2050-L2086) clips edges at `w = 10⁻⁵` before dividing by w, then pads the projected bounds by 0.002 on each side.
+
+[`polymer_visibleportals`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L2108-L2206) propagates rectangles through a work queue. For a wall from sector `a` to sector `b`, the update is
+
+```text
+through = intersect(visible[a], project(opening))
+if through is empty, skip this edge
+expanded = boundingRectangle(visible[b], through)
+if expanded differs from visible[b]
+    visible[b] = expanded
+    enqueue(b)
+```
+
+Two doorways can expose disjoint parts of the same room. Their bounding rectangle can include extra pixels between them, which costs some overdraw. Marking the room finished on its first visit could instead drop the second view. If the queue head passes `8 × numwalls`, the prepass gives up and Polymer uses its ordinary traversal.
+
+In *The Washington Institute*, a road disappeared for one camera position. When the eye lies on an open wall segment, the projected opening can collapse to a line. I [test that case in BUILD coordinates](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L2087-L2106) before the wall-facing test. The eye must lie within the segment endpoints, satisfy the 2D cross-product test for collinearity and be strictly between the two sloped ceilings and floors. BUILD z increases downward, so the height test is
+
+```text
+max(ceilingA, ceilingB) < eyeZ < min(floorA, floorB)
+```
+
+If it passes, the neighbor inherits the current bounds. The [sector walk](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L2338-L2345) applies the same exception. The [regression test](TESTING.md#polymer-portal-control) moves the eye through x = 83,182 → 83,181 → 83,180 at y = −82,375 and z = −649. At the middle position the test retained 386 candidate sectors. Bypassing the check left one. The frames on either side matched across runs.
+
+### Ion Fury voxel meshes and light passes
+
+The voxel assets belong to the game. EDuke32’s [`vox2poly`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/voxmodel.cpp#L428-L675) checks six face directions. A face is exposed when the cell is solid and its neighbor along that axis is empty. Matching runs across scanlines become coplanar rectangles. The first pass counts rectangles for atlas packing. The second emits textured quads. A solid 2 × 2 × 2 block has 24 exposed unit faces, which merge to six rectangular faces under this rule.
+
+I [enabled mesh preparation at Polymer startup](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/engine.cpp#L12171-L12184) and added [sprite selection](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L1688-L1717) and [`polymer_drawvoxel`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L5174-L5255). The draw uses the sprite’s pivot, repeat values, offsets and flips. Indexed models can use the ART lookup tables. Other cases use a diffuse texture. If the replacement lacks valid buffers or a texture, the caller can still draw the sprite.
+
+For dynamic lights, [`polymer_modellights`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L5111-L5142) transforms the model center `C` into Polymer world space. A BUILD light at `(x, y, z)` becomes `L = (y, −z/16, −x)`. The squared distance test is
+
+```text
+dot(L − C, L − C) ≤ (lightRange + modelRadius)²
+```
+
+The radius is half the scaled box diagonal. The test selects candidates in priority order, up to `PR_MAXPLANELIGHTS`. The material shader determines the contribution at each fragment.
+
+When the first candidate reaches a mesh, [`polymer_bindvoxelnormals`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L5144-L5173) computes `normalize((p₃ − p₀) × (p₁ − p₀))` for each clockwise quad. All four vertices receive that normal. I keep those values in a separate buffer so Polymost’s XYZUV layout stays intact.
+
+| Buffer | Bytes per quad |
+| --- | ---: |
+| 4 vertices × 5 floats × 4 bytes | 80 |
+| 6 indices × 4 bytes | 24 |
+| Optional 4 normals × 3 floats × 4 bytes | 48 |
+
+The mesh therefore needs 104 bytes per quad before lighting and 152 with cached normals, excluding the atlas, CPU copies and driver allocation overhead. [The draw loop](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L5256-L5288) submits six indices per quad per pass. It runs once with zero lights and limits additional passes with `pr_maxlightpasses`. [`voxvbofree`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/voxmodel.cpp#L398-L426) releases the normal buffer with the mesh.
+
+I tested [sprite replacement](TESTING.md#polymer-voxel-check) and [dynamic lighting](TESTING.md#controlled-light-on-voxel-models) separately. The original medkit camera had no dynamic light affecting the models. The second test keeps the meshes on, adds one point light in a temporary build and suppresses only the voxel light contribution for the control frame.

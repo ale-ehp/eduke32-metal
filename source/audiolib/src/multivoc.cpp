@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-29.
+
 /*
 Copyright (C) 1994-1995 Apogee Software, Ltd.
 Copyright (C) 2015 EDuke32 developers
@@ -375,9 +377,11 @@ static inline void MV_EndService(void) { MV_Unlock(); }
 
 int MV_VoicePlaying(int handle)
 {
-    Bassert(handle <= MV_MaxVoices);
+    if (!MV_Installed || handle < MV_MINVOICEHANDLE || handle > MV_MaxVoices)
+        return FALSE;
+
     auto voice = MV_Handles[handle - MV_MINVOICEHANDLE];
-    return MV_Installed && voice != nullptr && !voice->Paused.load(std::memory_order_relaxed);
+    return voice != nullptr && !voice->Paused.load(std::memory_order_relaxed);
 }
 
 int MV_KillAllVoices(bool useCallBack)
@@ -520,6 +524,9 @@ VoiceNode *MV_AllocVoice(int priority, uint32_t allocsize /* = 0 */)
 
 int MV_VoiceAvailable(int priority)
 {
+    if (!MV_Installed)
+        return FALSE;
+
     // Check if we have any free voices
     if (!LL::Empty(&VoicePool))
         return TRUE;
@@ -843,6 +850,15 @@ void MV_SetReverseStereo(int setting) { MV_ReverseStereo = setting; }
 int MV_GetReverseStereo(void) { return MV_ReverseStereo; }
 #endif
 
+static void MV_FreeVoicePool(void)
+{
+    LL::Reset((VoiceNode*) &VoiceList);
+    LL::Reset((VoiceNode*) &VoicePool);
+    ALIGNED_FREE_AND_NULL(MV_Voices);
+    ALIGNED_FREE_AND_NULL(MV_Handles);
+    MV_MaxVoices = 1;
+}
+
 int MV_Init(int soundcard, int MixRate, int Voices, int numchannels, void *initdata)
 {
     if (MV_Installed)
@@ -880,8 +896,9 @@ int MV_Init(int soundcard, int MixRate, int Voices, int numchannels, void *initd
 
     if (MV_ErrorCode != MV_Ok)
     {
-        ALIGNED_FREE_AND_NULL(MV_Voices);
-
+        // Shutdown only handles a fully installed mixer. Keep the driver error
+        // intact and leave no voices available to callers before a retry.
+        MV_FreeVoicePool();
         return MV_Error;
     }
 
@@ -940,15 +957,7 @@ int MV_Shutdown(void)
     // Shutdown the sound card
     SoundDriver_PCM_Shutdown();
 
-    // Free any voices we allocated
-    ALIGNED_FREE_AND_NULL(MV_Voices);
-
-    LL::Reset((VoiceNode*) &VoiceList);
-    LL::Reset((VoiceNode*) &VoicePool);
-
-    ALIGNED_FREE_AND_NULL(MV_Handles);
-
-    MV_MaxVoices = 1;
+    MV_FreeVoicePool();
 
     // Release the descriptor from our mix buffer
     for (int buffer = 0; buffer < MV_NUMBEROFBUFFERS<<1; buffer++)

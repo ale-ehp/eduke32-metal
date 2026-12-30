@@ -13,7 +13,7 @@ I based this port on [Voidpoint’s `0baaeaab4`](https://voidpoint.io/terminx/ed
 
 Both patches use upstream APIs. I compiled EDuke32 and VoidSW with `METAL_BACKEND=0` for each patch on macOS. The dated “Modified for the EDuke32 Metal beta” lines record provenance. Neither patch links Metal.
 
-The standalone bridge patch preserves the original map diagnostics. The complete series also [changes the diagnostic for known Ion Fury markers](https://github.com/ale-ehp/eduke32-metal/compare/5bcc48b5c54b2670b84e1c1517d6191d78668f93..47d1ae3469612d2fd5d5eef372a62d0a38a0ac62). Only seven matching map fingerprints, sprite indices, positions and tags qualify. Edited maps retain the normal error. I also checked [saves and demo playback from 0.1.20](TESTING.md#saves-and-demos-from-0120).
+The [standalone bridge fix](https://github.com/ale-ehp/eduke32-metal/tree/review/bridge-logic-r10673) keeps the original map diagnostics. In [commit 6 of the series](https://github.com/ale-ehp/eduke32-metal/commit/51100b1538222872a8e811ab0e7c5d0708c0154a) I also changed the log level for seven unpaired Ion Fury rotators. The map fingerprint, sprite index, position and tag must all match. Edited maps still report the error. I also checked [saves and demo playback from 0.1.20](TESTING.md#saves-and-demos-from-0120).
 
 ## Review series
 

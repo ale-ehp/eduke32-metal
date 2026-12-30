@@ -21,18 +21,30 @@ The camera tests and accelerated tours use the [separate QA engines](BUILD.md#bu
 
 In [r10673](https://github.com/ale-ehp/eduke32-metal/blob/0baaeaab4d4169e6842a45002298b4458aff49a0/source/duke3d/src/sector.cpp#L598-L610), a rotating bridge stores its controller’s sprite index in `sector.hitag`. The spawn code wrote that index before finding the pivot. If the pivot was absent, the game discarded the controller and could reuse its slot. `E_SpriteIsValid` then saw a live sprite. Activating the bridge toggled the unrelated actor’s `extra` field.
 
-I [moved registration after the pivot lookup](https://github.com/ale-ehp/eduke32-metal/commit/5bcc48b5c54b2670b84e1c1517d6191d78668f93). On activation, `G_OperateSectors` checks that the sprite still belongs to this sector and has `STAT_EFFECTOR`, tile `SECTOREFFECTOR` and lotag `SE_0_ROTATING_SECTOR`. The [gameplay fix](https://github.com/ale-ehp/eduke32-metal/issues/33) shipped in 0.1.21. I added a [regression test](../scripts/test-rotating-bridge.py) in 0.1.22.
+I [moved registration after the pivot lookup](https://github.com/ale-ehp/eduke32-metal/commit/5bcc48b5c54b2670b84e1c1517d6191d78668f93). On activation, `G_OperateSectors` checks that the sprite still belongs to this sector and has `STAT_EFFECTOR`, tile `SECTOREFFECTOR` and lotag `SE_0_ROTATING_SECTOR`. The [gameplay fix](https://github.com/ale-ehp/eduke32-metal/issues/33) shipped in 0.1.21. The [0.1.22 test](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.22-beta/scripts/test-rotating-bridge.py) covers activation. On `main` I extended the [same test](../scripts/test-rotating-bridge.py) to cover registration.
 
-I linked the original and corrected `sector.cpp` separately against the same app objects. In both runs sector 1 referenced slot 7. A valid controller toggled `1 → 3 → 1`. After reusing the slot for `STAT_ACTOR`, the original code changed `1 → 3`. The corrected code left it at `1`. The test also rejects an invalid or freed slot, a different sector, a different tile and a pivot in place of a controller.
+The test builds a sector in memory with tag 73, one pivot tagged 41 and two rotators tagged 42 and 41. I linked one original source file at a time against the same app objects so a failure in `A_Spawn` could not hide the activation bug.
 
-Run the test from the distribution source. No game files are needed. The optional second command uses the [review clone](UPSTREAM-PROPOSAL.md#apply-the-patches) to supply the original file. The script checks its SHA-256 before compiling it.
+| Function | Input | r10673 | Corrected |
+| --- | --- | --- | --- |
+| `A_Spawn` in `game.cpp` | Rotator tagged 42 has no matching pivot | Overwrites 73 with the orphan’s index | Preserves 73 and reports the missing pivot |
+| `A_Spawn` | Rotator tagged 41 matches the pivot | Registers the controller with the correct owner | Same registration |
+| `G_OperateSectors` in `sector.cpp` | Sector 1 references a valid controller in slot 7 | `extra` toggles `1 → 3 → 1` | Same sequence |
+| `G_OperateSectors` | Slot 7 now holds a `STAT_ACTOR` | Changes `extra` from 1 to 3 | Leaves `extra` at 1 |
+
+I also check an invalid or freed slot, a different sector, a different tile and a pivot in place of a controller. I repeated the test with both files from the [standalone patch](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/EDuke32-r10673-Bridge-controllers.patch). Registration and activation passed.
+
+GitHub Actions runs the corrected code without game data. I ran the two optional controls locally using the [review clone](UPSTREAM-PROPOSAL.md#apply-the-patches). The script verifies each original file’s SHA-256 and checks for the specific failure in that file. Exit 20 identifies the orphaned registration. Exit 13 identifies the write to a recycled actor.
 
 ```sh
 ./build-metal.sh
 python3 -B scripts/test-rotating-bridge.py
-original="$(mktemp)"
-git -C ../eduke32-review show 0baaeaab4:source/duke3d/src/sector.cpp > "$original"
-python3 -B scripts/test-rotating-bridge.py --reference "$original"
+
+# Optional controls on main
+original="$(mktemp -d)"
+git -C ../eduke32-review show 0baaeaab4:source/duke3d/src/game.cpp > "$original/game.cpp"
+git -C ../eduke32-review show 0baaeaab4:source/duke3d/src/sector.cpp > "$original/sector.cpp"
+python3 -B scripts/test-rotating-bridge.py --reference-game "$original/game.cpp" --reference "$original/sector.cpp"
 ```
 
 ### Saves and demos from 0.1.20

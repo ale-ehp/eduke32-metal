@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-08, 2026-12-24, 2026-12-30.
+
 /*
  Copyright (C) 2009 Jonathon Fowler <jf@jonof.id.au>
  Copyright (C) EDuke32 developers and contributors
@@ -31,6 +33,15 @@
 #include "sdl_inc.h"
 #include "vfs.h"
 
+#if defined(__APPLE__) && defined(EDUKE32_METAL_BACKEND)
+#define EDUKE32_COREAUDIO_PLAYBACK
+#include "coreaudio_outputs.h"
+#include <AudioToolbox/AudioToolbox.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <atomic>
+#include <mutex>
+#endif
+
 #ifdef __ANDROID__
 #include "duke3d.h"
 #include "android.h"
@@ -48,7 +59,9 @@ enum
 static int ErrorCode = SDLErr_Ok;
 static int Initialised;
 static int Playing;
+#ifndef EDUKE32_COREAUDIO_PLAYBACK
 static uint32_t StartedSDL;
+#endif
 
 static char *MixBuffer;
 static int MixBufferSize;
@@ -57,7 +70,7 @@ static int MixBufferCurrent;
 static int MixBufferUsed;
 static void (*MixCallBack)(void);
 
-#if (SDL_MAJOR_VERSION >= 2)
+#if (SDL_MAJOR_VERSION >= 2) && !defined(EDUKE32_COREAUDIO_PLAYBACK)
 static SDL_AudioDeviceID audio_dev;
 #endif
 
@@ -101,6 +114,188 @@ static void fillData(void * userdata, Uint8 * ptr, int remaining)
     }
 }
 
+#ifdef EDUKE32_COREAUDIO_PLAYBACK
+static AudioDeviceID playbackDevice;
+static AudioDeviceIOProcID playbackProc;
+static AudioQueueRef playbackQueue;
+static AudioQueueBufferRef playbackBuffers[3];
+static std::atomic<bool> queueFeeding;
+static constexpr UInt32 queueFrames = 512;
+static SDL_AudioDeviceID silentDevice;
+static std::mutex playbackLock;
+static int playbackChannels;
+
+static OSStatus enqueuePlayback(AudioQueueRef queue, AudioQueueBufferRef buffer)
+{
+    const UInt32 bytes = queueFrames * playbackChannels * sizeof(int16_t);
+    buffer->mAudioDataByteSize = bytes;
+    std::memset(buffer->mAudioData, 0, bytes);
+    std::unique_lock<std::mutex> lock(playbackLock, std::try_to_lock);
+    if (lock.owns_lock())
+        fillData(nullptr, static_cast<Uint8 *>(buffer->mAudioData), bytes);
+    return AudioQueueEnqueueBuffer(queue, buffer, 0, nullptr);
+}
+
+static void queueOutput(void *, AudioQueueRef queue, AudioQueueBufferRef buffer)
+{
+    if (queueFeeding.load(std::memory_order_acquire))
+        enqueuePlayback(queue, buffer);
+}
+
+static OSStatus renderOutput(AudioObjectID, AudioTimeStamp const *, AudioBufferList const *,
+                             AudioTimeStamp const *, AudioBufferList *output, AudioTimeStamp const *, void *)
+{
+    if (!output->mNumberBuffers)
+        return noErr;
+
+    UInt32 frameCount = UINT32_MAX;
+    for (UInt32 i = 0; i < output->mNumberBuffers; ++i)
+    {
+        auto const &buffer = output->mBuffers[i];
+        if (!buffer.mData || !buffer.mNumberChannels)
+            continue;
+        std::memset(buffer.mData, 0, buffer.mDataByteSize);
+        frameCount = min(frameCount, buffer.mDataByteSize / (buffer.mNumberChannels * UInt32(sizeof(float))));
+    }
+    if (frameCount == UINT32_MAX)
+        return noErr;
+
+    std::unique_lock<std::mutex> lock(playbackLock, std::try_to_lock);
+    if (!lock.owns_lock())
+        return noErr;
+
+    constexpr unsigned chunkCapacity = 256;
+    int16_t pcm[chunkCapacity * 2];
+    for (UInt32 offset = 0; offset < frameCount;)
+    {
+        const auto count = min(chunkCapacity, frameCount - offset);
+        const auto bytes = count * unsigned(playbackChannels) * sizeof(*pcm);
+        std::memset(pcm, 0, bytes);
+        fillData(nullptr, reinterpret_cast<Uint8 *>(pcm), bytes);
+
+        unsigned channel = 0;
+        for (UInt32 i = 0; i < output->mNumberBuffers && channel < 2; ++i)
+        {
+            auto const &buffer = output->mBuffers[i];
+            if (!buffer.mData)
+                continue;
+            auto *samples = static_cast<float *>(buffer.mData);
+            for (unsigned c = 0; c < buffer.mNumberChannels && channel < 2; ++c, ++channel)
+                for (UInt32 frame = 0; frame < count; ++frame)
+                    samples[(offset + frame) * buffer.mNumberChannels + c] =
+                        pcm[frame * playbackChannels + (playbackChannels == 1 ? 0 : channel)] * (1.f / 32768.f);
+        }
+
+        offset += count;
+    }
+
+    return noErr;
+}
+
+static int coreAudioError(char const *operation, OSStatus status)
+{
+    ErrorCode = SDLErr_OpenAudio;
+    SDL_SetError("CoreAudio playback %s failed (%d)", operation, int(status));
+    LOG_F(ERROR, "%s", SDL_GetError());
+    return SDLErr_Error;
+}
+
+static int openSilentPlayback(int rate, int channels)
+{
+    // Keep the mixer clock running for silent sessions.
+    if (SDL_AudioInit("dummy") < 0)
+        return SDLErr_Error;
+    SDL_AudioSpec format = {};
+    format.freq = rate;
+    format.channels = channels;
+    format.format = AUDIO_S16SYS;
+    format.samples = 512;
+    format.callback = fillData;
+    silentDevice = SDL_OpenAudioDevice(nullptr, 0, &format, nullptr, 0);
+    if (!silentDevice)
+    {
+        SDL_AudioQuit();
+        return SDLErr_Error;
+    }
+    Initialised = 1;
+    VLOG_F(LOG_ASS, "Audio output disabled for this session.");
+    return SDLErr_Ok;
+}
+
+static int openPlayback(int *mixrate, int channels)
+{
+    if (channels != 1 && channels != 2)
+        return coreAudioError("PCM format", kAudioDeviceUnsupportedFormatError);
+
+    AudioDeviceID device = edukeDefaultAudioOutput();
+    if (const char *saved = Bgetenv("EDUKE32_AUDIO_OUTPUT_UID"))
+    {
+        CFStringRef uid = CFStringCreateWithCString(nullptr, saved, kCFStringEncodingUTF8);
+        device = uid ? edukeAudioOutputForUID(uid) : kAudioObjectUnknown;
+        if (uid)
+            CFRelease(uid);
+    }
+    const int halRate = edukeAudioPlaybackRate(device);
+    // The distributed launcher runs hardened without audio-input entitlement.
+    // Standalone engine invocations must retain the input-free HAL restriction.
+    const bool allowQueue = Bgetenv("EDUKE32_METAL_BETA_LAUNCHER") != nullptr;
+    const int rate = halRate ? halRate : (allowQueue ? edukeAudioQueueRate(device) : 0);
+    if (!rate)
+        return coreAudioError("find a compatible output device", kAudioDeviceUnsupportedFormatError);
+
+    if (halRate)
+    {
+        // Use the direct HAL callback only on hardware with no input streams.
+        const OSStatus status = AudioDeviceCreateIOProcID(device, renderOutput, nullptr, &playbackProc);
+        if (status != noErr)
+            return coreAudioError("register output callback", status);
+    }
+    else
+    {
+        // AudioQueueNewOutput opens a playback stream even on duplex hardware.
+        CFStringRef uid = edukeCopyAudioDeviceString(device, kAudioDevicePropertyDeviceUID);
+        if (!uid)
+            return coreAudioError("read output UID", kAudioHardwareBadDeviceError);
+        AudioStreamBasicDescription format = {};
+        format.mSampleRate = rate;
+        format.mFormatID = kAudioFormatLinearPCM;
+        format.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+        format.mBytesPerPacket = format.mBytesPerFrame = channels * sizeof(int16_t);
+        format.mFramesPerPacket = 1;
+        format.mChannelsPerFrame = channels;
+        format.mBitsPerChannel = 16;
+        OSStatus status = AudioQueueNewOutput(&format, queueOutput, nullptr, nullptr, nullptr, 0, &playbackQueue);
+        if (status == noErr)
+            status = AudioQueueSetProperty(playbackQueue, kAudioQueueProperty_CurrentDevice, &uid, sizeof(uid));
+        CFRelease(uid);
+        for (auto &buffer : playbackBuffers)
+            if (status == noErr)
+                status = AudioQueueAllocateBuffer(playbackQueue, queueFrames * format.mBytesPerFrame, &buffer);
+        if (status != noErr)
+        {
+            if (playbackQueue)
+                AudioQueueDispose(playbackQueue, true);
+            playbackQueue = nullptr;
+            return coreAudioError("open playback queue", status);
+        }
+    }
+
+    *mixrate = rate;
+    playbackDevice = device;
+    playbackChannels = channels;
+    Initialised = 1;
+
+    char label[256] = {};
+    if (CFStringRef name = edukeCopyAudioDeviceString(device, kAudioObjectPropertyName))
+    {
+        CFStringGetCString(name, label, sizeof(label), kCFStringEncodingUTF8);
+        CFRelease(name);
+    }
+    VLOG_F(LOG_ASS, "Using CoreAudio %s output only on %s, %d Hz, %d channels", playbackQueue ? "AudioQueue" : "HAL", label, rate, channels);
+    return SDLErr_Ok;
+}
+#endif
+
 int SDLDrv_GetError(void) { return ErrorCode; }
 
 const char *SDLDrv_ErrorString(int ErrorNumber)
@@ -120,28 +315,45 @@ const char *SDLDrv_ErrorString(int ErrorNumber)
 void SDLDrv_PCM_PrintDrivers(void)
 {
     LOG_F(INFO, "Available audio drivers:");
-
+#ifdef EDUKE32_COREAUDIO_PLAYBACK
+    LOG_F(INFO, "coreaudio (default playback device)");
+#else
     for (int i = 0; i < SDL_GetNumAudioDrivers(); ++i)
         LOG_F(INFO, "%s", SDL_GetAudioDriver(i));
+#endif
 }
 
 int SDLDrv_PCM_CheckDriverName(char const *dev)
 {
+#ifdef EDUKE32_COREAUDIO_PLAYBACK
+    return !Bstrcasecmp(dev, "coreaudio");
+#else
     for (int i = 0; i < SDL_GetNumAudioDrivers(); ++i)
         if (!Bstrcasecmp(dev, SDL_GetAudioDriver(i)))
             return true;
-
     return false;
+#endif
 }
 
+#ifdef EDUKE32_COREAUDIO_PLAYBACK
+char const *SDLDrv_PCM_GetDriverName(void) { return "coreaudio"; }
+#else
 char const *SDLDrv_PCM_GetDriverName(void) { return SDL_GetCurrentAudioDriver(); }
 static void SDLDrv_Cleanup(void) { DO_FREE_AND_NULL(SDLAudioDriverNameEnv); }
+#endif
 #endif
 
 int SDLDrv_PCM_Init(int *mixrate, int *numchannels, void * initdata)
 {
     UNREFERENCED_PARAMETER(initdata);
 
+#ifdef EDUKE32_COREAUDIO_PLAYBACK
+    if (Initialised)
+        SDLDrv_PCM_Shutdown();
+    if (Bgetenv("EDUKE32_AUDIO_DISABLED"))
+        return openSilentPlayback(*mixrate, *numchannels);
+    return openPlayback(mixrate, *numchannels);
+#else
     Uint32 inited;
     int err = 0;
 
@@ -270,6 +482,7 @@ int SDLDrv_PCM_Init(int *mixrate, int *numchannels, void * initdata)
 
     Initialised = 1;
     return SDLErr_Ok;
+#endif
 }
 
 void SDLDrv_PCM_Shutdown(void)
@@ -277,6 +490,27 @@ void SDLDrv_PCM_Shutdown(void)
     if (!Initialised)
         return;
 
+#ifdef EDUKE32_COREAUDIO_PLAYBACK
+    SDLDrv_PCM_StopPlayback();
+    if (silentDevice)
+    {
+        SDL_CloseAudioDevice(silentDevice);
+        SDL_AudioQuit();
+        silentDevice = 0;
+    }
+    else if (playbackQueue)
+    {
+        AudioQueueDispose(playbackQueue, true);
+        playbackQueue = nullptr;
+    }
+    else
+    {
+        AudioDeviceDestroyIOProcID(playbackDevice, playbackProc);
+        playbackProc = nullptr;
+        playbackDevice = kAudioObjectUnknown;
+    }
+    Initialised = 0;
+#else
     if (StartedSDL)
         SDL_QuitSubSystem(StartedSDL);
 
@@ -284,6 +518,7 @@ void SDLDrv_PCM_Shutdown(void)
     Initialised = 0;
 #if SDL_MAJOR_VERSION >= 2
     SDLDrv_Cleanup();
+#endif
 #endif
 }
 
@@ -309,7 +544,34 @@ int SDLDrv_PCM_BeginPlayback(char *BufferStart, int BufferSize,
     // prime the buffer
     MixCallBack();
 
-#if (SDL_MAJOR_VERSION >= 2)
+#if defined(EDUKE32_COREAUDIO_PLAYBACK)
+    if (silentDevice)
+        SDL_PauseAudioDevice(silentDevice, 0);
+    else if (playbackQueue)
+    {
+        OSStatus status = noErr;
+        for (auto buffer : playbackBuffers)
+            if (status == noErr)
+                status = enqueuePlayback(playbackQueue, buffer);
+        if (status == noErr)
+        {
+            queueFeeding.store(true, std::memory_order_release);
+            status = AudioQueueStart(playbackQueue, nullptr);
+        }
+        if (status != noErr)
+        {
+            queueFeeding.store(false, std::memory_order_release);
+            AudioQueueReset(playbackQueue);
+            return coreAudioError("start playback queue", status);
+        }
+    }
+    else
+    {
+        const OSStatus status = AudioDeviceStart(playbackDevice, playbackProc);
+        if (status != noErr)
+            return coreAudioError("start playback", status);
+    }
+#elif (SDL_MAJOR_VERSION >= 2)
     SDL_PauseAudioDevice(audio_dev, 0);
 #else
     SDL_PauseAudio(0);
@@ -324,7 +586,20 @@ void SDLDrv_PCM_StopPlayback(void)
     if (!Initialised || !Playing)
         return;
 
-#if (SDL_MAJOR_VERSION >= 2)
+#if defined(EDUKE32_COREAUDIO_PLAYBACK)
+    if (silentDevice)
+        SDL_PauseAudioDevice(silentDevice, 1);
+    else
+    {
+        if (playbackQueue)
+        {
+            queueFeeding.store(false, std::memory_order_release);
+            AudioQueueStop(playbackQueue, true);
+        }
+        else
+            AudioDeviceStop(playbackDevice, playbackProc);
+    }
+#elif (SDL_MAJOR_VERSION >= 2)
     SDL_PauseAudioDevice(audio_dev, 1);
 #else
     SDL_PauseAudio(1);
@@ -335,7 +610,10 @@ void SDLDrv_PCM_StopPlayback(void)
 
 void SDLDrv_PCM_Lock(void)
 {
-#if (SDL_MAJOR_VERSION >= 2)
+#if defined(EDUKE32_COREAUDIO_PLAYBACK)
+    if (silentDevice) SDL_LockAudioDevice(silentDevice);
+    else playbackLock.lock();
+#elif (SDL_MAJOR_VERSION >= 2)
     SDL_LockAudioDevice(audio_dev);
 #else
     SDL_LockAudio();
@@ -344,7 +622,10 @@ void SDLDrv_PCM_Lock(void)
 
 void SDLDrv_PCM_Unlock(void)
 {
-#if (SDL_MAJOR_VERSION >= 2)
+#if defined(EDUKE32_COREAUDIO_PLAYBACK)
+    if (silentDevice) SDL_UnlockAudioDevice(silentDevice);
+    else playbackLock.unlock();
+#elif (SDL_MAJOR_VERSION >= 2)
     SDL_UnlockAudioDevice(audio_dev);
 #else
     SDL_UnlockAudio();

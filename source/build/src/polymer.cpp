@@ -1,10 +1,15 @@
-// Modified for the EDuke32 Metal beta on 2026-12-25. Adapted separately for r10673 on 2026-12-29.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24, 2026-12-25, 2026-12-30.
 
 // blah
 
 #if defined USE_OPENGL && defined POLYMER
 
 #include "compat.h"
+#include "metal_backend.h"
+#ifdef EDUKE32_METAL_BACKEND
+#include "polymost_metal.h"
+#endif
+
 #include "common.h"
 
 #define POLYMER_C
@@ -12,6 +17,9 @@
 #include "engine_priv.h"
 #include "xxhash_config.h"
 #include "texcache.h"
+
+#include <unordered_set>
+#include <vector>
 
 #define LIBTESS2_IMPLEMENTATION
 
@@ -61,6 +69,12 @@ int32_t r_pr_maxlightpasses = 5;  // value of the cvar (not live value), used to
 GLenum mapvbousage   = GL_STREAM_DRAW;
 GLenum modelvbousage = GL_STATIC_DRAW;
 
+// The macOS OpenGL compatibility driver can flush when a draw references a buffer being updated.
+static bool polymer_useclientarrays()
+{
+    return metalBackendActive() && !pr_buckets;
+}
+
 // BUILD DATA
 _prsector *prsectors[MAXSECTORS];
 _prwall *  prwalls[MAXWALLS];
@@ -78,7 +92,30 @@ GLuint prbasepalmaps[MAXBASEPALS];
 GLuint prlookups[MAXPALOOKUPS];
 
 GLuint   prmapvbo;
+static GLuint prplanevbo;
 GLintptr prwalldataoffset;
+
+// A wall or sector can recompute its material without changing its vertices.
+// Avoid submitting an identical write into the map buffer while it is being drawn.
+static std::vector<unsigned char> polymerMapVertices;
+static bool polymerBuildingMapBuffer;
+
+static void polymer_updatemapbuffer(GLintptr offset, GLsizeiptr size, const void *data)
+{
+    if (!polymerMapVertices.empty())
+    {
+        auto *previous = polymerMapVertices.data() + offset;
+        if (polymerBuildingMapBuffer)
+        {
+            Bmemcpy(previous, data, size);
+            return;
+        }
+        if (Bmemcmp(previous, data, size) == 0)
+            return;
+        Bmemcpy(previous, data, size);
+    }
+    glBufferSubData(GL_ARRAY_BUFFER, offset, size, data);
+}
 
 GLuint   prindexringvbo;
 GLuint * prindexring;
@@ -214,6 +251,12 @@ GLfloat         artskydata[PSKYOFF_MAX*2];
 
 // LIGHTS
 static _prplanelist *plpool;
+// Large lights can cover hundreds of planes. Cache only the planes revisited
+// outside the initial light build, while the reverse list is append-only.
+static std::unordered_set<_prplane *> polymerRevisitedPlanes[PR_MAXLIGHTS];
+// Aligned sprites can be created after the light's portal walk. Keep the
+// sectors actually reached, not the candidates rejected by the range test.
+static uint8_t polymerLightSectors[PR_MAXLIGHTS][bitmap_size(MAXSECTORS)];
 #pragma pack(push,1)
 _prlight        prlights[PR_MAXLIGHTS];
 int32_t         lightcount;
@@ -227,6 +270,14 @@ static const GLfloat  shadowBias[] =
     0.0, 0.0, 0.5, 0.0,
     0.5, 0.5, 0.5, 1.0
 };
+
+static float polymerLightProjection[PR_MAXLIGHTS][16];
+
+static bool polymer_cachelightprojection()
+{
+    static const bool enabled = metalBackendActive();
+    return enabled;
+}
 
 // MATERIALS
 static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
@@ -332,7 +383,8 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
         // frag_def
         "uniform sampler2D artMap;\n"
         "uniform sampler2D basePalMap;\n"
-        "uniform sampler2DRect lookupMap;\n"
+        "uniform sampler2D lookupMap;\n"
+        "uniform vec2 lookupMapInvSize;\n"
         "uniform float shadeOffset;\n"
         "uniform float visibility;\n"
         "varying vec3 horizDistance;\n"
@@ -341,9 +393,9 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
 
         "  float shadeLookup = length(horizDistance) * (1.0 / 1.024) * visibility + shadeOffset;\n"
         "  float colorIndex = texture2D(artMap, commonTexCoord.st).r * 256.0;\n"
-        "  float colorIndexNear = texture2DRect(lookupMap, vec2(colorIndex, floor(shadeLookup))).r;\n"
-        "  float colorIndexFar = texture2DRect(lookupMap, vec2(colorIndex, floor(shadeLookup + 1.0))).r;\n"
-        "  float colorIndexFullbright = texture2DRect(lookupMap, vec2(colorIndex, 0.0)).r;\n"
+        "  float colorIndexNear = texture2D(lookupMap, (vec2(floor(colorIndex), floor(shadeLookup)) + 0.5) * lookupMapInvSize).r;\n"
+        "  float colorIndexFar = texture2D(lookupMap, (vec2(floor(colorIndex), floor(shadeLookup + 1.0)) + 0.5) * lookupMapInvSize).r;\n"
+        "  float colorIndexFullbright = texture2D(lookupMap, (vec2(floor(colorIndex), 0.0) + 0.5) * lookupMapInvSize).r;\n"
         "  vec3 texelNear = texture2D(basePalMap, vec2(colorIndexNear, 0.5)).rgb;\n"
         "  vec3 texelFar = texture2D(basePalMap, vec2(colorIndexFar, 0.5)).rgb;\n"
         "  diffuseTexel.rgb = texture2D(basePalMap, vec2(colorIndexFullbright, 0.5)).rgb;\n"
@@ -477,14 +529,15 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
         // vert_prog
         "",
         // frag_def
-        "uniform sampler2DRect mirrorMap;\n"
+        "uniform sampler2D mirrorMap;\n"
+        "uniform vec2 mirrorMapInvSize;\n"
         "\n",
         // frag_prog
         "  vec2 mirrorCoords = gl_FragCoord.st;\n"
         "#ifdef PR_USE_NORMAL_MAP\n"
         "  mirrorCoords += 100.0 * (normalTexel.rg - 0.5);\n"
         "#endif\n"
-        "  vec4 mirrorTexel = texture2DRect(mirrorMap, mirrorCoords);\n"
+        "  vec4 mirrorTexel = texture2D(mirrorMap, mirrorCoords * mirrorMapInvSize);\n"
         "  result = vec4((result.rgb * -(specTexel.a - 1.0)) + (mirrorTexel.rgb * specTexel.rgb * specTexel.a), result.a);\n"
         "\n",
     },
@@ -550,10 +603,24 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
         // vert_prog
         "",
         // frag_def
-        "uniform sampler2DShadow shadowMap;\n"
+        "uniform sampler2D shadowMap;\n"
+        "uniform vec3 shadowMapSizeFilter;\n"
+        "float shadowCompare(vec2 coord, float z) { return step(z, texture2D(shadowMap, coord).r); }\n"
         "\n",
         // frag_prog
-        "  shadowResult = shadow2DProj(shadowMap, gl_TexCoord[2]).a;\n"
+        "  vec3 shadowCoords = gl_TexCoord[2].xyz / gl_TexCoord[2].w;\n"
+        "  if (shadowMapSizeFilter.z > 0.5) {\n"
+        "    vec2 samplePosition = shadowCoords.xy * shadowMapSizeFilter.xy - 0.5;\n"
+        "    vec2 low = floor(samplePosition);\n"
+        "    vec2 blendWeight = fract(samplePosition);\n"
+        "    vec2 p = (low + 0.5) / shadowMapSizeFilter.xy;\n"
+        "    vec2 d = 1.0 / shadowMapSizeFilter.xy;\n"
+        "    float a = shadowCompare(p, shadowCoords.z);\n"
+        "    float b = shadowCompare(p + vec2(d.x, 0.0), shadowCoords.z);\n"
+        "    float c = shadowCompare(p + vec2(0.0, d.y), shadowCoords.z);\n"
+        "    float f = shadowCompare(p + d, shadowCoords.z);\n"
+        "    shadowResult = mix(mix(a, b, blendWeight.x), mix(c, f, blendWeight.x), blendWeight.y);\n"
+        "  } else shadowResult = shadowCompare(shadowCoords.xy, shadowCoords.z);\n"
         "\n",
     },
     {
@@ -723,9 +790,7 @@ _prmirror       mirrors[10];
 
 TESStesselator*  prtess;
 
-static int16_t  cursky;
-static char     curskypal;
-static int8_t   curskyshade;
+static PolymerSkyState currentSky{ -1, 0, 0, 0, 0 };
 static float    curskyangmul = 1;
 
 _pranimatespritesinfo asi;
@@ -741,16 +806,18 @@ int32_t             polymer_init(void)
 
     if (pr_verbosity >= 1) VLOG_F(LOG_PR, "Initializing Polymer subsystem...");
 
+    const bool angle = metalBackendActive();
     if (!glinfo.texnpot ||
         !glinfo.depthtex ||
-        !glinfo.shadow ||
+        (!glinfo.shadow && !angle) ||
         !glinfo.fbos ||
-        !glinfo.rect ||
+        (!glinfo.rect && !angle) ||
         !glinfo.multitex ||
-        !glinfo.occlusionqueries ||
+        (!glinfo.occlusionqueries && !angle) ||
         !glinfo.glsl)
     {
-        VLOG_F(LOG_PR, "Your video card driver/combo doesn't support the necessary features!");
+        VLOG_F(LOG_PR, "Polymer features unavailable (npot=%d depth=%d shadow=%d fbo=%d rect=%d multi=%d queries=%d glsl=%d).",
+               glinfo.texnpot, glinfo.depthtex, glinfo.shadow, glinfo.fbos, glinfo.rect, glinfo.multitex, glinfo.occlusionqueries, glinfo.glsl);
         VLOG_F(LOG_PR, "Disabling Polymer...");
         return 0;
     }
@@ -860,8 +927,6 @@ void                polymer_uninit(void)
     polymer_initrendertargets(0);
 
     if (skyboxdatavbo) glDeleteBuffers(1, &skyboxdatavbo);
-    if (prmapvbo) glDeleteBuffers(1, &prmapvbo);
-    if (prindexringvbo) glDeleteBuffers(1, &prindexringvbo);
 
     i = 0;
     while (i < MAXBASEPALS)
@@ -938,11 +1003,12 @@ void                polymer_setaspect(int32_t ang)
     buildgl_setPerspective(fang * (360.f/2048.f), aspect, 0.01f, 100.0f);
 }
 
-void                polymer_glinit(void)
+void                polymer_glinit(bool clearColor)
 {
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClearStencil(0);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    // Scripted views can draw the backdrop before the main view in this frame.
+    glClear((clearColor ? GL_COLOR_BUFFER_BIT : 0) | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     buildgl_setViewport(windowxy1.x, ydim-(windowxy2.y+1),windowxy2.x-windowxy1.x+1, windowxy2.y-windowxy1.y+1);
 
     buildgl_setEnabled(GL_DEPTH_TEST);
@@ -1016,6 +1082,7 @@ void                polymer_resetlights(void)
     while (i < PR_MAXLIGHTS)
     {
         prlights[i].flags.active = 0;
+        polymerRevisitedPlanes[i].clear();
         i++;
     }
 
@@ -1030,27 +1097,46 @@ void                polymer_loadboard(void)
     int32_t         i;
 
     polymer_freeboard();
+    // Tile zero is valid artwork. Do not use it as an implicit backdrop
+    // before discovering a sky, or retain one from the previous board.
+    currentSky = { -1, 0, 0, 0, 0 };
+    curskyangmul = 1.f;
 
     // in the big map buffer, sectors have floor and ceiling vertices for each wall first, then walls
     prwalldataoffset = numwalls * 2 * sizeof(_prvert);
 
     glGenBuffers(1, &prmapvbo);
     buildgl_bindBuffer(GL_ARRAY_BUFFER, prmapvbo);
-    glBufferData(GL_ARRAY_BUFFER, prwalldataoffset + (numwalls * prwalldatasize), NULL, mapvbousage);
+    const GLsizeiptr mapSize = prwalldataoffset + numwalls * prwalldatasize;
+    polymerBuildingMapBuffer = metalBackendActive() && mapSize > 0;
+    if (polymerBuildingMapBuffer)
+        polymerMapVertices.assign(mapSize, 0);
+    if (!polymerBuildingMapBuffer)
+        glBufferData(GL_ARRAY_BUFFER, mapSize,
+                     polymerMapVertices.empty() ? nullptr : polymerMapVertices.data(), mapvbousage);
     buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
 
-    glGenBuffers(1, &prindexringvbo);
-    buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, prindexringvbo);
+    if (pr_buckets && !glinfo.bufferstorage)
+    {
+        LOG_F(WARNING, "Polymer material batching needs persistent buffer storage. Using individual draws.");
+        pr_buckets = 0;
+    }
 
     if (pr_buckets)
     {
-        if (prindexring)
-            glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER);
+        glGenBuffers(1, &prindexringvbo);
+        buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, prindexringvbo);
         glBufferStorage(GL_ELEMENT_ARRAY_BUFFER, prindexringsize * sizeof(GLuint), NULL, prindexringmapflags | GL_DYNAMIC_STORAGE_BIT);
         prindexring = (GLuint*)glMapBufferRange(GL_ELEMENT_ARRAY_BUFFER, 0, prindexringsize * sizeof(GLuint), prindexringmapflags);
+        buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        if (!prindexring)
+        {
+            LOG_F(WARNING, "Could not map Polymer's batching buffer. Using individual draws.");
+            glDeleteBuffers(1, &prindexringvbo);
+            prindexringvbo = 0;
+            pr_buckets = 0;
+        }
     }
-
-    buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 
     i = 0;
     while (i < numsectors)
@@ -1066,6 +1152,15 @@ void                polymer_loadboard(void)
         polymer_initwall(i);
         polymer_updatewall(i);
         i++;
+    }
+
+    if (polymerBuildingMapBuffer)
+    {
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, prmapvbo);
+        glBufferData(GL_ARRAY_BUFFER, mapSize, polymerMapVertices.data(), mapvbousage);
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
+        polymerBuildingMapBuffer = false;
+        polymerMapVertices.clear();
     }
 
     polymer_resetlights();
@@ -1092,6 +1187,18 @@ void polymer_fillpolygon(int32_t npoints)
 
 // The parallaxed ART sky angle divisor corresponding to a horizfrac of 32768.
 #define DEFAULT_ARTSKY_ANGDIV 4.3027f
+
+template <typename Sector>
+static bool polymer_useFloorSky(Sector const &sec)
+{
+    if (!(sec.floorstat & 1))
+        return false;
+    if (!(sec.ceilingstat & 1))
+        return true;
+
+    int const tile = sec.floorpicnum;
+    return (unsigned)tile < MAXTILES && ((tilesiz[tile].x && tilesiz[tile].y) || hicfindskybox(tile, sec.floorpal));
+}
 
 void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t daang, fix16_t dahoriz, int16_t dacursectnum)
 {
@@ -1132,13 +1239,26 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
     if (pr_shadows && lightcount && (pr_shadowcount > 0))
         polymer_prepareshadows();
 
+
+    // Start a view inside a parallax sector with that sector's sky.
+    if ((unsigned)dacursectnum < (unsigned)numsectors)
+    {
+        auto const &sec = sector[dacursectnum];
+        // Prefer the ceiling sky when the floor marks an overlapping room
+        // with no artwork of its own.
+        if (polymer_useFloorSky(sec))
+            polymer_getsky({ sec.floorpicnum, sec.floorpal, sec.floorshade, sec.floorxpanning, sec.floorypanning });
+        else if (sec.ceilingstat & 1)
+            polymer_getsky({ sec.ceilingpicnum, sec.ceilingpal, sec.ceilingshade, sec.ceilingxpanning, sec.ceilingypanning });
+    }
+
     // hack for parallax skies
     skyhoriz = horizang;
     if (skyhoriz < -180.0f)
         skyhoriz += 360.0f;
 
     drawingskybox = 1;
-    pth = texcache_fetch(cursky, 0, 0, DAMETH_NOMASK);
+    pth = currentSky.tile >= 0 ? texcache_fetch(currentSky.tile, 0, 0, DAMETH_NOMASK) : nullptr;
     drawingskybox = 0;
 
     // if it's not a skybox, make the sky parallax
@@ -1212,10 +1332,11 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
     if (dacursectnum > -1 && dacursectnum < numsectors)
         getzsofslope(dacursectnum, daposx, daposy, &cursectceilz, &cursectflorz);
 
-    // external view (editor)
+    // A scripted backdrop can place its camera beyond a parallax surface.
+    // Keep that view in its sector instead of drawing the entire board.
     if ((dacursectnum < 0) || (dacursectnum >= numsectors) ||
-            (daposz > cursectflorz) ||
-            (daposz < cursectceilz))
+            (daposz > cursectflorz && (editstatus || !(sector[dacursectnum].floorstat & 1))) ||
+            (daposz < cursectceilz && (editstatus || !(sector[dacursectnum].ceilingstat & 1))))
     {
         prcanbucket = 1;
 
@@ -1254,6 +1375,7 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
 
     // GO!
     polymer_displayrooms(dacursectnum);
+
 
     curmodelviewmatrix = rootmodelviewmatrix;
 
@@ -1439,17 +1561,17 @@ void                polymer_editorpick(void)
     searchit = 0;
 }
 
-void                polymer_inb4rotatesprite(int16_t tilenum, char pal, int8_t shade, int32_t method)
+void                polymer_inb4rotatesprite(int16_t tilenum, char pal, int8_t shade, int32_t method, bool sky)
 {
     _prmaterial     rotatespritematerial;
 
     polymer_getbuildmaterial(&rotatespritematerial, tilenum, pal, shade, 0, method);
+    if (sky)
+        rotatespritematerial.visibility = 0;
     rotatespritematerialbits = polymer_bindmaterial(&rotatespritematerial, NULL, 0);
-    buildgl_bindSamplerObject(0, PTH_CLAMPED | ((rotatespritematerialbits & (1 << PR_BIT_ART_MAP)) ? PTH_INDEXED : PTH_HIGHTILE));
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, drawpolyVertsID);
-
-    glVertexPointer(3, GL_FLOAT, 5*sizeof(float), 0);
-    glTexCoordPointer(2, GL_FLOAT, 5*sizeof(float), (GLvoid*) (3*sizeof(float)));
+    const int clampFlags = (!sky || (method & DAMETH_CLAMPED)) ? PTH_CLAMPED : 0;
+    buildgl_bindSamplerObject(0, clampFlags | ((rotatespritematerialbits & (1 << PR_BIT_ART_MAP)) ? PTH_INDEXED : PTH_HIGHTILE));
+    polymost_resetVertexPointers();
 }
 
 void                polymer_postrotatesprite(void)
@@ -1511,7 +1633,7 @@ static bool polymer_drawvoxel(tspriteptr_t tspr, voxmodel_t *m, int voxid);
 
 void                polymer_drawsprite(int32_t snum)
 {
-    int32_t         i, j, cs;
+    int32_t         cs;
     _prsprite       *s;
 
     auto const tspr = tspriteptr[snum];
@@ -1608,29 +1730,32 @@ void                polymer_drawsprite(int32_t snum)
 
     if ((cs & CSTAT_SPRITE_ALIGNMENT) == CSTAT_SPRITE_ALIGNMENT_FACING)
     {
-        int32_t curpriority = 0;
-
         s->plane.lightcount = 0;
-
-        while ((curpriority < pr_maxlightpriority) && (!depth || mirrors[depth-1].plane))
+        if (!depth || mirrors[depth-1].plane)
         {
-            i = j = 0;
-            while (j < lightcount)
+            for (int lightIndex = 0, active = 0; active < lightcount && lightIndex < PR_MAXLIGHTS; ++lightIndex)
             {
-                while (!prlights[i].flags.active)
-                    i++;
+                const auto &light = prlights[lightIndex];
+                if (!light.flags.active)
+                    continue;
+                ++active;
+                if (light.priority >= pr_maxlightpriority ||
+                    sepdist(light.x-tspr->x, light.y-tspr->y, light.z-tspr->z) >= light.range + 256 ||
+                    !polymer_planeinlight(s->plane, light))
+                    continue;
 
-                if (prlights[i].priority == curpriority
-                    && sepdist(prlights[i].x-tspr->x, prlights[i].y-tspr->y, prlights[i].z-tspr->z) < (prlights[i].range + 256))
-                {
-                    if (polymer_planeinlight(s->plane, prlights[i]))
-                        s->plane.lights[s->plane.lightcount++] = i;
-                }
-
-                i++;
-                j++;
+                int slot = s->plane.lightcount;
+                while (slot > 0 && prlights[s->plane.lights[slot - 1]].priority > light.priority)
+                    --slot;
+                if (slot >= PR_MAXPLANELIGHTS)
+                    continue;
+                const int end = min(int(s->plane.lightcount), PR_MAXPLANELIGHTS - 1);
+                for (int position = end; position > slot; --position)
+                    s->plane.lights[position] = s->plane.lights[position - 1];
+                s->plane.lights[slot] = lightIndex;
+                if (s->plane.lightcount < PR_MAXPLANELIGHTS)
+                    ++s->plane.lightcount;
             }
-            curpriority++;
         }
     }
 
@@ -1724,6 +1849,7 @@ int16_t             polymer_addlight(_prlight* light)
     prlights[lighti].planecount = 0;
     prlights[lighti].planelist = NULL;
 
+    polymerRevisitedPlanes[lighti].clear();
     if (polymer_culllight(lighti))
         prlights[lighti].flags.invalidate = 1;
 
@@ -1805,6 +1931,251 @@ bool polymer_havehighpalookup(uint8_t basepalnum, uint8_t palnum)
 }
 
 
+// Opaque room geometry submitted to a depth-only shadow target has no material effects.
+static std::vector<vec3f_t> polymerShadowVertices;
+static bool polymerCollectShadow;
+static FORCE_INLINE _prprograminfo *polymer_getprogram(int32_t materialbits);
+
+
+// A portal can only expose pixels within the projected bounds of every opening on its path.
+struct PolymerPortalBounds
+{
+    float left = 1.f, bottom = 1.f, right = -1.f, top = -1.f;
+
+    bool empty() const { return left > right || bottom > top; }
+};
+
+static const PolymerPortalBounds *polymerDrawBounds;
+static const float *polymerDrawProjection;
+static uint32_t polymerRetainedProgram;
+static bool polymerMaskPass;
+static float polymerMaskProjection[16];
+
+static bool polymer_retainshader()
+{
+    static const bool enabled = metalBackendActive();
+    return enabled && (polymerDrawBounds || polymerMaskPass);
+}
+
+static void polymer_unbindretainedshader()
+{
+    if (polymerRetainedProgram)
+    {
+        buildgl_useShaderProgram(0);
+        polymerRetainedProgram = 0;
+    }
+}
+
+static void polymer_viewprojection(float *matrix, const float *view, const float *projection)
+{
+    for (int col = 0; col < 16; col += 4)
+        for (int row = 0; row < 4; ++row)
+            matrix[col + row] = projection[row] * view[col] + projection[4 + row] * view[col + 1] +
+                                projection[8 + row] * view[col + 2] + projection[12 + row] * view[col + 3];
+}
+
+void polymer_beginMaskPass()
+{
+    static const bool enabled = metalBackendActive();
+    if (!enabled || searchit == 2)
+        return;
+
+    float view[16], projection[16];
+    glGetFloatv(GL_MODELVIEW_MATRIX, view);
+    glGetFloatv(GL_PROJECTION_MATRIX, projection);
+    polymer_viewprojection(polymerMaskProjection, view, projection);
+    polymerMaskPass = true;
+}
+
+void polymer_endMaskPass()
+{
+    if (!polymerMaskPass)
+        return;
+    polymer_unbindretainedshader();
+    polymerMaskPass = false;
+}
+
+// Only reject a plane when all of its vertices lie outside the same clip plane.
+// Use actual world-space vertices so sprites spanning a sector edge are kept.
+static bool polymer_maskPlaneVisible(const _prplane &plane)
+{
+    if (!polymerMaskPass || plane.vertcount < 3)
+        return true;
+
+    const auto *matrix = polymerMaskProjection;
+    unsigned common = 15;
+    for (int i = 0; i < plane.vertcount && common; ++i)
+    {
+        const auto &v = plane.buffer[i];
+        const float x = v.x * matrix[0] + v.y * matrix[4] + v.z * matrix[8] + matrix[12];
+        const float y = v.x * matrix[1] + v.y * matrix[5] + v.z * matrix[9] + matrix[13];
+        const float w = v.x * matrix[3] + v.y * matrix[7] + v.z * matrix[11] + matrix[15];
+        const float margin = .002f * (1.f + fabsf(w));
+        const unsigned out = (x < -w - margin) | ((x > w + margin) << 1) |
+                             ((y < -w - margin) << 2) | ((y > w + margin) << 3);
+        common &= out;
+    }
+    return !common;
+}
+
+static PolymerPortalBounds polymer_projectportal(const _prvert *vertices, int count, const float *matrix)
+{
+    constexpr float nearW = 1.e-5f;
+    constexpr float margin = .002f;
+    PolymerPortalBounds bounds{INFINITY, INFINITY, -INFINITY, -INFINITY};
+    const auto clipVert = [&](const _prvert &v)
+    {
+        return vec3f_t{v.x * matrix[0] + v.y * matrix[4] + v.z * matrix[8] + matrix[12],
+                       v.x * matrix[1] + v.y * matrix[5] + v.z * matrix[9] + matrix[13],
+                       v.x * matrix[3] + v.y * matrix[7] + v.z * matrix[11] + matrix[15]};
+    };
+    const auto include = [&](float x, float y, float w)
+    {
+        x /= w;
+        y /= w;
+        bounds.left = min(bounds.left, x - margin);
+        bounds.right = max(bounds.right, x + margin);
+        bounds.bottom = min(bounds.bottom, y - margin);
+        bounds.top = max(bounds.top, y + margin);
+    };
+    vec3f_t previous = clipVert(vertices[count - 1]);
+    for (int i = 0; i < count; ++i)
+    {
+        const auto current = clipVert(vertices[i]);
+        if ((current.z >= nearW) != (previous.z >= nearW))
+        {
+            const float fraction = (nearW - previous.z) / (current.z - previous.z);
+            include(previous.x + fraction * (current.x - previous.x),
+                    previous.y + fraction * (current.y - previous.y), nearW);
+        }
+        if (current.z >= nearW)
+            include(current.x, current.y, current.z);
+        previous = current;
+    }
+    return bounds;
+}
+
+// At an opening through the eye, perspective division collapses the portal
+// to an edge. Test the actual segment and the opening height in Build units.
+static bool polymer_eyeinportal(int16_t from, int wallnum)
+{
+    auto const &edge = wall[wallnum];
+    if (edge.nextsector < 0 || (edge.cstat & 32))
+        return false;
+
+    vec2_t const a = edge.xy, b = wall[edge.point2].xy;
+    if (globalposx < min(a.x, b.x) || globalposx > max(a.x, b.x) ||
+        globalposy < min(a.y, b.y) || globalposy > max(a.y, b.y) ||
+        (a.x == b.x && a.y == b.y) ||
+        int64_t(globalposx - a.x) * (b.y - a.y) != int64_t(globalposy - a.y) * (b.x - a.x))
+        return false;
+
+    int32_t ceiling, floor, nextCeiling, nextFloor;
+    getzsofslope(from, globalposx, globalposy, &ceiling, &floor);
+    getzsofslope(edge.nextsector, globalposx, globalposy, &nextCeiling, &nextFloor);
+    return globalposz > max(ceiling, nextCeiling) && globalposz < min(floor, nextFloor);
+}
+
+static std::vector<PolymerPortalBounds> polymer_visibleportals(int16_t from, const float *matrix, bool &hasSky)
+{
+    std::vector<PolymerPortalBounds> visibility(numsectors), portals(numwalls);
+    std::vector<bool> projected(numwalls);
+    std::vector<int16_t> pending{ from };
+    visibility[from] = { -1.f, -1.f, 1.f, 1.f };
+    for (size_t head = 0; head < pending.size(); ++head)
+    {
+        // Fall back to the existing renderer for pathological portal graphs.
+        if (head > size_t(numwalls) * 8)
+            return {};
+        const int16_t current = pending[head];
+        const auto bounds = visibility[current];
+        auto const &sec = sector[current];
+        hasSky |= ((sec.ceilingstat | sec.floorstat) & 1) != 0;
+        polymer_pokesector(current);
+        const auto mark = [&](int16_t next, const PolymerPortalBounds &opening)
+        {
+            const PolymerPortalBounds through{max(bounds.left, opening.left), max(bounds.bottom, opening.bottom),
+                                               min(bounds.right, opening.right), min(bounds.top, opening.top)};
+            if (through.empty())
+                return;
+            auto &known = visibility[next];
+            if (through.left < known.left || through.bottom < known.bottom ||
+                through.right > known.right || through.top > known.top)
+            {
+                known = {min(known.left, through.left), min(known.bottom, through.bottom),
+                         max(known.right, through.right), max(known.top, through.top)};
+                pending.push_back(next);
+            }
+        };
+#ifdef YAX_ENABLE
+        for (int direction : {YAX_CEILING, YAX_FLOOR})
+        {
+            int const bunchnum = yax_getbunch(current, direction);
+            if (bunchnum < 0)
+                continue;
+            const auto &plane = direction == YAX_FLOOR ? prsectors[current]->floor : prsectors[current]->ceil;
+            if (plane.vertcount <= 0)
+                return {};
+            const auto opening = polymer_projectportal(plane.buffer, plane.vertcount, matrix);
+            int16_t peer;
+            for (SECTORS_OF_BUNCH(bunchnum, direction ^ 1, peer))
+            {
+                if (!prsectors[peer]->flags.uptodate)
+                    polymer_updatesector(peer);
+                const auto &peerPlane = direction == YAX_FLOOR ? prsectors[peer]->ceil : prsectors[peer]->floor;
+                if (peerPlane.vertcount <= 0)
+                    mark(peer, opening);
+                else
+                {
+                    const auto peerBounds = polymer_projectportal(peerPlane.buffer, peerPlane.vertcount, matrix);
+                    mark(peer, {max(opening.left, peerBounds.left), max(opening.bottom, peerBounds.bottom),
+                                min(opening.right, peerBounds.right), min(opening.top, peerBounds.top)});
+                }
+            }
+        }
+#endif
+        for (int i = sec.wallptr, end = sec.wallptr + sec.wallnum; i < end; ++i)
+        {
+            auto const &portal = wall[i];
+            const int16_t next = portal.nextsector;
+            if (next < 0 || portal.cstat & 32)
+                continue;
+            if (current == from && polymer_eyeinportal(current, i))
+            {
+                mark(next, bounds);
+                continue;
+            }
+            if (!wallvisible(globalposx, globalposy, i))
+                continue;
+            const auto &surface = *prwalls[i];
+            if (surface.mask.vertcount == 4 && !(surface.underover & (4 | 8)) &&
+                surface.mask.buffer[0].y >= surface.mask.buffer[3].y &&
+                surface.mask.buffer[1].y >= surface.mask.buffer[2].y)
+                continue;
+            if (!projected[i])
+            {
+                if (surface.mask.vertcount == 4 && !(surface.underover & (4 | 8)))
+                    portals[i] = polymer_projectportal(surface.mask.buffer, 4, matrix);
+                else
+                {
+                    _prvert fullPortal[4]{};
+                    for (int vertex = 0; vertex < 4; ++vertex)
+                    {
+                        const float *source = surface.bigportal + vertex * 5;
+                        fullPortal[vertex].x = source[0];
+                        fullPortal[vertex].y = source[1];
+                        fullPortal[vertex].z = source[2];
+                    }
+                    portals[i] = polymer_projectportal(fullPortal, 4, matrix);
+                }
+                projected[i] = true;
+            }
+            mark(next, portals[i]);
+        }
+    }
+    return visibility;
+}
+
 // CORE
 static void         polymer_displayrooms(const int16_t dacursectnum)
 {
@@ -1823,6 +2194,7 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     GLfloat         localprojectionmatrix[16];
     float           frustum[5 * 4];
     int32_t         localspritesortcnt;
+    uint8_t         scannedSprites[bitmap_size(MAXSECTORS)]{};
     tspritetype     localtsprite[MAXSPRITESONSCREEN];
     int16_t         localmaskwall[MAXWALLSB];
     int16_t         localmaskwallcnt;
@@ -1856,24 +2228,70 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     cursectormasks = localsectormasks;
     cursectormaskcount = localsectormaskcount;
 
-    buildgl_setDisabled(GL_DEPTH_TEST);
-    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-    polymer_drawsky(cursky, curskypal, curskyshade);
-    buildgl_setEnabled(GL_DEPTH_TEST);
-
     // depth-only occlusion testing pass
 //     overridematerial = 0;
 
     prcanbucket = 1;
     prdidsky = false;
 
+    static const bool projectedPortals = metalBackendActive();
+    bool hasSky = false;
+    std::vector<PolymerPortalBounds> portalVisibility;
+    float viewProjection[16];
+    if (projectedPortals && (!depth || !mirrors[depth - 1].plane) && !polymersearching && !pr_buckets)
+    {
+        polymer_viewprojection(viewProjection, localmodelviewmatrix, localprojectionmatrix);
+        portalVisibility = polymer_visibleportals(dacursectnum, viewProjection, hasSky);
+        static bool reported = false;
+        if (!reported)
+        {
+            int visible = 0;
+            for (const auto &bounds : portalVisibility)
+                visible += !bounds.empty();
+            LOG_F(INFO, "Polymer projected visibility: %d of %d sectors. fallback=%d",
+                  visible, numsectors, portalVisibility.empty());
+            reported = true;
+        }
+    }
+
+    // A previous view may have discovered an outdoor sky. Avoid painting
+    // it through seams in a fully enclosed view. An empty visibility list
+    // means the projection pass was skipped or fell back to the full walk.
+    if (currentSky.tile >= 0 && (hasSky || portalVisibility.empty()) && (!depth || mirrors[depth - 1].plane))
+    {
+        buildgl_setDisabled(GL_DEPTH_TEST);
+        glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        polymer_drawsky(currentSky.tile, currentSky.palette, currentSky.shade);
+        buildgl_setEnabled(GL_DEPTH_TEST);
+    }
+
+    static const bool clipPlanes = metalBackendActive();
+    static const bool batchShadows = metalBackendActive();
+    const bool batchOpaqueShadow = batchShadows && !portalVisibility.empty() && depth &&
+                                   !mirrors[depth - 1].plane && !pr_ati_fboworkaround &&
+                                   !glIsEnabled(GL_ALPHA_TEST) && !glIsEnabled(GL_BLEND);
+    if (batchOpaqueShadow)
+        polymerCollectShadow = true;
+
+    const bool projectPlanes = clipPlanes && !portalVisibility.empty();
     while (front != back)
     {
         sec = (usectorptr_t)&sector[sectorqueue[front]];
 
         polymer_pokesector(sectorqueue[front]);
+        if (projectPlanes)
+        {
+            polymerDrawBounds = &portalVisibility[sectorqueue[front]];
+            polymerDrawProjection = viewProjection;
+        }
         polymer_drawsector(sectorqueue[front], FALSE);
-        polymer_scansprites(sectorqueue[front], localtsprite, &localspritesortcnt);
+        polymer_unbindretainedshader();
+        polymerDrawBounds = nullptr;
+        if (!bitmap_test(scannedSprites, sectorqueue[front]))
+        {
+            polymer_scansprites(sectorqueue[front], localtsprite, &localspritesortcnt);
+            bitmap_set(scannedSprites, sectorqueue[front]);
+        }
 
         doquery = 0;
 
@@ -1882,17 +2300,18 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         {
             // if we have a level boundary somewhere in the sector,
             // consider these walls as visportals
-            if (wall[sec->wallptr + i].nextsector < 0 && pr_buckets == 0)
-                doquery = 1;
+            if (portalVisibility.empty() && wall[sec->wallptr + i].nextsector < 0 && pr_buckets == 0)
+                doquery = glinfo.occlusionqueries;
         }
         while (--i >= 0);
 
         i = sec->wallnum-1;
         while (i >= 0)
         {
-            if ((wall[sec->wallptr + i].nextsector >= 0) &&
-                (wallvisible(globalposx, globalposy, sec->wallptr + i)) &&
-                (polymer_planeinfrustum(prwalls[sec->wallptr + i]->mask, frustum)))
+            int const wallnum = sec->wallptr + i;
+            if (wall[wallnum].nextsector >= 0 &&
+                ((sectorqueue[front] == dacursectnum && polymer_eyeinportal(dacursectnum, wallnum)) ||
+                 (wallvisible(globalposx, globalposy, wallnum) && polymer_planeinfrustum(prwalls[wallnum]->mask, frustum))))
             {
                 if ((prwalls[sec->wallptr + i]->mask.vertcount == 4) &&
                     !(prwalls[sec->wallptr + i]->underover & 4) &&
@@ -1906,6 +2325,18 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
                     if ((w->mask.buffer[0].y >= w->mask.buffer[3].y) &&
                         (w->mask.buffer[1].y >= w->mask.buffer[2].y))
                     {
+                        // A zero-height sector under a shared sky can hold
+                        // scenery extending above the closed portal. Collect
+                        // its sprites once without opening the portal.
+                        auto const &edge = wall[sec->wallptr + i];
+                        int const next = edge.nextsector;
+                        auto const &other = sector[next];
+                        if (!(edge.cstat & 32) && (sec->ceilingstat & other.ceilingstat & 1) &&
+                            other.ceilingz == other.floorz && !bitmap_test(scannedSprites, next))
+                        {
+                            polymer_scansprites(next, localtsprite, &localspritesortcnt);
+                            bitmap_set(scannedSprites, next);
+                        }
                         i--;
                         continue;
                     }
@@ -1929,7 +2360,8 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
                     mirrorcount++;
                 }
 
-                if (!(wall[sec->wallptr + i].cstat & 32)) {
+                if (!(wall[sec->wallptr + i].cstat & 32) &&
+                    (portalVisibility.empty() || !portalVisibility[wall[sec->wallptr + i].nextsector].empty())) {
                     if (doquery && !bitmap_test(drawingstate, wall[sec->wallptr + i].nextsector))
                     {
                         float pos[3], sqdist;
@@ -1987,6 +2419,8 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 
         // Cram as much CPU or GPU work as we can between queuing the
         // occlusion queries and reaping them.
+        if (projectPlanes)
+            polymerDrawBounds = &portalVisibility[sectorqueue[front]];
         i = sec->wallnum-1;
         do
         {
@@ -1994,6 +2428,8 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
                 polymer_drawwall(sectorqueue[front], sec->wallptr + i);
         }
         while (--i >= 0);
+        polymer_unbindretainedshader();
+        polymerDrawBounds = nullptr;
 #ifdef YAX_ENABLE
         // queue ROR neighbors
         if ((bunchnum = yax_getbunch(sectorqueue[front], YAX_FLOOR)) >= 0) {
@@ -2001,6 +2437,7 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
             for (SECTORS_OF_BUNCH(bunchnum, YAX_CEILING, ns)) {
 
                 if (ns >= 0 && !bitmap_test(drawingstate, ns) &&
+                    (portalVisibility.empty() || !portalVisibility[ns].empty()) &&
                     polymer_planeinfrustum(prsectors[ns]->ceil, frustum)) {
 
                     sectorqueue[back++] = ns;
@@ -2014,6 +2451,7 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
             for (SECTORS_OF_BUNCH(bunchnum, YAX_FLOOR, ns)) {
 
                 if (ns >= 0 && !bitmap_test(drawingstate, ns) &&
+                    (portalVisibility.empty() || !portalVisibility[ns].empty()) &&
                     polymer_planeinfrustum(prsectors[ns]->floor, frustum)) {
 
                     sectorqueue[back++] = ns;
@@ -2057,6 +2495,26 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         front++;
     }
 
+    if (batchOpaqueShadow)
+    {
+        polymerCollectShadow = false;
+        if (!polymerShadowVertices.empty())
+        {
+            constexpr int depthProgram = (1 << PR_BIT_HEADER) | (1 << PR_BIT_FOOTER);
+            buildgl_useShaderProgram(polymer_getprogram(depthProgram)->handle);
+            buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
+            glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
+            glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+            glDisableClientState(GL_COLOR_ARRAY);
+            glDisableClientState(GL_NORMAL_ARRAY);
+            glVertexPointer(3, GL_FLOAT, sizeof(vec3f_t), polymerShadowVertices.data());
+            glDrawArrays(GL_TRIANGLES, 0, GLsizei(polymerShadowVertices.size()));
+            glPopClientAttrib();
+            buildgl_useShaderProgram(0);
+            polymerShadowVertices.clear();
+        }
+    }
+
     polymer_emptybuckets();
 
     // do the actual shaded drawing
@@ -2088,6 +2546,11 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     i = mirrorcount-1;
     while (i >= 0)
     {
+        GLint previousFramebuffer = 0;
+#if defined(__APPLE__) && defined(RENDERTYPESDL)
+        if (videoUhdFramebuffer())
+            glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &previousFramebuffer);
+#endif
         glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, prrts[0].fbo);
         glPushAttrib(GL_VIEWPORT_BIT);
         glViewport(windowxy1.x, ydim-(windowxy2.y+1),windowxy2.x-windowxy1.x+1, windowxy2.y-windowxy1.y+1);
@@ -2156,7 +2619,7 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         glPopMatrix();
 
         glPopAttrib();
-        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, previousFramebuffer);
 
         mirrorlist[i].plane->material.mirrormap = prrts[0].color;
         polymer_drawplane(mirrorlist[i].plane);
@@ -2345,6 +2808,48 @@ static void         polymer_drawplane(_prplane* plane)
 
     if (pr_nullrender >= 1) return;
 
+    if (polymerDrawBounds && plane->vertcount > 0)
+    {
+        const auto bounds = polymer_projectportal(plane->buffer, plane->vertcount, polymerDrawProjection);
+        const auto &visible = *polymerDrawBounds;
+        if (bounds.left > visible.right || bounds.right < visible.left ||
+            bounds.bottom > visible.top || bounds.top < visible.bottom)
+            return;
+    }
+
+    if (!polymer_maskPlaneVisible(*plane))
+    {
+        // Preserve the light bookkeeping of the regular draw loop. A light marked
+        // here can still own a shadow slot in the next frame.
+        const bool updateLights = !depth || mirrors[depth - 1].plane;
+        curlight = updateLights ? max(1, min(int(plane->lightcount), pr_maxlightpasses)) : 1;
+        if (updateLights && plane->lightcount)
+            for (int pass = 0; pass < curlight; ++pass)
+                prlights[plane->lights[pass]].flags.isinview = 1;
+        return;
+    }
+
+    if (polymerCollectShadow)
+    {
+        const auto append = [&](int index)
+        {
+            const auto &v = plane->buffer[index];
+            polymerShadowVertices.push_back({v.x, v.y, v.z});
+        };
+        if (plane->indices)
+        {
+            for (int i = 0; i < plane->indicescount; ++i)
+                append(plane->indices[i]);
+        }
+        else
+        {
+            for (int index : {0, 1, 2, 0, 2, 3})
+                append(index);
+        }
+        return;
+    }
+
+
     // debug code for drawing plane inverse TBN
 //     glDisable(GL_TEXTURE_2D);
 //     glBegin(GL_LINES);
@@ -2385,7 +2890,7 @@ static void         polymer_drawplane(_prplane* plane)
 //     glEnd();
 //     glEnable(GL_TEXTURE_2D);
 
-    if (pr_buckets && prcanbucket && plane->bucket)
+    if (pr_buckets && prcanbucket && plane->bucket && !plane->extraVertexCount)
     {
         polymer_bucketplane(plane);
         return;
@@ -2396,7 +2901,37 @@ static void         polymer_drawplane(_prplane* plane)
     GLuint planevbo;
     GLintptr geomfbooffset;
 
-    if (plane->mapvbo_vertoffset != (uint32_t)-1)
+    // On ANGLE Metal, both GL4ES quad conversion and client-side indexed
+    // draws can leave stale geometry in later light passes and reflections.
+    // Upload one ordered triangle list per plane, shared by all light passes.
+    const int triangleVertices = metalBackendActive()
+        ? (plane->indices ? plane->indicescount : (plane->vertcount == 4 ? 6 : 0)) : 0;
+    if (triangleVertices > 0)
+    {
+        if (!prplanevbo)
+            glGenBuffers(1, &prplanevbo);
+        planevbo = prplanevbo;
+        geomfbooffset = 0;
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, planevbo);
+        buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+
+        static const GLushort quad[] = { 0, 1, 2, 0, 2, 3 };
+        const auto *indices = plane->indices ? plane->indices : quad;
+        static std::vector<_prvert> expanded;
+        if (expanded.size() < size_t(triangleVertices))
+            expanded.resize(triangleVertices);
+        for (int j = 0; j < triangleVertices; ++j)
+            expanded[j] = plane->buffer[indices[j]];
+        glBufferData(GL_ARRAY_BUFFER, triangleVertices * sizeof(_prvert), expanded.data(), GL_STREAM_DRAW);
+    }
+    else if (polymer_useclientarrays())
+    {
+        planevbo = 0;
+        geomfbooffset = 0;
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
+        buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    }
+    else if (plane->mapvbo_vertoffset != (uint32_t)-1)
     {
         planevbo = prmapvbo;
         geomfbooffset = plane->mapvbo_vertoffset * sizeof(_prvert);
@@ -2412,15 +2947,65 @@ static void         polymer_drawplane(_prplane* plane)
         buildgl_bindBuffer(GL_ARRAY_BUFFER, planevbo);
         glVertexPointer(3, GL_FLOAT, sizeof(_prvert), (GLvoid *)(geomfbooffset));
         glTexCoordPointer(2, GL_FLOAT, sizeof(_prvert), (GLvoid *)(geomfbooffset + (3 * sizeof(GLfloat))));
-        if (plane->indices)
+        if (plane->indices && !triangleVertices)
             buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, plane->ivbo);
     } else {
-        glVertexPointer(3, GL_FLOAT, sizeof(_prvert), &plane->buffer->x);
-        glTexCoordPointer(2, GL_FLOAT, sizeof(_prvert), &plane->buffer->u);
+        auto const *vertices = plane->buffer;
+        glVertexPointer(3, GL_FLOAT, sizeof(_prvert), &vertices->x);
+        glTexCoordPointer(2, GL_FLOAT, sizeof(_prvert), &vertices->u);
+    }
+
+    static const bool skipZeroLights = metalBackendActive();
+    const bool testLightRange = skipZeroLights && polymerDrawBounds && !depth &&
+                                plane->vertcount && plane->lightcount > 1;
+    vec3f_t minVertex{}, maxVertex{};
+    if (testLightRange)
+    {
+        const auto &v = plane->buffer[0];
+        minVertex = maxVertex = { v.x, v.y, v.z };
+        for (int i = 1; i < plane->vertcount; ++i)
+        {
+            const auto &v = plane->buffer[i];
+            minVertex.x = min(minVertex.x, v.x);
+            minVertex.y = min(minVertex.y, v.y);
+            minVertex.z = min(minVertex.z, v.z);
+            maxVertex.x = max(maxVertex.x, v.x);
+            maxVertex.y = max(maxVertex.y, v.y);
+            maxVertex.z = max(maxVertex.z, v.z);
+        }
+    }
+
+    const bool depthOnly = plane->material.depthOnly && !plane->material.mirrormap &&
+                           !polymersearching && overridematerial != 0 && (!depth || mirrors[depth-1].plane);
+    const int32_t savedOverride = overridematerial;
+    if (depthOnly)
+    {
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        overridematerial = 0;
     }
 
     curlight = 0;
     do {
+        if (depthOnly && curlight > 0)
+        {
+            prlights[plane->lights[curlight++]].flags.isinview = 1;
+            continue;
+        }
+        if (testLightRange && curlight > 0)
+        {
+            auto &light = prlights[plane->lights[curlight]];
+            const vec3f_t origin{float(light.y), -float(light.z) / 16.f, -float(light.x)};
+            const float dx = origin.x - clamp(origin.x, minVertex.x, maxVertex.x);
+            const float dy = origin.y - clamp(origin.y, minVertex.y, maxVertex.y);
+            const float dz = origin.z - clamp(origin.z, minVertex.z, maxVertex.z);
+            const float range = light.range + 1.f;
+            if (dx * dx + dy * dy + dz * dz >= range * range)
+            {
+                light.flags.isinview = 1;
+                ++curlight;
+                continue;
+            }
+        }
         materialbits = polymer_bindmaterial(&plane->material, plane->lights, plane->lightcount);
         auto &prprogram = *polymer_getprogram(materialbits);
 
@@ -2431,13 +3016,16 @@ static void         polymer_drawplane(_prplane* plane)
             glVertexAttrib3fv(prprogram.attrib_N, &plane->tbn[2][0]);
         }
 
-        if (plane->indices)
+        if (triangleVertices > 0)
+            glDrawArrays(GL_TRIANGLES, 0, triangleVertices);
+        else if (plane->indices)
         {
             if (planevbo)
                 glDrawElements(GL_TRIANGLES, plane->indicescount, GL_UNSIGNED_SHORT, NULL);
             else
                 glDrawElements(GL_TRIANGLES, plane->indicescount, GL_UNSIGNED_SHORT, plane->indices);
-        } else
+        }
+        else
             glDrawArrays(GL_QUADS, 0, 4);
 
         polymer_unbindmaterial(materialbits);
@@ -2447,6 +3035,12 @@ static void         polymer_drawplane(_prplane* plane)
 
         curlight++;
     } while ((curlight < plane->lightcount) && (curlight < pr_maxlightpasses) && (!depth || mirrors[depth-1].plane));
+
+    if (depthOnly)
+    {
+        overridematerial = savedOverride;
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    }
 
     if (planevbo)
     {
@@ -2504,6 +3098,26 @@ static void         polymer_freeboard(void)
 {
     int32_t         i;
 
+    if (prplanevbo)
+    {
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
+        glDeleteBuffers(1, &prplanevbo);
+        prplanevbo = 0;
+    }
+    if (prmapvbo)
+    {
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
+        glDeleteBuffers(1, &prmapvbo);
+    }
+    if (prindexringvbo)
+    {
+        buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        glDeleteBuffers(1, &prindexringvbo);
+    }
+    prmapvbo = prindexringvbo = 0;
+    prindexring = nullptr;
+    prindexringoffset = 0;
+
     i = 0;
     while (i < MAXSECTORS)
     {
@@ -2515,8 +3129,8 @@ static void         polymer_freeboard(void)
             Xfree(prsectors[i]->floor.indices);
             Xfree(prsectors[i]->ceil.indices);
             if (prsectors[i]->ceil.vbo) glDeleteBuffers(1, &prsectors[i]->ceil.vbo);
-            if (prsectors[i]->ceil.ivbo) glDeleteBuffers(1, &prsectors[i]->ceil.ivbo);
             if (prsectors[i]->floor.vbo) glDeleteBuffers(1, &prsectors[i]->floor.vbo);
+            if (prsectors[i]->ceil.ivbo) glDeleteBuffers(1, &prsectors[i]->ceil.ivbo);
             if (prsectors[i]->floor.ivbo) glDeleteBuffers(1, &prsectors[i]->floor.ivbo);
 
             DO_FREE_AND_NULL(prsectors[i]);
@@ -2535,10 +3149,6 @@ static void         polymer_freeboard(void)
             Xfree(prwalls[i]->over.buffer);
             // Xfree(prwalls[i]->cap);
             Xfree(prwalls[i]->wall.buffer);
-            if (prwalls[i]->wall.vbo) glDeleteBuffers(1, &prwalls[i]->wall.vbo);
-            if (prwalls[i]->over.vbo) glDeleteBuffers(1, &prwalls[i]->over.vbo);
-            if (prwalls[i]->mask.vbo) glDeleteBuffers(1, &prwalls[i]->mask.vbo);
-            if (prwalls[i]->stuffvbo) glDeleteBuffers(1, &prwalls[i]->stuffvbo);
 
             DO_FREE_AND_NULL(prwalls[i]);
         }
@@ -2608,18 +3218,8 @@ static int32_t      polymer_initsector(int16_t sectnum)
     s->ceil.buffer = (_prvert *)Xcalloc(sec->wallnum, sizeof(_prvert));
     s->ceil.vertcount = sec->wallnum;
 
-    glGenBuffers(1, &s->floor.vbo);
-    glGenBuffers(1, &s->ceil.vbo);
     glGenBuffers(1, &s->floor.ivbo);
     glGenBuffers(1, &s->ceil.ivbo);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, s->floor.vbo);
-    glBufferData(GL_ARRAY_BUFFER, sec->wallnum * sizeof(GLfloat) * 5, NULL, mapvbousage);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, s->ceil.vbo);
-    glBufferData(GL_ARRAY_BUFFER, sec->wallnum * sizeof(GLfloat) * 5, NULL, mapvbousage);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
 
     s->flags.empty = 1; // let updatesector know that everything needs to go
 
@@ -2677,6 +3277,8 @@ static int32_t      polymer_updatesector(int16_t sectnum)
     }
     while (i < sec->wallnum);
 
+    const bool floorTessellated = needfloor && polymer_buildfloor(sectnum) != -1;
+    const int vertexCount = sec->wallnum + s->floor.extraVertexCount;
     if (needfloor ||
             (s->flags.empty) ||
             (sec->floorz != s->floorz) ||
@@ -2686,19 +3288,18 @@ static int32_t      polymer_updatesector(int16_t sectnum)
     {
         wallinvalidate = 1;
 
-        wal = (uwallptr_t)&wall[sec->wallptr];
         i = 0;
 
         int32_t ceilz, florz;
 
-        while (i < sec->wallnum)
+        while (i < vertexCount)
         {
-            getzsofslope(sectnum, wal->x, wal->y, &ceilz, &florz);
+            const auto &vert = s->floor.buffer[i];
+            getzsofslope(sectnum, Blrintf(-vert.z), Blrintf(vert.x), &ceilz, &florz);
             s->floor.buffer[i].y = -(float)(florz) * (1.f/16.f);
             s->ceil.buffer[i].y = -(float)(ceilz) * (1.f/16.f);
 
             i++;
-            wal++;
         }
 
         s->floorz = sec->floorz;
@@ -2765,11 +3366,12 @@ static int32_t      polymer_updatesector(int16_t sectnum)
         secangsin    = sinf(arctan);
     }
 
-    wal = (uwallptr_t)&wall[sec->wallptr];
     i = 0;
-    while (i < sec->wallnum)
+    while (i < vertexCount)
     {
         int j = 2;
+        float const x = -s->floor.buffer[i].z;
+        float const y = s->floor.buffer[i].x;
 
         uint16_t curstat   = sec->floorstat;
         auto     curbuffer = s->floor.buffer;
@@ -2800,14 +3402,14 @@ static int32_t      polymer_updatesector(int16_t sectnum)
             // relative texturing
             if (curstat & 64)
             {
-                xpancoef = (float)(wal->x - wall[sec->wallptr].x) * currelscalefactor;
-                ypancoef = (float)(wall[sec->wallptr].y - wal->y) * currelscalefactor;
+                xpancoef = (x - wall[sec->wallptr].x) * currelscalefactor;
+                ypancoef = (wall[sec->wallptr].y - y) * currelscalefactor;
 
                 tex = xpancoef * secangsin + ypancoef * secangcos;
                 tey = xpancoef * secangcos - ypancoef * secangsin;
             } else {
-                tex = wal->x;
-                tey = -wal->y;
+                tex = x;
+                tey = -y;
             }
 
             if ((curstat & (2+64)) == (2+64))
@@ -2850,7 +3452,6 @@ static int32_t      polymer_updatesector(int16_t sectnum)
             j--;
         }
         i++;
-        wal++;
     }
 
     s->floorxpanning   = sec->floorxpanning;
@@ -2865,16 +3466,22 @@ static int32_t      polymer_updatesector(int16_t sectnum)
     i = -1;
 
 attributes:
-    if (i == -1 || wallinvalidate)
+    if ((i == -1 || wallinvalidate) && pr_nullrender < 2 && !polymer_useclientarrays())
     {
-        if (pr_nullrender < 2)
+        if (s->floor.extraVertexCount)
         {
-            /*buildgl_bindBuffer(GL_ARRAY_BUFFER, s->floor.vbo);
-            glBufferSubData(GL_ARRAY_BUFFER, 0, sec->wallnum * sizeof(GLfloat)* 5, s->floor.buffer);
-            buildgl_bindBuffer(GL_ARRAY_BUFFER, s->ceil.vbo);
-            glBufferSubData(GL_ARRAY_BUFFER, 0, sec->wallnum * sizeof(GLfloat)* 5, s->ceil.buffer);
-            */
-
+            // The shared map buffer reserves exactly one vertex per wall in each plane.
+            for (auto *plane : { &s->floor, &s->ceil })
+            {
+                plane->mapvbo_vertoffset = (uint32_t)-1;
+                if (!plane->vbo)
+                    glGenBuffers(1, &plane->vbo);
+                buildgl_bindBuffer(GL_ARRAY_BUFFER, plane->vbo);
+                glBufferData(GL_ARRAY_BUFFER, vertexCount * sizeof(_prvert), plane->buffer, mapvbousage);
+            }
+        }
+        else
+        {
             s->floor.mapvbo_vertoffset = sec->wallptr * 2;
             s->ceil.mapvbo_vertoffset = s->floor.mapvbo_vertoffset + sec->wallnum;
 
@@ -2882,11 +3489,11 @@ attributes:
             GLsizeiptr cur_sector_size = sec->wallnum * sizeof(_prvert);
             buildgl_bindBuffer(GL_ARRAY_BUFFER, prmapvbo);
             // floor
-            glBufferSubData(GL_ARRAY_BUFFER, sector_offset, cur_sector_size, s->floor.buffer);
+            polymer_updatemapbuffer(sector_offset, cur_sector_size, s->floor.buffer);
             // ceiling
-            glBufferSubData(GL_ARRAY_BUFFER, sector_offset + cur_sector_size, cur_sector_size, s->ceil.buffer);
-            buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
+            polymer_updatemapbuffer(sector_offset + cur_sector_size, cur_sector_size, s->ceil.buffer);
         }
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
     }
 
     if ((!s->flags.empty) && (!s->flags.invalidtex) &&
@@ -2924,31 +3531,24 @@ attributes:
 
 finish:
 
-    if (needfloor)
+    if (floorTessellated && pr_nullrender < 2 && !polymer_useclientarrays())
     {
-        if (polymer_buildfloor(sectnum) != -1)
+        if (s->oldindicescount < s->indicescount)
         {
-            if (pr_nullrender < 2)
-            {
-                if (s->oldindicescount < s->indicescount)
-                {
-                    buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->floor.ivbo);
-                    glBufferData(GL_ELEMENT_ARRAY_BUFFER, s->indicescount * sizeof(GLushort), NULL, mapvbousage);
-                    buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->ceil.ivbo);
-                    glBufferData(GL_ELEMENT_ARRAY_BUFFER, s->indicescount * sizeof(GLushort), NULL, mapvbousage);
-                    s->oldindicescount = s->indicescount;
-                }
-                buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->floor.ivbo);
-                glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, s->indicescount * sizeof(GLushort), s->floor.indices);
-                buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->ceil.ivbo);
-                glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, s->indicescount * sizeof(GLushort), s->ceil.indices);
-                buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-            }
+            buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->floor.ivbo);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, s->indicescount * sizeof(GLushort), NULL, mapvbousage);
+            buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->ceil.ivbo);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, s->indicescount * sizeof(GLushort), NULL, mapvbousage);
+            s->oldindicescount = s->indicescount;
         }
-        else needfloor = -1;
+        buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->floor.ivbo);
+        glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, s->indicescount * sizeof(GLushort), s->floor.indices);
+        buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->ceil.ivbo);
+        glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, s->indicescount * sizeof(GLushort), s->ceil.indices);
+        buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     }
 
-    if (wallinvalidate && needfloor != -1)
+    if (wallinvalidate && (!needfloor || floorTessellated))
     {
         s->invalidid++;
         polymer_invalidatesectorlights(sectnum);
@@ -3005,37 +3605,65 @@ static int32_t      polymer_buildfloor(int16_t sectnum)
     if (!numelements || !numvertices)
         return -1;
 
-    // check for tessellation results that have undefined elements or less indices than we already had
-    if (s->floor.indices)
+    const int indexCount = numelements * 3;
+    int newVertices = 0;
+    for (i = 0; i < numvertices; ++i)
     {
-        if (numelements * 3 < s->indicescount)
-            return 1;
+        if (index[i] == TESS_UNDEF)
+            ++newVertices;
+        else if ((unsigned)index[i] >= (unsigned)sec->wallnum)
+            return -1;
+    }
+    if (sec->wallnum + newVertices > UINT16_MAX + 1)
+        return -1;
+    for (i = 0; i < indexCount; ++i)
+        if ((unsigned)elements[i] >= (unsigned)numvertices)
+            return -1;
 
-        for (i = 0; i < numelements * 3; i++)
-            if (index[elements[i]] == TESS_UNDEF && numelements * 3 <= s->indicescount)
-                    return 1;
+    // Keep the existing triangulation when a moving contour temporarily loses triangles.
+    if (indexCount < s->indicescount && !newVertices && !s->floor.extraVertexCount)
+        return 1;
+
+    if (newVertices != s->floor.extraVertexCount)
+    {
+        const auto size = (sec->wallnum + newVertices) * sizeof(_prvert);
+        s->floor.buffer = (_prvert *)Xrealloc(s->floor.buffer, size);
+        s->ceil.buffer = (_prvert *)Xrealloc(s->ceil.buffer, size);
+        s->floor.extraVertexCount = s->ceil.extraVertexCount = newVertices;
     }
 
-    if (s->floor.indices == nullptr || s->indicescount != numelements * 3)
+    std::vector<GLushort> vertexIndices;
+    if (newVertices)
     {
-        s->floor.indices = (GLushort *)Xrealloc(s->floor.indices, numelements * 3 * sizeof(GLushort));
-        s->ceil.indices  = (GLushort *)Xrealloc(s->ceil.indices, numelements * 3 * sizeof(GLushort));
-        s->indicescount  = numelements * 3;
-    }
-
-    for (j=0; j < s->indicescount; j++)
-    {
-        // FIXME: the tessellator is merging invalid features in the input,
-        // which causes problems with some of the "Star Trek" doors in Duke.
-        // the tessellator's behavior is correct, we just aren't handling it right yet
-
-        s->ceil.indices[j] = index[elements[j]];
-
-        if (index[elements[j]] == TESS_UNDEF)
+        // The tessellator splits intersecting edges at coordinates absent from the map's contour.
+        vertexIndices.resize(numvertices);
+        const auto vertices = tessGetVertices(prtess);
+        int nextVertex = sec->wallnum;
+        for (i = 0; i < numvertices; ++i)
         {
-            LOG_F(WARNING, "sector %d is a very sad sector", sectnum);
-            s->ceil.indices[j] = 0;
+            if (index[i] != TESS_UNDEF)
+            {
+                vertexIndices[i] = index[i];
+                continue;
+            }
+            const int dest = nextVertex++;
+            vertexIndices[i] = dest;
+            s->floor.buffer[dest] = s->ceil.buffer[dest] = {};
+            s->floor.buffer[dest].x = s->ceil.buffer[dest].x = vertices[3*i];
+            s->floor.buffer[dest].z = s->ceil.buffer[dest].z = vertices[3*i+2];
         }
+    }
+
+    if (s->indicescount != indexCount)
+    {
+        s->floor.indices = (GLushort *)Xrealloc(s->floor.indices, indexCount * sizeof(GLushort));
+        s->ceil.indices  = (GLushort *)Xrealloc(s->ceil.indices, indexCount * sizeof(GLushort));
+        s->indicescount  = indexCount;
+    }
+
+    for (j = 0; j < indexCount; ++j)
+    {
+        s->ceil.indices[j] = newVertices ? vertexIndices[elements[j]] : index[elements[j]];
         s->floor.indices[s->indicescount-j-1] = s->ceil.indices[j];
     }
 
@@ -3058,6 +3686,7 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
     auto sec        = (usectorptr_t)&sector[sectnum];
     auto s          = prsectors[sectnum];
     int  queuedmask = FALSE;
+    const bool colorPass = !depth || mirrors[depth - 1].plane;
 
     // If you're thinking of 'optimizing' the following logic, you'd better
     // provide compelling evidence that the generated code is more efficient
@@ -3079,10 +3708,14 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
     if (sec->floorstat & 1) {
         draw = FALSE;
 
-        if (!prdidsky)
+        if (colorPass && (unsigned)sec->floorpicnum < MAXTILES)
         {
-            polymer_getsky(sec->floorpicnum, sec->floorpal, sec->floorshade);
-            prdidsky = true;
+            setgotpic(sec->floorpicnum);
+            if (!prdidsky && polymer_useFloorSky(*sec))
+            {
+                polymer_getsky({ sec->floorpicnum, sec->floorpal, sec->floorshade, sec->floorxpanning, sec->floorypanning });
+                prdidsky = true;
+            }
         }
     }
 
@@ -3097,12 +3730,17 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
 
     if (globalposz <= floorZ) {
         if (draw || (searchit == 2)) {
+            if (colorPass && (unsigned)sec->floorpicnum < MAXTILES)
+                setgotpic(sec->floorpicnum);
             if (searchit == 2) {
                 polymer_drawsearchplane(&s->floor, oldcolor, 0x02, (GLubyte *) &sectnum);
             }
             else {
                 calc_and_apply_fog(fogshade(sec->floorshade, sec->floorpal), sec->visibility,
                     get_floor_fogpal(sec));
+                // Deferred surfaces must not inherit the blend factors of a previously drawn sprite.
+                if (domasks)
+                    handle_blend(!!(sec->floorstat & 256), 0, !!(sec->floorstat & 128));
                 polymer_drawplane(&s->floor);
             }
         } else if (!domasks && cursectormaskcount && sec->floorstat & 384) {
@@ -3128,21 +3766,29 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
     if (sec->ceilingstat & 1) {
         draw = FALSE;
 
-        if (!prdidsky)
+        if (colorPass && (unsigned)sec->ceilingpicnum < MAXTILES)
         {
-            polymer_getsky(sec->ceilingpicnum, sec->ceilingpal, sec->ceilingshade);
-            prdidsky = true;
+            setgotpic(sec->ceilingpicnum);
+            if (!prdidsky)
+            {
+                polymer_getsky({ sec->ceilingpicnum, sec->ceilingpal, sec->ceilingshade, sec->ceilingxpanning, sec->ceilingypanning });
+                prdidsky = true;
+            }
         }
     }
 
     if (globalposz >= ceilZ) {
         if (draw || (searchit == 2)) {
+            if (colorPass && (unsigned)sec->ceilingpicnum < MAXTILES)
+                setgotpic(sec->ceilingpicnum);
             if (searchit == 2) {
                 polymer_drawsearchplane(&s->ceil, oldcolor, 0x01, (GLubyte *) &sectnum);
             }
             else {
                 calc_and_apply_fog(fogshade(sec->ceilingshade, sec->ceilingpal), sec->visibility,
                                    get_ceiling_fogpal(sec));
+                if (domasks)
+                    handle_blend(!!(sec->ceilingstat & 256), 0, !!(sec->ceilingstat & 128));
                 polymer_drawplane(&s->ceil);
             }
         } else if (!domasks && !queuedmask && cursectormaskcount &&
@@ -3172,25 +3818,6 @@ static int32_t      polymer_initwall(int16_t wallnum)
         w->bigportal = (GLfloat *)Xmalloc(4 * sizeof(GLfloat) * 5);
     //if (w->cap == NULL)
     //    w->cap = (GLfloat *)Xmalloc(4 * sizeof(GLfloat) * 3);
-
-    glGenBuffers(1, &w->wall.vbo);
-    glGenBuffers(1, &w->over.vbo);
-    glGenBuffers(1, &w->mask.vbo);
-    glGenBuffers(1, &w->stuffvbo);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, w->wall.vbo);
-    glBufferData(GL_ARRAY_BUFFER, 4 * sizeof(GLfloat) * 5, NULL, mapvbousage);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, w->over.vbo);
-    glBufferData(GL_ARRAY_BUFFER, 4 * sizeof(GLfloat) * 5, NULL, mapvbousage);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, w->mask.vbo);
-    glBufferData(GL_ARRAY_BUFFER, 4 * sizeof(GLfloat) * 5, NULL, mapvbousage);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, w->stuffvbo);
-    glBufferData(GL_ARRAY_BUFFER, 8 * sizeof(GLfloat) * 5, NULL, mapvbousage);
-
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
 
     w->flags.empty = 1;
 
@@ -3551,6 +4178,21 @@ static void         polymer_updatewall(int16_t wallnum)
 
             if ((wal->cstat & 16) || (wal->cstat & 32))
             {
+                // Clip a masked wall to the opening shared by both sectors
+                // before computing V. Parallax walls have no opaque overdraw
+                // to hide repeats extending above or below the opening.
+                if ((wal->cstat & 48) == 16)
+                {
+                    for (int end = 0; end < 2; ++end)
+                    {
+                        const int vertex = (end ? wal->point2 : wallnum) - sec->wallptr;
+                        auto &bottom = w->mask.buffer[end].y;
+                        auto &top = w->mask.buffer[3 - end].y;
+                        bottom = max(bottom, s->floor.buffer[vertex].y);
+                        top = max(bottom, min(top, s->ceil.buffer[vertex].y));
+                    }
+                }
+
                 const int botSwap = (wal->cstat & 4);
 
                 if (wal->cstat & 32)
@@ -3624,21 +4266,16 @@ static void         polymer_updatewall(int16_t wallnum)
         polymer_computeplane(&w->over);
     polymer_computeplane(&w->mask);
 
-    if (pr_nullrender < 2)
+    if (pr_nullrender < 2 && !polymer_useclientarrays())
     {
         const GLintptr thiswalloffset = prwalldataoffset + (prwalldatasize * wallnum);
         const GLintptr thisoveroffset = thiswalloffset + proneplanesize;
         const GLintptr thismaskoffset = thisoveroffset + proneplanesize;
         buildgl_bindBuffer(GL_ARRAY_BUFFER, prmapvbo);
-        glBufferSubData(GL_ARRAY_BUFFER, thiswalloffset, proneplanesize, w->wall.buffer);
-        buildgl_bindBuffer(GL_ARRAY_BUFFER, prmapvbo);
+        polymer_updatemapbuffer(thiswalloffset, proneplanesize, w->wall.buffer);
         if (w->over.buffer)
-            glBufferSubData(GL_ARRAY_BUFFER, thisoveroffset, proneplanesize, w->over.buffer);
-        buildgl_bindBuffer(GL_ARRAY_BUFFER, prmapvbo);
-        glBufferSubData(GL_ARRAY_BUFFER, thismaskoffset, proneplanesize, w->mask.buffer);
-        buildgl_bindBuffer(GL_ARRAY_BUFFER, w->stuffvbo);
-        glBufferSubData(GL_ARRAY_BUFFER, 0, 4 * sizeof(GLfloat)* 5, w->bigportal);
-        //glBufferSubData(GL_ARRAY_BUFFER, 4 * sizeof(GLfloat)* 5, 4 * sizeof(GLfloat)* 3, w->cap);
+            polymer_updatemapbuffer(thisoveroffset, proneplanesize, w->over.buffer);
+        polymer_updatemapbuffer(thismaskoffset, proneplanesize, w->mask.buffer);
         buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
 
         w->wall.mapvbo_vertoffset = thiswalloffset / sizeof(_prvert);
@@ -3704,22 +4341,6 @@ static void         polymer_drawwall(int16_t sectnum, int16_t wallnum)
             polymer_drawplane(&w->mask);
     }
 
-    //if (!searchit && (sector[sectnum].ceilingstat & 1) &&
-    //    ((wall[wallnum].nextsector < 0) ||
-    //    !(sector[wall[wallnum].nextsector].ceilingstat & 1)))
-    //{
-    //    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-
-    //    buildgl_bindBuffer(GL_ARRAY_BUFFER, w->stuffvbo);
-    //    glVertexPointer(3, GL_FLOAT, 0, (const GLvoid*)(4 * sizeof(GLfloat) * 5));
-
-    //    glDrawArrays(GL_QUADS, 0, 4);
-
-    //    buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
-
-    //    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    //}
-
     if (automapping)
         bitmap_set(show2dwall, wallnum);
 
@@ -3734,7 +4355,8 @@ static void         polymer_computeplane(_prplane* p)
     _prvert*        buffer;
     GLfloat*        plane;
 
-    if (p->indices && (p->indicescount < 3))
+    const int vertexCount = p->vertcount + p->extraVertexCount;
+    if (p->vertcount < 3 || (p->indices && p->indicescount < 3))
         return; // corrupt sector (E3L4, I'm looking at you)
 
     buffer = p->buffer;
@@ -3743,13 +4365,11 @@ static void         polymer_computeplane(_prplane* p)
     i = 0;
     do
     {
-        int const imax = (p->indices) ? (p->indicescount) : (p->vertcount);
-        int const index0 = INDICE(0);
-        if (index0 > imax) return;
-        int const index1 = INDICE(1);
-        if (index1 > imax) return;
-        int const index2 = INDICE(2);
-        if (index2 > imax) return;
+        int const index0 = p->indices ? p->indices[i] : i;
+        int const index1 = p->indices ? p->indices[i+1] : (i+1) % p->vertcount;
+        int const index2 = p->indices ? p->indices[i+2] : (i+2) % p->vertcount;
+        if (max(index0, max(index1, index2)) >= vertexCount)
+            return;
 
         vec1[0] = buffer[index1].x - buffer[index0].x; //x1
         vec1[1] = buffer[index1].y - buffer[index0].y; //y1
@@ -3808,7 +4428,7 @@ static void         polymer_computeplane(_prplane* p)
         }
         i+= (p->indices) ? 3 : 1;
     }
-    while ((p->indices && i < p->indicescount) ||
+    while ((p->indices && i + 2 < p->indicescount) ||
           (!p->indices && i < p->vertcount));
 }
 
@@ -3957,7 +4577,7 @@ void                polymer_updatesprite(int32_t snum)
 
     if ((tspr->cstat & CSTAT_SPRITE_ALIGNMENT) && !s->plane.vbo)
     {
-        if (pr_nullrender < 2)
+        if (pr_nullrender < 2 && !polymer_useclientarrays())
         {
             glGenBuffers(1, &s->plane.vbo);
             buildgl_bindBuffer(GL_ARRAY_BUFFER, s->plane.vbo);
@@ -3965,9 +4585,10 @@ void                polymer_updatesprite(int32_t snum)
         }
     }
 
+    const int wallLayer = alignmask == CSTAT_SPRITE_ALIGNMENT_WALL ? renderWallSpriteLayer(snum) : 0;
     if ((tspr->cstat & CSTAT_SPRITE_ALIGNMENT) && searchit != 2)
     {
-        uint32_t const changed = XXH3_64bits((uint8_t *) tspr, offsetof(spritetype, owner));
+        uint32_t const changed = XXH3_64bits_withSeed(tspr, offsetof(spritetype, owner), wallLayer);
 
         if (changed == s->hash)
             return;
@@ -4092,8 +4713,9 @@ void                polymer_updatesprite(int32_t snum)
 
             if (wallnum != -1 && ((ws != nullptr && !ws->invalid) || polymost_testintersection(tspr->xyz, { (int)vf.x, (int)vf.y }, wallnum)))
             {
-                fix16_t const ang16 = (gethiq16angle(wall[wallnum].x - POINT2(wallnum).x,
-                                                     wall[wallnum].y - POINT2(wallnum).y) + F16(1536)) & 0x7FFFFFF;
+                const int32_t dx = POINT2(wallnum).x - wall[wallnum].x;
+                const int32_t dy = POINT2(wallnum).y - wall[wallnum].y;
+                fix16_t const ang16 = (gethiq16angle(-dx, -dy) + F16(1536)) & 0x7FFFFFF;
 
                 if (fix16_to_float(fix16_abs(getq16angledelta(fix16_from_int(tspr->ang), ang16))) <= MAXINTERSECTIONANGDIFF)
                 {
@@ -4101,6 +4723,18 @@ void                polymer_updatesprite(int32_t snum)
                         ws->invalid = 0;
 
                     ang = fix16_to_float(((ang16 + F16(1024)) & 0x7FFFFFF)) * (360.f / 2048.f);
+
+                    // Separate coplanar layers from the wall and from each other on ANGLE.
+                    if (metalBackendActive())
+                    {
+                        const float length = hypotf(float(dx), float(dy));
+                        if (length > 0.f)
+                        {
+                            const float gap = 1.f + wallLayer;
+                            spos[0] += float(dx) * gap / length;
+                            spos[2] += float(dy) * gap / length;
+                        }
+                    }
                 }
             }
 
@@ -4154,7 +4788,7 @@ void                polymer_updatesprite(int32_t snum)
 
     polymer_computeplane(&s->plane);
 
-    if (pr_nullrender < 2)
+    if (pr_nullrender < 2 && !polymer_useclientarrays())
     {
         if (alignmask != CSTAT_SPRITE_ALIGNMENT_FACING)
         {
@@ -4190,7 +4824,8 @@ void                polymer_updatesprite(int32_t snum)
                     continue;
                 }
 
-                if (polymer_planeinlight(s->plane, prlights[i]))
+                if ((unsigned)tspr->sectnum < (unsigned)numsectors &&
+                    bitmap_test(polymerLightSectors[i], tspr->sectnum) && polymer_planeinlight(s->plane, prlights[i]))
                     polymer_addplanelight(&s->plane, i);
                 i++;
                 j++;
@@ -4201,15 +4836,18 @@ void                polymer_updatesprite(int32_t snum)
 }
 
 // SKIES
-static void polymer_getsky(int16_t picnum, uint8_t pal, int8_t shade)
+static void polymer_getsky(PolymerSkyState sky)
 {
+    currentSky = sky;
+    if ((unsigned)sky.tile >= MAXTILES)
+    {
+        currentSky.tile = -1;
+        curskyangmul = 1.f;
+        return;
+    }
+
     int32_t horizfrac;
-
-    cursky = picnum;
-    curskypal = pal;
-    curskyshade = shade;
-
-    getpsky(cursky, &horizfrac, NULL, NULL, NULL);
+    getpsky(sky.tile, &horizfrac, NULL, NULL, NULL);
 
     switch (horizfrac)
     {
@@ -4226,6 +4864,16 @@ static void polymer_getsky(int16_t picnum, uint8_t pal, int8_t shade)
         curskyangmul = 1 / DEFAULT_ARTSKY_ANGDIV;
         break;
     }
+}
+
+PolymerSkyState polymer_sky_state()
+{
+    return currentSky;
+}
+
+void polymer_restore_sky(PolymerSkyState state)
+{
+    polymer_getsky(state);
 }
 
 void         polymer_drawsky(int16_t tilenum, char palnum, int8_t shade)
@@ -4251,7 +4899,7 @@ void         polymer_drawsky(int16_t tilenum, char palnum, int8_t shade)
 
     if (pth && (pth->flags & PTH_SKYBOX))
         polymer_drawskybox(tilenum, palnum, shade);
-    else
+    else if (tilesiz[tilenum].x > 0 && tilesiz[tilenum].y > 0)
         polymer_drawartsky(tilenum, palnum, shade);
 
     glPopMatrix();
@@ -4268,86 +4916,72 @@ static void         polymer_initartsky(void)
     }
 }
 
-static inline void polymer_drawartskyquad(int32_t p1, int32_t p2, GLfloat height)
+static inline void polymer_drawartskyquad(int32_t p1, int32_t p2, float top, float height, float u0, float u1)
 {
-    polymost_startBufferedDrawing(4);
-    polymost_bufferVert({ artskydata[(p1 * 2) + 1], height, artskydata[p1 * 2] }, { 0.f, 0.f });
-    polymost_bufferVert({ artskydata[(p1 * 2) + 1], -height, artskydata[p1 * 2] }, { 0.0f, 1.0f });
-    polymost_bufferVert({ artskydata[(p2 * 2) + 1], -height, artskydata[p2 * 2] }, { 1.0f, 1.0f });
-    polymost_bufferVert({ artskydata[(p2 * 2) + 1], height, artskydata[p2 * 2] }, { 1.0f, 0.0f });
-    polymost_finishBufferedDrawing(GL_QUADS);
+    const float extent = max(height * .5f, 1.225f);
+    const float topY = max(top, extent), bottomY = min(top - height, -extent);
+    const float v0 = (top - topY) / height, v1 = (top - bottomY) / height;
+    const vec3f_t topLeft{artskydata[p1 * 2 + 1], topY, artskydata[p1 * 2]};
+    const vec3f_t bottomLeft{topLeft.x, bottomY, topLeft.z};
+    const vec3f_t topRight{artskydata[p2 * 2 + 1], topY, artskydata[p2 * 2]};
+    const vec3f_t bottomRight{topRight.x, bottomY, topRight.z};
+    const float mid = (u0 + u1) * .5f;
+
+    polymost_startBufferedDrawing(6);
+    polymost_bufferVert(topLeft, {u0, v0});
+    polymost_bufferVert(bottomLeft, {u0, v1});
+    polymost_bufferVert(bottomRight, {u1, v1});
+    polymost_bufferVert(topLeft, {u0, v0});
+    polymost_bufferVert(bottomRight, {u1, v1});
+    polymost_bufferVert(topRight, {u1, v0});
+    polymost_finishBufferedDrawing(GL_TRIANGLES);
+
+    // Sample the edge rows above and below the artwork.
+    polymost_startBufferedDrawing(6);
+    polymost_bufferVert(topLeft, {u0, v0});
+    polymost_bufferVert(topRight, {u1, v0});
+    polymost_bufferVert({0.f, topY, 0.f}, {mid, v0});
+    polymost_bufferVert(bottomRight, {u1, v1});
+    polymost_bufferVert(bottomLeft, {u0, v1});
+    polymost_bufferVert({0.f, bottomY, 0.f}, {mid, v1});
+    polymost_finishBufferedDrawing(GL_TRIANGLES);
 }
 
 static void         polymer_drawartsky(int16_t tilenum, char palnum, int8_t shade)
 {
-    pthtyp*         pth;
-    //GLuint          glpics[PSKYOFF_MAX];
-    GLfloat         glcolors[PSKYOFF_MAX][3];
-    int32_t         i, j;
-    GLfloat         height = 2.45f / 2.0f;
+    int32_t skyBits, yOffset, yScale;
+    const int8_t *skyOffsets = getpsky(tilenum, nullptr, &skyBits, &yOffset, &yScale);
+    const int32_t tileCount = 1 << clamp(skyBits, 0, 4);
+    const int32_t sideCount = max(8, tileCount);
+    const int32_t increment = PSKYOFF_MAX / sideCount;
+    const int32_t sidesPerTile = sideCount / tileCount;
+    const float tileScale = 1.f / sidesPerTile;
 
-    int32_t dapskybits;
-    const int8_t *dapskyoff = getpsky(tilenum, NULL, &dapskybits, NULL, NULL);
-    const int32_t numskytiles = 1<<dapskybits;
-    const int32_t numskytilesm1 = numskytiles-1;
+    // The original cylinder spans 2.45 units for a 256-pixel sky at unit scale.
+    const float skyScale = 2.45f * (yScale > 0 ? yScale : 65536) / (256.f * 65536.f);
+    const float height = skyScale * tilesiz[tilenum].y;
+    // BUILD stores panning in texels horizontally and fractions of the
+    // padded texture height vertically. Tiled skies repeat across the horizon.
+    bool singleTile = true;
+    for (int j = 1; j < tileCount; ++j)
+        singleTile &= skyOffsets[j] == skyOffsets[0];
+    const int paddedHeight = 1 << (picsiz[tilenum] >> 4);
+    const int panHeight = paddedHeight < tilesiz[tilenum].y ? 2 * paddedHeight : paddedHeight;
+    const bool pan = singleTile && r_parallaxskypanning;
+    const float panX = pan ? float(currentSky.xpanning) / tilesiz[tilenum].x : 0.f;
+    const float panY = pan ? float(currentSky.ypanning) * panHeight / 256.f : 0.f;
+    const float top = height * .5f + (yOffset + panY) * skyScale;
+    const bool repeat = singleTile && (height < 2.45f || panX != 0.f || panY != 0.f);
 
-    i = 0;
-    while (i < numskytiles)
-    {
-        int16_t picnum = tilenum + dapskyoff[i];
-        // Prevent oob by bad user input:
-        if (picnum >= MAXTILES)
-            picnum = MAXTILES-1;
-
-        tileUpdatePicnum(&picnum, 0);
-        if (!waloff[picnum])
-            tileLoad(picnum);
-        pth = texcache_fetch(picnum, palnum, 0, DAMETH_NOMASK);
-        //glpics[i] = pth ? pth->glpic : 0;
-
-        glcolors[i][0] = glcolors[i][1] = glcolors[i][2] = getshadefactor(shade);
-
-        if (pth)
-        {
-            // tinting
-            polytintflags_t const tintflags = hictinting[palnum].f;
-            if (!(tintflags & HICTINT_PRECOMPUTED))
-            {
-                if (pth->flags & PTH_HIGHTILE)
-                {
-                    if (pth->palnum != palnum || (pth->effects & HICTINT_IN_MEMORY) || (tintflags & HICTINT_APPLYOVERALTPAL))
-                        hictinting_apply(glcolors[i], palnum);
-                }
-                else if (tintflags & (HICTINT_USEONART|HICTINT_ALWAYSUSEART))
-                    hictinting_apply(glcolors[i], palnum);
-            }
-
-            // global tinting
-            if ((pth->flags & PTH_HIGHTILE) && have_basepal_tint())
-                hictinting_apply(glcolors[i], MAXPALOOKUPS-1);
-
-            globaltinting_apply(glcolors[i]);
-        }
-
-        i++;
-    }
     buildgl_setEnabled(GL_TEXTURE_2D);
-    i = 0;
-    j = 0;
-    int32_t const increment = PSKYOFF_MAX>>max(3, dapskybits);  // In Polymer, an ART sky has 8 or 16 sides...
-//    buildgl_bindSamplerObject(0, PTH_TEMP_SKY_HACK);
-    while (i < PSKYOFF_MAX)
+    for (int32_t i = 0, j = 0; i < PSKYOFF_MAX; i += increment, ++j)
     {
-        // ... but in case a multi-psky specifies less than 8, repeat cyclically:
-        const int8_t tileofs = j&numskytilesm1;
-        polymer_inb4rotatesprite(tilenum+dapskyoff[tileofs], palnum, shade, DAMETH_CLAMPED);
-        glColor4f(glcolors[tileofs][0], glcolors[tileofs][1], glcolors[tileofs][2], 1.0f);
-        //buildgl_bindTexture(GL_TEXTURE_2D, glpics[tileofs]);
-        polymer_drawartskyquad(i, (i + increment) & (PSKYOFF_MAX - 1), height);
+        const float u0 = (j % sidesPerTile) * tileScale + panX;
+        int16_t picnum = clamp<int32_t>(tilenum + skyOffsets[j / sidesPerTile], 0, MAXTILES - 1);
+        tileUpdatePicnum(&picnum, 0);
+        polymer_inb4rotatesprite(picnum, palnum, shade, repeat ? DAMETH_NOMASK : DAMETH_CLAMPED, true);
+        polymer_drawartskyquad(i, (i + increment) & (PSKYOFF_MAX - 1), top, height, u0, u0 + tileScale);
         polymer_postrotatesprite();
-
-        i += increment;
-        ++j;
     }
 
     buildgl_bindSamplerObject(0, 0);
@@ -5027,6 +5661,7 @@ static void         polymer_getscratchmaterial(_prmaterial* material)
     // this function returns a material that won't validate any bits
     // make sure to keep it up to date with the validation logic in bindmaterial
 
+    material->depthOnly = false;
     // PR_BIT_ANIM_INTERPOLATION
     material->frameprogress = 0.0f;
     material->nextframedata = (float*)-1;
@@ -5130,8 +5765,8 @@ static void polymer_setuppalette(uint8_t pal)
 
     if (!prlookups[pal]) {
         glGenTextures(1, &prlookups[pal]);
-        buildgl_bindTexture(GL_TEXTURE_RECTANGLE_ARB, prlookups[pal]);
-        glTexImage2D(GL_TEXTURE_RECTANGLE_ARB,
+        buildgl_bindTexture(GL_TEXTURE_2D, prlookups[pal]);
+        glTexImage2D(GL_TEXTURE_2D,
             0,
             GL_RED,
             256,
@@ -5141,19 +5776,16 @@ static void polymer_setuppalette(uint8_t pal)
             GL_UNSIGNED_BYTE,
             palookup[pal]);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
-        glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        buildgl_bindTexture(GL_TEXTURE_RECTANGLE_ARB, 0);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        buildgl_bindTexture(GL_TEXTURE_2D, 0);
     }
 }
 
 static _prbucket*   polymer_getbuildmaterial(_prmaterial* material, int16_t tilenum, char pal, int8_t shade, int8_t vis, int32_t cmeth)
 {
-    // find corresponding bucket; XXX key that with pr_buckets later, need to be tied to restartvid
-    _prbucket *bucketptr = polymer_findbucket(tilenum, pal);
-
     polymer_getscratchmaterial(material);
 
     if (!waloff[tilenum])
@@ -5161,6 +5793,15 @@ static _prbucket*   polymer_getbuildmaterial(_prmaterial* material, int16_t tile
 
     // PR_BIT_DIFFUSE_MAP
     pthtyp *pth = texcache_fetch(tilenum, pal, 0, cmeth);
+
+    // Empty ART can be a depth mask for a scripted background. Keep an
+    // explicit high-resolution replacement if the texture cache found one.
+    if (metalBackendActive() && (!tilesiz[tilenum].x || !tilesiz[tilenum].y) &&
+        !(pth && (pth->flags & (PTH_HIGHTILE | PTH_SKYBOX))))
+    {
+        material->depthOnly = true;
+        return nullptr;
+    }
 
     if (pth)
     {
@@ -5284,6 +5925,9 @@ static _prbucket*   polymer_getbuildmaterial(_prmaterial* material, int16_t tile
     }
 
 done:
+    // find corresponding bucket; XXX key that with pr_buckets later, need to be tied to restartvid
+    _prbucket *bucketptr = polymer_findbucket(tilenum, pal);
+
     if (bucketptr->invalidmaterial != 0)
     {
         bucketptr->material = *material;
@@ -5385,7 +6029,14 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
     // --------- program compiling
     auto &prprogram = *polymer_getprogram(programbits);
 
-    buildgl_useShaderProgram(prprogram.handle);
+    if (polymer_retainshader())
+    {
+        if (gl.currentShaderProgramID != prprogram.handle)
+            buildgl_useShaderProgram(prprogram.handle);
+        polymerRetainedProgram = prprogram.handle;
+    }
+    else
+        buildgl_useShaderProgram(prprogram.handle);
 
     // --------- bit setup
 
@@ -5422,10 +6073,18 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
             glBlendEquation(GL_FUNC_REVERSE_SUBTRACT);
         }
 
-        glUniform4f(prprogram.uniform_colorCorrection, min(1.0f, g_glColorCorrection.x), g_glColorCorrection.y, g_glColorCorrection.z, g_glColorCorrection.w);
     }
-    else
-        glUniform4f(prprogram.uniform_colorCorrection, g_glColorCorrection.x, g_glColorCorrection.y, g_glColorCorrection.z, g_glColorCorrection.w);
+
+    auto correction = g_glColorCorrection;
+    if (programbits & (1 << PR_BIT_LIGHTING_PASS))
+        correction.x = min(1.f, correction.x);
+    if (!prprogram.colorCorrectionAssigned ||
+        Bmemcmp(&prprogram.cachedColorCorrection, &correction, sizeof(correction)) != 0)
+    {
+        glUniform4f(prprogram.uniform_colorCorrection, correction.x, correction.y, correction.z, correction.w);
+        prprogram.cachedColorCorrection = correction;
+        prprogram.colorCorrectionAssigned = true;
+    }
 
     // PR_BIT_NORMAL_MAP
     if (programbits & (1 << PR_BIT_NORMAL_MAP))
@@ -5447,7 +6106,8 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
             glUniform3fv(prprogram.uniform_eyePosition, 1, mdspritespacepos);
         } else
             glUniform3fv(prprogram.uniform_eyePosition, 1, pos);
-        glUniform1i(prprogram.uniform_normalMap, texunit);
+        if (!prprogram.textureUnitsAssigned)
+            glUniform1i(prprogram.uniform_normalMap, texunit);
         if (pr_overrideparallax) {
             bias[0] = pr_parallaxscale;
             bias[1] = pr_parallaxbias;
@@ -5484,7 +6144,8 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
         buildgl_bindSamplerObject(texunit, PTH_INDEXED);
         buildgl_bindTexture(GL_TEXTURE_2D, material->artmap);
 
-        glUniform1i(prprogram.uniform_artMap, texunit);
+        if (!prprogram.textureUnitsAssigned)
+            glUniform1i(prprogram.uniform_artMap, texunit);
 
         texunit++;
 
@@ -5492,20 +6153,25 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
         buildgl_bindSamplerObject(texunit, PTH_INDEXED|PTH_CLAMPED);
         buildgl_bindTexture(GL_TEXTURE_2D, material->basepalmap);
 
-        glUniform1i(prprogram.uniform_basePalMap, texunit);
+        if (!prprogram.textureUnitsAssigned)
+            glUniform1i(prprogram.uniform_basePalMap, texunit);
 
         texunit++;
 
         buildgl_activeTexture(texunit + GL_TEXTURE0);
         buildgl_bindSamplerObject(texunit, PTH_INDEXED|PTH_CLAMPED);
-        buildgl_bindTexture(GL_TEXTURE_RECTANGLE_ARB, material->lookupmap);
+        buildgl_bindTexture(GL_TEXTURE_2D, material->lookupmap);
 
-        glUniform1i(prprogram.uniform_lookupMap, texunit);
+        if (!prprogram.textureUnitsAssigned)
+            glUniform1i(prprogram.uniform_lookupMap, texunit);
+        glUniform2f(prprogram.uniform_lookupMapInvSize, 1.f / 256.f, 1.f / numshades);
 
         texunit++;
 
         glUniform1f(prprogram.uniform_shadeOffset, (GLfloat)material->shadeoffset);
-        if (r_usenewshading == 4)
+        if (material->visibility == 0)
+            glUniform1f(prprogram.uniform_visibility, 0.f);
+        else if (r_usenewshading == 4)
         {
             // the fog in Polymer is a sphere insted of a plane, the furthest visible point should be the same as Polymost
             glUniform1f(prprogram.uniform_visibility, globalvisibility / 262144.f * material->visibility);
@@ -5533,7 +6199,8 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
         buildgl_bindSamplerObject(texunit, (programbits & (1 << PR_BIT_ART_MAP)) ? PTH_INDEXED : PTH_HIGHTILE);
         buildgl_bindTexture(GL_TEXTURE_2D, material->diffusemap);
 
-        glUniform1i(prprogram.uniform_diffuseMap, texunit);
+        if (!prprogram.textureUnitsAssigned)
+            glUniform1i(prprogram.uniform_diffuseMap, texunit);
         glUniform2fv(prprogram.uniform_diffuseScale, 1, material->diffusescale);
 
         texunit++;
@@ -5546,7 +6213,8 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
         buildgl_bindSamplerObject(texunit, PTH_CLAMPED);
         buildgl_bindTexture(GL_TEXTURE_3D, material->highpalookupmap);
 
-        glUniform1i(prprogram.uniform_highPalookupMap, texunit);
+        if (!prprogram.textureUnitsAssigned)
+            glUniform1i(prprogram.uniform_highPalookupMap, texunit);
 
         texunit++;
     }
@@ -5570,7 +6238,8 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
         buildgl_bindSamplerObject(texunit, PTH_HIGHTILE);
         buildgl_bindTexture(GL_TEXTURE_2D, material->detailmap);
 
-        glUniform1i(prprogram.uniform_detailMap, texunit);
+        if (!prprogram.textureUnitsAssigned)
+            glUniform1i(prprogram.uniform_detailMap, texunit);
         glUniform2fv(prprogram.uniform_detailScale, 1, scale);
 
         texunit++;
@@ -5592,7 +6261,8 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
         buildgl_bindSamplerObject(texunit, (programbits & (1 << PR_BIT_ART_MAP)) ? PTH_INDEXED : PTH_HIGHTILE);
         buildgl_bindTexture(GL_TEXTURE_2D, material->specmap);
 
-        glUniform1i(prprogram.uniform_specMap, texunit);
+        if (!prprogram.textureUnitsAssigned)
+            glUniform1i(prprogram.uniform_specMap, texunit);
 
         texunit++;
     }
@@ -5615,9 +6285,11 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
     {
         buildgl_activeTexture(texunit + GL_TEXTURE0);
         buildgl_bindSamplerObject(texunit, PTH_CLAMPED);
-        buildgl_bindTexture(GL_TEXTURE_RECTANGLE_ARB, material->mirrormap);
+        buildgl_bindTexture(GL_TEXTURE_2D, material->mirrormap);
 
-        glUniform1i(prprogram.uniform_mirrorMap, texunit);
+        if (!prprogram.textureUnitsAssigned)
+            glUniform1i(prprogram.uniform_mirrorMap, texunit);
+        glUniform2f(prprogram.uniform_mirrorMapInvSize, 1.f / prrts[0].xdim, 1.f / prrts[0].ydim);
 
         texunit++;
     }
@@ -5634,7 +6306,8 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
         buildgl_bindSamplerObject(texunit, PTH_HIGHTILE|PTH_CLAMPED);
         buildgl_bindTexture(GL_TEXTURE_2D, material->glowmap);
 
-        glUniform1i(prprogram.uniform_glowMap, texunit);
+        if (!prprogram.textureUnitsAssigned)
+            glUniform1i(prprogram.uniform_glowMap, texunit);
 
         texunit++;
     }
@@ -5685,15 +6358,26 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
             {
                 GLfloat matrix[16];
 
-                glMatrixMode(GL_TEXTURE);
-                glLoadMatrixf(shadowBias);
-                glMultMatrixf(prlights[lights[curlight]].proj);
-                glMultMatrixf(prlights[lights[curlight]].transform);
-                if (material->mdspritespace == GL_TRUE)
-                    glMultMatrixf(spritemodelview);
-                glGetFloatv(GL_TEXTURE_MATRIX, matrix);
-                glLoadIdentity();
-                glMatrixMode(GL_MODELVIEW);
+                if (polymer_cachelightprojection())
+                {
+                    const auto &cached = polymerLightProjection[lights[curlight]];
+                    if (material->mdspritespace == GL_TRUE)
+                        polymer_viewprojection(matrix, spritemodelview, cached);
+                    else
+                        Bmemcpy(matrix, cached, sizeof(matrix));
+                }
+                else
+                {
+                    glMatrixMode(GL_TEXTURE);
+                    glLoadMatrixf(shadowBias);
+                    glMultMatrixf(prlights[lights[curlight]].proj);
+                    glMultMatrixf(prlights[lights[curlight]].transform);
+                    if (material->mdspritespace == GL_TRUE)
+                        glMultMatrixf(spritemodelview);
+                    glGetFloatv(GL_TEXTURE_MATRIX, matrix);
+                    glLoadIdentity();
+                    glMatrixMode(GL_MODELVIEW);
+                }
 
                 glUniformMatrix4fv(prprogram.uniform_shadowProjMatrix, 1, GL_FALSE, matrix);
 
@@ -5704,7 +6388,10 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
                     buildgl_bindSamplerObject(texunit, PTH_DEPTH_SAMPLER);
                     buildgl_bindTexture(prrts[prlights[lights[curlight]].rtindex].target, prrts[prlights[lights[curlight]].rtindex].z);
 
-                    glUniform1i(prprogram.uniform_shadowMap, texunit);
+                    if (!prprogram.textureUnitsAssigned)
+                        glUniform1i(prprogram.uniform_shadowMap, texunit);
+                    const auto &shadow = prrts[prlights[lights[curlight]].rtindex];
+                    glUniform3f(prprogram.uniform_shadowMapSizeFilter, shadow.xdim, shadow.ydim, pr_shadowfiltering);
 
                     texunit++;
                 }
@@ -5716,7 +6403,8 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
                     buildgl_bindSamplerObject(texunit, PTH_CLAMPED);
                     buildgl_bindTexture(GL_TEXTURE_2D, prlights[lights[curlight]].lightmap);
 
-                    glUniform1i(prprogram.uniform_lightMap, texunit);
+                    if (!prprogram.textureUnitsAssigned)
+                        glUniform1i(prprogram.uniform_lightMap, texunit);
 
                     texunit++;
                 }
@@ -5751,6 +6439,7 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
 
     buildgl_activeTexture(GL_TEXTURE0);
 
+    prprogram.textureUnitsAssigned = true;
     return programbits;
 }
 
@@ -5781,7 +6470,8 @@ static void         polymer_unbindmaterial(int32_t programbits)
         glDisableVertexAttribArray(prprogram.attrib_N);
     }
 
-    buildgl_useShaderProgram(0);
+    if (!polymer_retainshader())
+        buildgl_useShaderProgram(0);
 }
 
 static _prprograminfo *polymer_compileprogram(int32_t programbits)
@@ -5905,6 +6595,7 @@ static _prprograminfo *polymer_compileprogram(int32_t programbits)
         prprogram.uniform_artMap      = glGetUniformLocation(program, "artMap");
         prprogram.uniform_basePalMap = glGetUniformLocation(program, "basePalMap");
         prprogram.uniform_lookupMap = glGetUniformLocation(program, "lookupMap");
+        prprogram.uniform_lookupMapInvSize = glGetUniformLocation(program, "lookupMapInvSize");
         prprogram.uniform_shadeOffset = glGetUniformLocation(program, "shadeOffset");
         prprogram.uniform_visibility  = glGetUniformLocation(program, "visibility");
     }
@@ -5925,13 +6616,21 @@ static _prprograminfo *polymer_compileprogram(int32_t programbits)
 
     if (programbits & (1 << PR_BIT_SPECULAR_MAP))      prprogram.uniform_specMap          = glGetUniformLocation(program, "specMap");
     if (programbits & (1 << PR_BIT_SPECULAR_MATERIAL)) prprogram.uniform_specMaterial     = glGetUniformLocation(program, "specMaterial");
-    if (programbits & (1 << PR_BIT_MIRROR_MAP))        prprogram.uniform_mirrorMap        = glGetUniformLocation(program, "mirrorMap");
+    if (programbits & (1 << PR_BIT_MIRROR_MAP))
+    {
+        prprogram.uniform_mirrorMap = glGetUniformLocation(program, "mirrorMap");
+        prprogram.uniform_mirrorMapInvSize = glGetUniformLocation(program, "mirrorMapInvSize");
+    }
 #ifdef PR_LINEAR_FOG
     if (programbits & (1 << PR_BIT_FOG))               prprogram.uniform_linearFog        = glGetUniformLocation(program, "linearFog");
 #endif
     if (programbits & (1 << PR_BIT_GLOW_MAP))          prprogram.uniform_glowMap          = glGetUniformLocation(program, "glowMap");
     if (programbits & (1 << PR_BIT_PROJECTION_MAP))    prprogram.uniform_shadowProjMatrix = glGetUniformLocation(program, "shadowProjMatrix");
-    if (programbits & (1 << PR_BIT_SHADOW_MAP))        prprogram.uniform_shadowMap        = glGetUniformLocation(program, "shadowMap");
+    if (programbits & (1 << PR_BIT_SHADOW_MAP))
+    {
+        prprogram.uniform_shadowMap = glGetUniformLocation(program, "shadowMap");
+        prprogram.uniform_shadowMapSizeFilter = glGetUniformLocation(program, "shadowMapSizeFilter");
+    }
     if (programbits & (1 << PR_BIT_LIGHT_MAP))         prprogram.uniform_lightMap         = glGetUniformLocation(program, "lightMap");
 
     if (programbits & (1 << PR_BIT_SPOT_LIGHT))
@@ -5950,6 +6649,7 @@ static void         polymer_removelight(int16_t lighti)
 {
     _prplanelist*   oldhead;
 
+    polymerRevisitedPlanes[lighti].clear();
     while (prlights[lighti].planelist)
     {
         polymer_deleteplanelight(prlights[lighti].planelist->plane, lighti);
@@ -6013,6 +6713,11 @@ static FORCE_INLINE void  polymer_resetplanelights(_prplane* plane)
     plane->lightcount = 0;
 }
 
+// A single-light rebuild starts with an empty reverse list. Track insertions for
+// that rebuild per plane, including planes whose forward light list was reset.
+static uint64_t polymerLightBuildStamp;
+static int16_t polymerLightBeingRebuilt = -1;
+
 static void         polymer_addplanelight(_prplane* plane, int16_t lighti)
 {
     _prplanelist*   oldhead;
@@ -6040,11 +6745,26 @@ static void         polymer_addplanelight(_prplane* plane, int16_t lighti)
     plane->lightcount++;
 
 out:
-    oldhead = prlights[lighti].planelist;
-    while (oldhead != NULL)
+    if (polymerLightBeingRebuilt == lighti)
     {
-        if (oldhead->plane == plane) return;
-        oldhead = oldhead->n;
+        if (plane->lightBuildStamp == polymerLightBuildStamp)
+            return;
+        plane->lightBuildStamp = polymerLightBuildStamp;
+    }
+    else
+    {
+        // A miss still needs the ordinary scan: the initial build may have
+        // linked this plane. A hit can skip it even after a forward-list reset.
+        if (metalBackendActive() && prlights[lighti].planecount >= 32 &&
+            !polymerRevisitedPlanes[lighti].insert(plane).second)
+            return;
+        oldhead = prlights[lighti].planelist;
+        while (oldhead != nullptr)
+        {
+            if (oldhead->plane == plane)
+                return;
+            oldhead = oldhead->n;
+        }
     }
 
     oldhead = prlights[lighti].planelist;
@@ -6179,6 +6899,13 @@ static void polymer_processspotlight(_prlight *const light)
     glGetFloatv(GL_MODELVIEW_MATRIX, light->transform);
     glPopMatrix();
 
+    if (polymer_cachelightprojection())
+    {
+        float biasedProjection[16];
+        polymer_viewprojection(biasedProjection, light->proj, shadowBias);
+        polymer_viewprojection(polymerLightProjection[light - prlights], light->transform, biasedProjection);
+    }
+
     polymer_extractfrustum(light->transform, light->proj, light->frustum);
 
     light->rtindex = -1;
@@ -6195,7 +6922,16 @@ static int polymer_culllight(int16_t lighti)
     int16_t bunchnum;
 #endif
 
+    auto &reached = polymerLightSectors[lighti];
+    Bmemset(reached, 0, sizeof(reached));
     if (!sectorsareconnected(globalcursectnum, light.sector)) return 1;
+
+    const int16_t previousRebuild = polymerLightBeingRebuilt;
+    if (previousRebuild < 0 && !light.planelist)
+    {
+        ++polymerLightBuildStamp;
+        polymerLightBeingRebuilt = lighti;
+    }
 
     Bmemset(drawingstate, 0, sizeof(drawingstate));
     bitmap_set(drawingstate, light.sector);
@@ -6206,6 +6942,7 @@ static int polymer_culllight(int16_t lighti)
         auto s   = prsectors[sectorqueue[front]];
         auto sec = (usectorptr_t)&sector[sectorqueue[front]];
 
+        bitmap_set(reached, sectorqueue[front]);
         polymer_pokesector(sectorqueue[front]);
 
 #ifdef YAX_ENABLE
@@ -6356,6 +7093,7 @@ static int polymer_culllight(int16_t lighti)
     }
     while (front != back);
 
+    polymerLightBeingRebuilt = previousRebuild;
     return 0;
 }
 
@@ -6383,6 +7121,11 @@ static void         polymer_prepareshadows(void)
             prlights[i].rtindex = j + 1;
             if (pr_verbosity >= 3) VLOG_F(LOG_PR, "Drawing shadow %i", i);
 
+            GLint previousFramebuffer = 0;
+#if defined(__APPLE__) && defined(RENDERTYPESDL)
+            if (videoUhdFramebuffer())
+                glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &previousFramebuffer);
+#endif
             glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, prrts[prlights[i].rtindex].fbo);
             glPushAttrib(GL_VIEWPORT_BIT);
             glViewport(0, 0, prrts[prlights[i].rtindex].xdim, prrts[prlights[i].rtindex].ydim);
@@ -6424,7 +7167,7 @@ static void         polymer_prepareshadows(void)
             glPopMatrix();
 
             glPopAttrib();
-            glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+            glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, previousFramebuffer);
 
             j++;
         }
@@ -6478,7 +7221,7 @@ static void         polymer_initrendertargets(int32_t count)
     while (i < count)
     {
         if (!i) {
-            prrts[i].target = GL_TEXTURE_RECTANGLE_ARB;
+            prrts[i].target = GL_TEXTURE_2D;
             prrts[i].xdim = xdim;
             prrts[i].ydim = ydim;
 
@@ -6515,15 +7258,18 @@ static void         polymer_initrendertargets(int32_t count)
 
         glTexImage2D(prrts[i].target, 0, GL_DEPTH_COMPONENT, prrts[i].xdim, prrts[i].ydim, 0, GL_DEPTH_COMPONENT, GL_SHORT, NULL);
         glTexParameteri(prrts[i].target, GL_TEXTURE_BASE_LEVEL, 0);
-        glTexParameteri(prrts[i].target, GL_TEXTURE_MIN_FILTER, pr_shadowfiltering ? GL_LINEAR : GL_NEAREST);
-        glTexParameteri(prrts[i].target, GL_TEXTURE_MAG_FILTER, pr_shadowfiltering ? GL_LINEAR : GL_NEAREST);
+        glTexParameteri(prrts[i].target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(prrts[i].target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexParameteri(prrts[i].target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(prrts[i].target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexParameteri(prrts[i].target, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
-        glTexParameteri(prrts[i].target, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
-        glTexParameteri(prrts[i].target, GL_DEPTH_TEXTURE_MODE, GL_ALPHA);
+        glTexParameteri(prrts[i].target, GL_TEXTURE_COMPARE_MODE, GL_NONE);
 
         glGenFramebuffersEXT(1, &prrts[i].fbo);
+        GLint previousFramebuffer = 0;
+#if defined(__APPLE__) && defined(RENDERTYPESDL)
+        if (videoUhdFramebuffer())
+            glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &previousFramebuffer);
+#endif
         glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, prrts[i].fbo);
 
         if (prrts[i].color)
@@ -6541,7 +7287,7 @@ static void         polymer_initrendertargets(int32_t count)
         }
 
         buildgl_bindTexture(prrts[i].target, 0);
-        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, previousFramebuffer);
 
         i++;
     }

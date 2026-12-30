@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24.
+
 // Here lies the slow as shit renderer!
 
 #ifndef polymer_h_
@@ -89,6 +91,7 @@ typedef enum {
 }                   prbittype;
 
 typedef struct      s_prmaterial {
+    bool            depthOnly;
     // PR_BIT_ANIM_INTERPOLATION
     GLfloat         frameprogress;
     GLfloat*        nextframedata;
@@ -127,6 +130,9 @@ typedef struct      s_prmaterial {
 typedef struct      s_prrograminfo {
     GLuint          handle;
     GLint           uniform_colorCorrection;
+    bool            textureUnitsAssigned;
+    bool            colorCorrectionAssigned;
+    vec4f_t         cachedColorCorrection;
     // PR_BIT_ANIM_INTERPOLATION
     GLint           attrib_nextFrameData;
     GLint           attrib_nextFrameNormal;
@@ -142,6 +148,7 @@ typedef struct      s_prrograminfo {
     GLuint          uniform_artMap;
     GLuint          uniform_basePalMap;
     GLuint          uniform_lookupMap;
+    GLint           uniform_lookupMapInvSize;
     GLuint          uniform_shadeOffset;
     GLuint          uniform_visibility;
     // PR_BIT_DIFFUSE_MAP
@@ -158,6 +165,7 @@ typedef struct      s_prrograminfo {
     GLint           uniform_specMaterial;
     // PR_BIT_MIRROR_MAP
     GLint           uniform_mirrorMap;
+    GLint           uniform_mirrorMapInvSize;
 #ifdef PR_LINEAR_FOG
     // PR_BIT_FOG
     GLint           uniform_linearFog;
@@ -168,6 +176,7 @@ typedef struct      s_prrograminfo {
     GLint           uniform_shadowProjMatrix;
     // PR_BIT_SHADOW_MAP
     GLint           uniform_shadowMap;
+    GLint           uniform_shadowMapSizeFilter;
     // PR_BIT_LIGHT_MAP
     GLint           uniform_lightMap;
     // PR_BIT_SPOT_LIGHT
@@ -237,6 +246,7 @@ typedef struct      s_prplane {
     // geometry
     _prvert*        buffer;
     int32_t         vertcount;
+    int32_t         extraVertexCount; // Tessellated intersections appended after the contour.
     GLuint          vbo;
     uint32_t        mapvbo_vertoffset;
     _prbucket*      bucket;
@@ -251,6 +261,7 @@ typedef struct      s_prplane {
     // lights
     int16_t         lights[PR_MAXPLANELIGHTS];
     uint16_t        lightcount;
+    uint64_t        lightBuildStamp;
 }                   _prplane;
 
 typedef struct      s_prsector {
@@ -293,7 +304,6 @@ typedef struct      s_prwall {
     // stuff
     GLfloat*        bigportal;
     //GLfloat*        cap;
-    GLuint          stuffvbo;
 
     // build wall data
     uint16_t        cstat;
@@ -348,15 +358,26 @@ extern void G_Polymer_UnInit(void);
 int32_t polymer_init(void);
 void    polymer_uninit(void);
 void    polymer_setaspect(int32_t);
-void    polymer_glinit(void);
+void    polymer_glinit(bool clearColor);
+struct PolymerSkyState
+{
+    int16_t tile;
+    uint8_t palette;
+    int8_t shade;
+    uint8_t xpanning, ypanning;
+};
+PolymerSkyState polymer_sky_state();
+void polymer_restore_sky(PolymerSkyState state);
 void    polymer_resetlights(void);
 void    polymer_loadboard(void);
 int32_t polymer_printtext256(int32_t xpos, int32_t ypos, int16_t col, int16_t backcol, const char *name, char fontsize);
 void    polymer_fillpolygon(int32_t npoints);
 void    polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t daang, int32_t dahoriz, int16_t dacursectnum);
+void polymer_beginMaskPass();
+void polymer_endMaskPass();
 void    polymer_drawmasks(void);
 void    polymer_editorpick(void);
-void    polymer_inb4rotatesprite(int16_t tilenum, char pal, int8_t shade, int32_t method);
+void    polymer_inb4rotatesprite(int16_t tilenum, char pal, int8_t shade, int32_t method, bool sky = false);
 void    polymer_postrotatesprite(void);
 void    polymer_drawmaskwall(int32_t damaskwallcnt);
 void    polymer_drawsprite(int32_t snum);
@@ -419,7 +440,7 @@ static inline int32_t polymer_planeinfrustum(_prplane const &plane, const float*
 static inline void  polymer_scansprites(int16_t sectnum, tspriteptr_t tsprite, int32_t* spritesortcnt);
 static void         polymer_updatesprite(int32_t snum);
 // SKIES
-static void         polymer_getsky(int16_t picnum, uint8_t pal, int8_t shade);
+static void         polymer_getsky(PolymerSkyState sky);
 static void         polymer_drawsky(int16_t tilenum, char palnum, int8_t shade);
 static void         polymer_initartsky(void);
 static void         polymer_drawartsky(int16_t tilenum, char palnum, int8_t shade);
@@ -449,7 +470,6 @@ static void         polymer_prepareshadows(void);
 // RENDER TARGETS
 static void         polymer_initrendertargets(int32_t count);
 
-#define INDICE(n) ((p->indices) ? (p->indices[(i+n)%(p->indicescount-1)]) : (((i+n)%(p->vertcount-1))))
 
 #define SWITCH_CULL_DIRECTION { culledface = (culledface == GL_FRONT) ? GL_BACK : GL_FRONT; glCullFace(culledface); }
 

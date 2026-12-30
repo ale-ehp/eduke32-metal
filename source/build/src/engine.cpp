@@ -9484,6 +9484,9 @@ int32_t renderDrawRoomsQ16(int32_t daposx, int32_t daposy, int32_t daposz,
     int32_t i, j, /*cz, fz,*/ closest;
     int16_t *shortptr1, *shortptr2;
 
+#if defined USE_OPENGL && defined POLYMER
+    const bool clearPolymerColor = beforedrawrooms || offscreenrendering || editstatus;
+#endif
 #if defined USE_OPENGL && defined EDUKE32_METAL_BACKEND
     // ANGLE retains the previous frame at uncovered subpixel seams. Clear
     // just the first room pass, preserving any backdrop for subsequent views.
@@ -9627,7 +9630,7 @@ int32_t renderDrawRoomsQ16(int32_t daposx, int32_t daposy, int32_t daposz,
             }
         }
 #  endif
-        polymer_glinit();
+        polymer_glinit(clearPolymerColor);
         polymer_drawrooms(daposx, daposy, daposz, daang, dahoriz, dacursectnum);
         buildgl_setDisabled(GL_CULL_FACE);
         polymost2d = 0;
@@ -10369,6 +10372,11 @@ killsprite:
         PolymostDrawMasks(numSprites);
 
     DrawDebugSpriteMarkers();
+#ifdef POLYMER
+    const bool polymerMasks = videoGetRenderMode() == REND_POLYMER;
+    if (polymerMasks)
+        polymer_beginMaskPass();
+#endif
 
     vec2f_t pos;
 
@@ -10507,8 +10515,11 @@ killsprite:
 #endif
 
 #ifdef POLYMER
-    if (videoGetRenderMode() == REND_POLYMER)
+    if (polymerMasks)
+    {
         polymer_drawmasks();
+        polymer_endMaskPass();
+    }
 #endif
 #ifdef DEBUG_MASK_DRAWING
     if (g_maskDrawMode && videoGetRenderMode() == REND_CLASSIC)

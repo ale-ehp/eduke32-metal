@@ -9,6 +9,7 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = [ROOT / name for name in ("README.md", "LICENSE.md", "CONTRIBUTING.md")]
 DOCS.extend(sorted((ROOT / "docs").glob("*.md")))
+DOCS.extend([ROOT / "package/App Archive Notices.md", ROOT / ".github/PULL_REQUEST_TEMPLATE.md"])
 
 
 def check(condition, message):
@@ -30,6 +31,7 @@ def check_links():
                 continue
             target = (doc.parent / unquote(url.path)).resolve() if url.path else doc
             check(target.exists() and ROOT in target.parents, f"{doc.name} has a broken link to {link}")
+            check(target.name in {p.name for p in target.parent.iterdir()}, f"{doc.name} link case mismatch: {link}")
             if url.fragment and target.suffix == ".md":
                 check(unquote(url.fragment) in headings(target.read_text()), f"{doc.name} has a broken anchor {link}")
             count += 1

@@ -27,7 +27,12 @@ if [ "$standalone" = 1 ]; then
     cp "$root"/docs/third-party/*.txt "$licenses/"
     cp "$root/docs/BUILD-ATTRIBUTION.txt" "$root/source/duke3d/gpl-2.0.txt" "$licenses/"
     cp "$root/source/build/buildlic.txt" "$licenses/BUILDLIC.TXT"
-    cp "$root/package/App Archive Notices.md" "$licenses/README.md"
+    # The source links resolve on GitHub. All twelve notices sit together in the ZIP.
+    sed -e 's@](\.\./docs/third-party/@](@g' \
+        -e 's@](\.\./docs/BUILD-ATTRIBUTION\.txt)@](BUILD-ATTRIBUTION.txt)@g' \
+        -e 's@](\.\./source/duke3d/gpl-2\.0\.txt)@](gpl-2.0.txt)@g' \
+        -e 's@](\.\./source/build/buildlic\.txt)@](BUILDLIC.TXT)@g' \
+        "$root/package/App Archive Notices.md" > "$licenses/README.md"
 fi
 /usr/bin/ditto -c -k --sequesterRsrc "$stage" "$work/complete.zip"
 # Publish only the complete archive and fail if the destination already exists.

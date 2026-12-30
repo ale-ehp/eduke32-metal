@@ -71,7 +71,13 @@ def verify(root, runtime):
     require(guide == (ROOT / "package" / GUIDE).read_bytes() and version.encode() in guide,
             "Missing or out-of-date offline guide")
     notices = root / "Licenses"
-    require(version in (notices / "README.md").read_text(), "Out-of-date archive notices")
+    notice_index = (notices / "README.md").read_text()
+    require(version in notice_index, "Out-of-date archive notices")
+    # Compare names literally even when the Mac uses a case-insensitive volume.
+    linked = {link for link in re.findall(r"\]\(([^)]+)\)", notice_index) if "://" not in link}
+    staged = {path.name for path in notices.iterdir() if path.is_file() and path.name != "README.md"
+              and not path.name.startswith(".")}
+    require(linked == staged, f"Archive notice links and files differ: {sorted(linked ^ staged)}")
     for src in (ROOT / "docs/third-party").glob("*.txt"):
         require((notices / src.name).read_bytes() == src.read_bytes(), f"Incorrect notice {src.name}")
     for name in NOTICES:

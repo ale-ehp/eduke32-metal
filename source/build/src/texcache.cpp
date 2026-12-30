@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-24.
+
 #ifdef USE_OPENGL
 
 #include "baselayer.h"
@@ -7,6 +9,7 @@
 #include "hightile.h"
 #include "polymost.h"
 #include "texcache.h"
+#include "metal_backend.h"
 #include "dxtfilter.h"
 #include "scriptfile.h"
 #include "xxhash_config.h"
@@ -135,8 +138,9 @@ pthtyp *texcache_fetch(int32_t dapicnum, int32_t dapalnum, int32_t dashade, int3
 {
     const int32_t j = dapicnum & (GLTEXCACHEADSIZ - 1);
     int indexed = 0;
-    hicreplctyp *si = usehightile ? hicfindsubst(dapicnum, dapalnum, hictinting[dapalnum].f & HICTINT_ALWAYSUSEART) : NULL;
-    if (usehightile && (dameth & DAMETH_INDEXED) && !(hictinting[dapalnum].f & HICTINT_ALWAYSUSEART))
+    const bool useReplacement = polymost_usesReplacementTextures();
+    hicreplctyp *si = useReplacement ? hicfindsubst(dapicnum, dapalnum, hictinting[dapalnum].f & HICTINT_ALWAYSUSEART) : NULL;
+    if (useReplacement && (dameth & DAMETH_INDEXED) && !(hictinting[dapalnum].f & HICTINT_ALWAYSUSEART))
     {
         hicreplctyp *pal0 = hicfindsubst(dapicnum, 0, 0);
         if (pal0 && pal0->flags & HICR_INDEXED)
@@ -146,7 +150,7 @@ pthtyp *texcache_fetch(int32_t dapicnum, int32_t dapalnum, int32_t dashade, int3
         }
     }
 
-    if (drawingskybox && usehightile)
+    if (drawingskybox && useReplacement)
         if ((si = hicfindskybox(dapicnum, dapalnum)) == NULL)
             return NULL;
 
@@ -582,7 +586,10 @@ void texcache_prewritetex(texcacheheader *head)
 
 void texcache_writetex_fromdriver(char const * const cacheid, texcacheheader *head)
 {
-    if (!texcache_enabled()) return;
+    // GL4ES advertises compression but cannot reliably read compressed mip
+    // levels back from ANGLE. Skip this optional write before appending a
+    // partial entry. Existing reads and the separate voxel cache still work.
+    if (metalBackendActive() || !texcache_enabled()) return;
 
     GLint gi = GL_FALSE;
     glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_COMPRESSED, &gi);

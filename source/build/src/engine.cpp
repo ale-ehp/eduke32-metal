@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-25. Adapted separately for r10673 on 2026-12-29.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24, 2026-12-25.
 
 // "Build Engine & Tools" Copyright (c) 1993-1997 Ken Silverman
 // Ken Silverman's official web site: "http://www.advsys.net/ken"
@@ -18,6 +18,11 @@
 #include "common.h"
 #include "communityapi.h"
 #include "compat.h"
+#include "metal_backend.h"
+#ifdef EDUKE32_METAL_BACKEND
+#include "polymost_metal.h"
+#endif
+
 #include "crc32.h"
 #include "editor.h"
 #include "engine_priv.h"
@@ -9479,6 +9484,26 @@ int32_t renderDrawRoomsQ16(int32_t daposx, int32_t daposy, int32_t daposz,
     int32_t i, j, /*cz, fz,*/ closest;
     int16_t *shortptr1, *shortptr2;
 
+#if defined USE_OPENGL && defined EDUKE32_METAL_BACKEND
+    // ANGLE retains the previous frame at uncovered subpixel seams. Clear
+    // just the first room pass, preserving any backdrop for subsequent views.
+    if (beforedrawrooms && !offscreenrendering && !editstatus && videoGetRenderMode() == REND_POLYMOST &&
+        metalBackendActive() && !polymostMetalEnabled())
+    {
+        // Shadow Warrior draws its status-bar surround before the rooms.
+        // glClear ignores the viewport, so clip it to the 3D view.
+        const bool inset = xdimen != xdim || ydimen != ydim;
+        if (inset)
+        {
+            buildgl_setEnabled(GL_SCISSOR_TEST);
+            glScissor(windowxy1.x, ydim - windowxy2.y - 1, xdimen, ydimen);
+        }
+        glClearColor(0.f, 0.f, 0.f, 1.f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        if (inset)
+            buildgl_setDisabled(GL_SCISSOR_TEST);
+    }
+#endif
     beforedrawrooms = 0;
 
     set_globalpos(daposx, daposy, daposz);
@@ -9952,6 +9977,15 @@ static inline int comparetsprites(int const k, int const l)
     return 0;
 }
 
+#ifdef USE_OPENGL
+static uint8_t wallSpriteLayers[MAXSPRITESONSCREEN];
+
+int renderWallSpriteLayer(int index)
+{
+    return (unsigned) index < MAXSPRITESONSCREEN ? wallSpriteLayers[index] : 0;
+}
+#endif
+
 static void sortsprites(int const start, int const end)
 {
     if (start >= end)
@@ -10020,6 +10054,29 @@ static void sortsprites(int const start, int const end)
                         spritesxyz[k] = spritesxyz[l];
                         spritesxyz[l] = tv3;
                     }
+#ifdef USE_OPENGL
+            // Render coincident wall decorations in the same back-to-front order as Classic.
+            if (videoGetRenderMode() != REND_CLASSIC)
+            {
+                for (int k = i; k + 1 < j; ++k)
+                {
+                    const auto *const ornament = tspriteptr[k];
+                    if ((ornament->cstat & CSTAT_SPRITE_ALIGNMENT) != CSTAT_SPRITE_ALIGNMENT_WALL)
+                        continue;
+
+                    int layer = 0;
+                    for (int l = k + 1; l < j; ++l)
+                    {
+                        const auto *const behind = tspriteptr[l];
+                        layer += (behind->cstat & CSTAT_SPRITE_ALIGNMENT) == CSTAT_SPRITE_ALIGNMENT_WALL &&
+                                 behind->sectnum == ornament->sectnum && behind->ang == ornament->ang &&
+                                 behind->x == ornament->x && behind->y == ornament->y;
+                    }
+                    // Limit the depth separation to a few map units even for large stacks.
+                    wallSpriteLayers[k] = min(layer, 8);
+                }
+            }
+#endif
         }
 
         i = j;
@@ -10299,6 +10356,10 @@ killsprite:
         spritesxyz[i].y = yp;
     }
 
+#ifdef USE_OPENGL
+    if (videoGetRenderMode() != REND_CLASSIC)
+        Bmemset(wallSpriteLayers, 0, numSprites * sizeof(wallSpriteLayers[0]));
+#endif
     sortsprites(0, spritesortcnt);
     sortsprites(spritesortcnt, numSprites);
 
@@ -11993,6 +12054,10 @@ static void videoFreeVoxelVBOs(void)
 }
 #endif
 
+#ifdef POLYMER
+static void PolymerProcessModels(void);
+#endif
+
 //
 // setgamemode
 //
@@ -12029,6 +12094,35 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
 #ifdef USE_OPENGL
     if (dabpp > 8) rendmode = glrendmode;    // GL renderer
     else rendmode = REND_CLASSIC;
+#endif
+
+#if defined(__APPLE__) && defined(RENDERTYPESDL) && defined(USE_OPENGL) && defined(POLYMER)
+    // Metal exposes the same format choice in windowed and fullscreen modes.
+    if (!videoConfigureUhdTarget(dabpp > 8 && (metalBackendActive() || (davidoption && rendmode == REND_POLYMER))))
+        return -1;
+    if (videoUhdFramebuffer())
+    {
+        daupscaledxdim = videoUhdWidth;
+        daupscaledydim = videoUhdHeight;
+    }
+#endif
+
+#ifdef EDUKE32_METAL_BACKEND
+    if (g_metalProfile && !g_metalUhd && davidoption)
+    {
+        int width = 0, height = 0;
+        metalDrawableSize(&width, &height);
+        if (width > 0 && height > 0)
+        {
+            daupscaledxdim = width;
+            daupscaledydim = height;
+        }
+    }
+    if (g_metalUhd && (polymostMetalEnabled() || (metalBackendActive() && dabpp == 8)))
+    {
+        daupscaledxdim = videoUhdWidth;
+        daupscaledydim = videoUhdHeight;
+    }
 #endif
 
     upscalefactor = max(1, min(tabledivide32(yres, 200), daupscalefactor));
@@ -12074,8 +12168,15 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
 # ifdef POLYMER
     if (videoGetRenderMode() == REND_POLYMER)
     {
+        // A saved Metal profile can select Polymer after the DEF files loaded.
+        // Prepare deferred MD3 geometry just as on a live renderer switch.
+        PolymerProcessModels();
         if (!polymer_init())
+        {
+            if (metalBackendActive())
+                return -1;
             rendmode = REND_POLYMOST;
+        }
     }
 #endif
 #endif
@@ -13765,6 +13866,14 @@ int32_t setaspect_new_use_dimen = 0;
 
 void videoSetCorrectedAspect()
 {
+#ifdef EDUKE32_METAL_BACKEND
+    if (g_metalProfile && videoGetRenderMode() != REND_POLYMER)
+    {
+        // Match the corrected Build vertical field of view with square pixels.
+        renderSetAspect(divscale16(xdim * 3, ydim * 4), (65536 * 5) / 4);
+        return;
+    }
+#endif
     if (r_usenewaspect && newaspect_enable && videoGetRenderMode() != REND_POLYMER)
     {
         // In DOS the game world is displayed with an aspect of 1.28 instead 1.333,
@@ -14983,7 +15092,7 @@ static void PolymerProcessModels(void)
     // potentially deferred MD3 postprocessing
     for (bssize_t i=0; i<nextmodelid; i++)
     {
-        if (models[i]->mdnum==3 && ((md3model_t *)models[i])->head.surfs[0].geometry == NULL)
+        if (models[i] && models[i]->mdnum==3 && ((md3model_t *)models[i])->head.surfs[0].geometry == NULL)
         {
             static int32_t warned=0;
 

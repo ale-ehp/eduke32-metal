@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-06.
+
 // "Build Engine & Tools" Copyright (c) 1993-1997 Ken Silverman
 // Ken Silverman's official web site: "http://www.advsys.net/ken"
 // See the included license file "BUILDLIC.TXT" for license info.
@@ -46,6 +48,7 @@ extern palette_t curpalette[256], curpalettefaded[256], palfadergb;
 extern char palfadedelta;
 #ifdef USE_OPENGL
 extern void fullscreen_tint_gl(uint8_t r, uint8_t g, uint8_t b, uint8_t f);
+extern void fullscreen_tint_compat(uint8_t r, uint8_t g, uint8_t b, uint8_t f);
 #endif
 extern void videoFadeToBlack(int32_t moreopaquep);
 void paletteMakeLookupTable(int32_t palnum, const char *remapbuf, uint8_t r, uint8_t g, uint8_t b, char noFloorPal);

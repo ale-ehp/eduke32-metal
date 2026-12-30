@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-10, 2026-12-18, 2026-12-24.
+
 #ifndef polymost_h_
 # define polymost_h_
 
@@ -6,6 +8,9 @@
 #include "baselayer.h"  // glinfo
 #include "glad/glad.h"
 #include "hightile.h"
+#ifdef EDUKE32_METAL_BACKEND
+#include "metal_backend.h"
+#endif
 
 extern int32_t rendmode;
 extern float gtang;
@@ -38,6 +43,7 @@ void polymost_dorotatesprite(int32_t sx, int32_t sy, int32_t z, int16_t a, int16
 void polymost_fillpolygon(int32_t npoints);
 void polymost_initosdfuncs(void);
 void polymost_drawrooms(void);
+bool polymost_usesReplacementTextures();
 void polymost_prepareMirror(int32_t dax, int32_t day, int32_t daz, fix16_t daang, fix16_t dahoriz, int16_t mirrorWall);
 void polymost_completeMirror();
 void polymost_startBufferedDrawing(int nn);
@@ -141,6 +147,16 @@ static FORCE_INLINE int32_t eligible_for_tileshades(int32_t const picnum, int32_
 
 static FORCE_INLINE int polymost_useindexedtextures(void)
 {
+#ifdef EDUKE32_METAL_BACKEND
+    // Indexed ART surfaces can render black through GL4ES/ANGLE. Keep the
+    // indexed path for the native MSL renderer and desktop OpenGL.
+    if (g_metalBackend == MetalBackendMode::Full)
+        return false;
+    // Native Metal always samples the ART indices. It filters the resolved
+    // palette colours itself, so it still needs the shade and visibility data.
+    if (g_metalBackend == MetalBackendMode::Direct && !offscreenrendering)
+        return videoGetRenderMode() == REND_POLYMOST;
+#endif
     return videoGetRenderMode() == REND_POLYMOST && r_useindexedcolortextures && gltexfiltermode == 0;
 }
 
@@ -359,6 +375,14 @@ extern int32_t polymost_lintersect(int32_t x1, int32_t y1, int32_t x2, int32_t y
 
 static FORCE_INLINE bool polymost_testintersection(vec3_t const &pos, vec2_t const &v, int16_t wallnum)
 {
+    const int64_t dx = int64_t(POINT2(wallnum).x) - wall[wallnum].x;
+    const int64_t dy = int64_t(POINT2(wallnum).y) - wall[wallnum].y;
+    const int64_t x = int64_t(pos.x) - wall[wallnum].x;
+    const int64_t y = int64_t(pos.y) - wall[wallnum].y;
+    const int64_t along = x * dx + y * dy;
+    if (x * dy == y * dx && along >= 0 && along <= dx * dx + dy * dy)
+        return true;
+
     return ((pos.x - v.x) + (pos.x + v.x)) == (wall[wallnum].x + POINT2(wallnum).x)
         || ((pos.y - v.y) + (pos.y + v.y)) == (wall[wallnum].y + POINT2(wallnum).y)
         || polymost_lintersect(pos.x - v.x, pos.y - v.y, pos.x + v.x, pos.y + v.y, wall[wallnum].x, wall[wallnum].y, POINT2(wallnum).x, POINT2(wallnum).y);

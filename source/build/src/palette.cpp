@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-06.
+
 // "Build Engine & Tools" Copyright (c) 1993-1997 Ken Silverman
 // Ken Silverman's official web site: "http://www.advsys.net/ken"
 // See the included license file "BUILDLIC.TXT" for license info.
@@ -13,6 +15,9 @@
 #include "colmatch.h"
 #include "cache1d.h"
 #include "palette.h"
+#ifdef EDUKE32_METAL_BACKEND
+# include "polymost_metal.h"
+#endif
 #include "a.h"
 #include "xxhash_config.h"
 
@@ -47,6 +52,20 @@ static void paletteSetFade(uint8_t offset);
 
 #ifdef USE_OPENGL
 void fullscreen_tint_gl(uint8_t r, uint8_t g, uint8_t b, uint8_t f)
+{
+#ifdef EDUKE32_METAL_BACKEND
+    if (polymostMetalEnabled())
+    {
+        polymostMetalBeginRoom(xdim, ydim);
+        const PolymostMetalRect fade{0, 0, float(xdim), float(ydim), r / 255.f, g / 255.f, b / 255.f, f / 255.f};
+        polymostMetalSubmitRects(&fade, 1, PolymostMetalPass::Fade);
+        return;
+    }
+#endif
+    fullscreen_tint_compat(r, g, b, f);
+}
+
+void fullscreen_tint_compat(uint8_t r, uint8_t g, uint8_t b, uint8_t f)
 {
     glMatrixMode(GL_PROJECTION);
     glPushMatrix();
@@ -510,14 +529,11 @@ void handle_blend(uint8_t enable, uint8_t blend, uint8_t def)
         GL_ONE_MINUS_DST_COLOR,
     };
 
-    if (!enable)
-    {
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        return;
-    }
-
-    glblenddef_t const * const glbdef = glblend[blend].def + def;
-    glBlendFunc(blendFuncTokens[glbdef->src], blendFuncTokens[glbdef->dst]);
+    const auto &definition = enable ? glblend[blend].def[def] : defaultglblend.def[0];
+    glBlendFunc(blendFuncTokens[definition.src], blendFuncTokens[definition.dst]);
+#ifdef EDUKE32_METAL_BACKEND
+    polymostMetalSetBlendFactors(definition.src, definition.dst);
+#endif
 }
 #endif
 

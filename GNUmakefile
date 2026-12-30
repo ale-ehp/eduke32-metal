@@ -1,3 +1,5 @@
+# Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-30.
+
 #
 # EDuke32 Makefile for GNU Make
 #
@@ -330,6 +332,12 @@ endif
 
 ifeq ($(PLATFORM),DARWIN)
     engine_objs += osxbits.mm
+    ifeq ($(METAL_BACKEND),1)
+        engine_objs += metal_backend.mm polymost_metal.mm
+        COMPILERFLAGS += -DEDUKE32_METAL_BACKEND
+        LIBS += -Wl,-framework,Metal -Wl,-framework,QuartzCore -Wl,-framework,Foundation
+        $(engine_obj)/metal_backend.$o $(engine_obj)/polymost_metal.$o: engine_cflags += -fobjc-arc
+    endif
     engine_tools_objs += osxbits.mm
     ifeq ($(STARTUP_WINDOW),1)
         engine_editor_objs += startosx.editor.mm

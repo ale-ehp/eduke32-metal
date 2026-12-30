@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-10, 2026-12-17, 2026-12-18, 2026-12-24, 2026-12-29, 2026-12-30.
+
 /**************************************************************************************************
 "POLYMOST" code originally written by Ken Silverman
 Ken Silverman's official web site: http://www.advsys.net/ken
@@ -5,6 +7,7 @@ Ken Silverman's official web site: http://www.advsys.net/ken
 "POLYMOST2" changes Copyright (c) 2018, Alex Dawson
 **************************************************************************************************/
 
+// This file has been modified from Ken Silverman's original release
 
 #ifdef USE_OPENGL
 
@@ -15,6 +18,11 @@ Ken Silverman's official web site: http://www.advsys.net/ken
 #include "kplib.h"
 #include "mdsprite.h"
 #include "polymost.h"
+#include "metal_backend.h"
+#ifdef EDUKE32_METAL_BACKEND
+#include "polymost_metal.h"
+#endif
+
 #include "microprofile.h"
 #include "tilepacker.h"
 #include "colmatch.h"
@@ -110,6 +118,10 @@ static int32_t drawpoly_srepeat = 0, drawpoly_trepeat = 0;
 // these cvars are never used directly in rendering -- only when glinit() is called/renderer reset
 // We do this because we don't want to accidentally overshoot our existing buffer's bounds
 static bool persistentStreamBuffer = !!r_persistentStreamBuffer;
+#if defined(__APPLE__) && defined(__aarch64__)
+enum class AppleStreamUpload { Default, Replace, Client };
+static AppleStreamUpload appleStreamUpload = AppleStreamUpload::Default;
+#endif
 static int32_t drawpolyVertsBufferLength = r_drawpolyVertsBufferLength;
 GLuint drawpolyVertsID = 0;
 static GLint drawpolyVertsOffset = 0;
@@ -151,7 +163,9 @@ int32_t glrendmode = REND_POLYMOST;
 static float fogresult, fogresult2;
 coltypef fogcol, fogtable[MAXPALOOKUPS];
 
+#ifdef POLYMOST2
 static GLuint quadVertsID = 0;
+#endif
 #ifdef POLYMOST2
 static GLuint polymost2BasicShaderProgramID = 0;
 static GLint texSamplerLoc = -1;
@@ -559,21 +573,32 @@ static void Polymost_DetermineTextureFormatSupport(void);
 // reset vertex pointers to polymost default
 void polymost_resetVertexPointers()
 {
-    buildgl_bindBuffer(GL_ARRAY_BUFFER, drawpolyVertsID);
+    GLuint buffer = drawpolyVertsID;
+    const float *vertices = nullptr;
+    const void *textureCoordinates = reinterpret_cast<const void *>(3 * sizeof(float));
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (appleStreamUpload == AppleStreamUpload::Client)
+    {
+        buffer = 0;
+        vertices = drawpolyVerts;
+        textureCoordinates = drawpolyVerts + 3;
+    }
+#endif
+    buildgl_bindBuffer(GL_ARRAY_BUFFER, buffer);
 
-    glVertexPointer(3, GL_FLOAT, 5 * sizeof(float), 0);
-    glTexCoordPointer(2, GL_FLOAT, 5 * sizeof(float), (GLvoid*)(3 * sizeof(float)));
+    glVertexPointer(3, GL_FLOAT, 5 * sizeof(float), vertices);
+    glTexCoordPointer(2, GL_FLOAT, 5 * sizeof(float), textureCoordinates);
 
 #ifdef USE_GLEXT
     if (r_detailmapping)
     {
         glClientActiveTexture(GL_TEXTURE3);
-        glTexCoordPointer(2, GL_FLOAT, 5 * sizeof(float), (GLvoid*)(3 * sizeof(float)));
+        glTexCoordPointer(2, GL_FLOAT, 5 * sizeof(float), textureCoordinates);
     }
     if (r_glowmapping)
     {
         glClientActiveTexture(GL_TEXTURE4);
-        glTexCoordPointer(2, GL_FLOAT, 5 * sizeof(float), (GLvoid*)(3 * sizeof(float)));
+        glTexCoordPointer(2, GL_FLOAT, 5 * sizeof(float), textureCoordinates);
     }
     glClientActiveTexture(GL_TEXTURE0);
 #endif
@@ -901,6 +926,18 @@ void polymost_initdrawpoly(void)
     drawpolyVertsBufferLength = r_drawpolyVertsBufferLength;
     persistentStreamBuffer = !!r_persistentStreamBuffer;
 
+#if defined(__APPLE__) && defined(__aarch64__)
+    appleStreamUpload = AppleStreamUpload::Default;
+#ifdef EDUKE32_METAL_BACKEND
+    // GL4ES may defer the draw while Polymost is already reusing its CPU vertices.
+    // Upload each draw on ANGLE. Native Metal reads the CPU vertices synchronously.
+    if (!persistentStreamBuffer && metalBackendActive() &&
+        glinfo.version && !Bstrncmp(glinfo.version, "2.1", 3))
+        appleStreamUpload = g_metalBackend == MetalBackendMode::Full ?
+            AppleStreamUpload::Replace : AppleStreamUpload::Client;
+#endif
+#endif
+
     drawpolyVertsOffset = 0;
     drawpolyVertsSubBufferIndex = 0;
 
@@ -915,6 +952,15 @@ void polymost_initdrawpoly(void)
             glDeleteSync(drawpolyVertsSync[i]);
 
     Bmemset(drawpolyVertsSync, 0, sizeof(drawpolyVertsSync));
+
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (metalBackendActive() && appleStreamUpload == AppleStreamUpload::Client)
+    {
+        drawpolyVerts = defaultDrawpolyVertsArray;
+        buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
+        return;
+    }
+#endif
 
     buildgl_bindBuffer(GL_ARRAY_BUFFER, drawpolyVertsID);
 
@@ -941,7 +987,7 @@ void polymost_glinit()
 
     glHint(GL_FOG_HINT, GL_NICEST);
     glFogi(GL_FOG_MODE, (r_usenewshading < 2) ? GL_EXP2 : GL_LINEAR);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    handle_blend(0, 0, 0);
 
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -1002,9 +1048,11 @@ void polymost_glinit()
     buildgl_bindTexture(GL_TEXTURE_2D, tilesheetTexIDs[blankTile.tilesheetID]);
     uploadtextureindexed(false, {(int32_t) blankTile.rect.u, (int32_t) blankTile.rect.v}, {2, 2}, (intptr_t) blankTex);
 
+#ifdef POLYMOST2
     if (!glIsBuffer(quadVertsID))
         glGenBuffers(1, &quadVertsID);
     buildgl_bindBuffer(GL_ARRAY_BUFFER, quadVertsID);
+
     const float quadVerts[] =
         {
             -0.5f, 1.0f, 0.0f, 0.0f, 1.0f, //top-left
@@ -1021,7 +1069,6 @@ void polymost_glinit()
 
     buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
 
-#ifdef POLYMOST2
     const char* const POLYMOST2_BASIC_VERTEX_SHADER_CODE =
         "#version 110\n\
          \n\
@@ -2737,6 +2784,27 @@ static int32_t pow2xsplit = 0, skyclamphack = 0, skyzbufferhack = 0, flatskyrend
 static float drawpoly_alpha = 0.f;
 static uint8_t drawpoly_blend = 0;
 
+// The native material path needs an ART tile. Select base art before
+// deriving UVs, translucency or sprite geometry for a replacement asset.
+static inline bool polymost_usesNativeArt()
+{
+#ifdef EDUKE32_METAL_BACKEND
+    return polymostMetalEnabled() && videoGetRenderMode() == REND_POLYMOST;
+#else
+    return false;
+#endif
+}
+
+bool polymost_usesReplacementTextures()
+{
+    return usehightile && !polymost_usesNativeArt();
+}
+
+static inline bool polymost_usesReplacementModels()
+{
+    return usemodels && !polymost_usesNativeArt();
+}
+
 static inline pthtyp *our_texcache_fetch(int32_t dameth)
 {
     return texcache_fetch(globalpicnum, globalpal, getpalookup(0, globalshade), dameth);
@@ -2761,7 +2829,7 @@ int32_t polymost_maskWallHasTranslucency(uwalltype const * const wall)
         return true;
 
     //POGO: only hightiles may have translucency in their texture
-    if (!usehightile)
+    if (!polymost_usesReplacementTextures())
         return false;
 
     uint8_t pal = wall->pal;
@@ -2785,7 +2853,7 @@ int32_t polymost_spriteHasTranslucency(tspritetype const * const tspr)
         return true;
 
     //POGO: only hightiles may have translucency in their texture
-    if (!usehightile)
+    if (!polymost_usesReplacementTextures())
         return false;
 
     uint8_t pal = tspr->pal;
@@ -2801,7 +2869,7 @@ int32_t polymost_spriteIsModelOrVoxel(tspritetype const * const tspr)
     if ((unsigned)tspr->owner < MAXSPRITES && spriteext[tspr->owner].flags&SPREXT_NOTMD)
         return false;
 
-    if (usemodels && tile2model[Ptile2tile(tspr->picnum, tspr->pal)].modelid >= 0 &&
+    if (polymost_usesReplacementModels() && tile2model[Ptile2tile(tspr->picnum, tspr->pal)].modelid >= 0 &&
         tile2model[Ptile2tile(tspr->picnum, tspr->pal)].framenum >= 0)
         return true;
 
@@ -3139,6 +3207,10 @@ static void polymost_flatskyrender(vec2f_t const* const dpxy, int32_t const n, i
 
 void polymost_startBufferedDrawing(int nn)
 {
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (appleStreamUpload != AppleStreamUpload::Default)
+        return;
+#endif
     if (nn * 5 + drawpolyVertsOffset > (drawpolyVertsSubBufferIndex + 1) * drawpolyVertsBufferLength)
     {
         if (persistentStreamBuffer)
@@ -3168,6 +3240,17 @@ void polymost_bufferVert(vec3f_t const v, vec2f_t const t)
 
 void polymost_finishBufferedDrawing(int mode)
 {
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (appleStreamUpload != AppleStreamUpload::Default)
+    {
+        if (appleStreamUpload == AppleStreamUpload::Replace)
+            glBufferData(GL_ARRAY_BUFFER, drawpolyVertsCnt * sizeof(float) * 5, drawpolyVerts, GL_STREAM_DRAW);
+
+        glDrawArrays(mode, 0, drawpolyVertsCnt);
+        drawpolyVertsCnt = 0;
+        return;
+    }
+#endif
     if (!persistentStreamBuffer)
         glBufferSubData(GL_ARRAY_BUFFER, drawpolyVertsOffset * sizeof(float) * 5, drawpolyVertsCnt * sizeof(float) * 5, drawpolyVerts);
 
@@ -3315,7 +3398,10 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
     // If we aren't rendmode 3, we're in Polymer, which means this code is
     // used for rotatesprite only. Polymer handles all the material stuff,
     // just submit the geometry and don't mess with textures.
-    if (videoGetRenderMode() == REND_POLYMOST)
+    // Native fans use their own textures and samplers. Keep GL state intact
+    // for draws that actually use it, including render-to-tile passes.
+    const bool nativeFan = polymost_usesNativeArt() && !offscreenrendering;
+    if (!nativeFan && videoGetRenderMode() == REND_POLYMOST)
     {
         polymost_bindPth(pth);
 
@@ -3368,7 +3454,7 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
     {
         pthtyp *detailpth = NULL;
 
-        if (usehightile && !drawingskybox && hicfindsubst(globalpicnum, DETAILPAL, 1) &&
+        if (polymost_usesReplacementTextures() && !drawingskybox && hicfindsubst(globalpicnum, DETAILPAL, 1) &&
             (detailpth = texcache_fetch(globalpicnum, DETAILPAL, 0, method & ~DAMETH_MASKPROPS)) &&
             detailpth->hicr && detailpth->hicr->palnum == DETAILPAL)
         {
@@ -3393,7 +3479,7 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
     {
         pthtyp *glowpth = NULL;
 
-        if (usehightile && !drawingskybox && hicfindsubst(globalpicnum, GLOWPAL, 1) &&
+        if (polymost_usesReplacementTextures() && !drawingskybox && hicfindsubst(globalpicnum, GLOWPAL, 1) &&
             (glowpth = texcache_fetch(globalpicnum, GLOWPAL, 0, (method & ~DAMETH_MASKPROPS) | DAMETH_MASK)) &&
             glowpth->hicr && (glowpth->hicr->palnum == GLOWPAL))
         {
@@ -3492,6 +3578,60 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
         pc[3] = 0.01f;
 
     glColor4f(pc[0], pc[1], pc[2], pc[3]);
+
+    auto finishMetalFan = [&]
+    {
+#ifdef EDUKE32_METAL_BACKEND
+        if (nativeFan)
+        {
+            polymostMetalBeginRoom(xdim, ydim);
+            const bool indexed = pth->flags & PTH_INDEXED;
+            const bool art = !(pth->flags & (PTH_HIGHTILE | PTH_SKYBOX)) && waloff[globalpicnum];
+            const bool depthOnly = !waloff[globalpicnum] && !(pth->flags & (PTH_HIGHTILE | PTH_SKYBOX));
+            if (!persistentStreamBuffer && (art || depthOnly))
+            {
+                float modelView[16], projection[16], alphaCut = -1.f;
+                GLint viewport[4];
+                GLboolean writeDepth = GL_FALSE;
+                glGetFloatv(GL_MODELVIEW_MATRIX, modelView);
+                glGetFloatv(GL_PROJECTION_MATRIX, projection);
+                glGetIntegerv(GL_VIEWPORT, viewport);
+                glGetBooleanv(GL_DEPTH_WRITEMASK, &writeDepth);
+                if (glIsEnabled(GL_ALPHA_TEST))
+                    glGetFloatv(GL_ALPHA_TEST_REF, &alphaCut);
+                const auto size = tilesiz[globalpicnum];
+                const int shadePalette = indexed || !(hictinting[globalpal].f & HICTINT_USEONART) ? globalpal : 0;
+                const PolymostMetalSurface surface{
+                    reinterpret_cast<const unsigned char *>(waloff[globalpicnum]),
+                    basepaltable[curbasepal], reinterpret_cast<const unsigned char *>(palookup[shadePalette]),
+                    size.x, size.y, globalpicnum, (curbasepal << 8) | shadePalette, numshades,
+                    indexed ? polymost1Shade : 0.f, indexed ? polymost1VisFactor : 0.f,
+                    indexed ? polymost1ShadeInterpolate : 0.f, polymost1Clamp.y, polymost1Clamp.x,
+                    pc[0], pc[1], pc[2], pc[3], alphaCut,
+                    bool(glIsEnabled(GL_DEPTH_TEST)), bool(writeDepth), bool(glIsEnabled(GL_BLEND)), !depthOnly,
+                    glinfo.depthclamp, // Enabled for all Polymost fans by polymost_glinit().
+                    inthash_find(&gl.state[0], GL_DEPTH_FUNC) == GL_ALWAYS,
+                };
+                polymostMetalSubmitFan(drawpolyVerts, drawpolyVertsCnt, modelView, projection,
+                                       polymost1RotMatrix, viewport, surface);
+            }
+            else
+            {
+                polymostMetalNoteUnsupported();
+                static bool reported = false;
+                if (!reported && Bgetenv("EDUKE32_METAL_LOG"))
+                {
+                    LOG_F(WARNING, "Direct Metal skipped fan: tile=%d flags=0x%x method=0x%x.",
+                          globalpicnum, pth->flags, method);
+                    reported = true;
+                }
+            }
+            drawpolyVertsCnt = 0;
+            return;
+        }
+#endif
+        polymost_finishBufferedDrawing(GL_TRIANGLE_FAN);
+    };
 
     //POGOTODO: remove this, replace it with a shader implementation
     //Hack for walls&masked walls which use textures that are not a power of 2
@@ -3610,7 +3750,7 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
                                     { (p.u * r - du0 + uoffs) * invtsiz2.x, p.v * r * invtsiz2.y });
             }
 
-            polymost_finishBufferedDrawing(GL_TRIANGLE_FAN);
+            finishMetalFan();
         }
     }
     else
@@ -3626,7 +3766,7 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
                 { uu[i] * r * scale.x, vv[i] * r * scale.y });
         }
 
-        polymost_finishBufferedDrawing(GL_TRIANGLE_FAN);
+        finishMetalFan();
 
     }
 
@@ -3683,15 +3823,15 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
         glClientActiveTexture(GL_TEXTURE0);
     }
 
-    if (!(pth->flags & PTH_INDEXED))
+    if (!nativeFan && !(pth->flags & PTH_INDEXED))
     {
         // restore palette usage if we were just rendering a non-indexed color texture
         polymost_usePaletteIndexing(true);
     }
-    else if (!nofog)
+    else if (!nativeFan && !nofog)
         polymost_setFogEnabled(true);
 
-    if (!buildgl_samplerObjectsEnabled())
+    if (!nativeFan && !buildgl_samplerObjectsEnabled())
     {
         if (drawpoly_srepeat)
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -4989,7 +5129,7 @@ static void polymost_internal_nonparallaxed(vec2f_t n0, vec2f_t n1, float ryp0, 
     drawpoly_alpha = 0.f;
     drawpoly_blend = 0;
 
-    if (polymost_usetileshades() != TS_SHADETABLE || (usehightile && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
+    if (polymost_usetileshades() != TS_SHADETABLE || (polymost_usesReplacementTextures() && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
         calc_and_apply_fog(fogshade(global_cf_shade, global_cf_pal), sec->visibility, POLYMOST_CHOOSE_FOG_PAL(global_cf_fogpal, global_cf_pal));
 
     if (have_floor)
@@ -5077,15 +5217,24 @@ static inline int polymost_getclosestpointonwall(vec2_t const pos, int32_t dawal
 {
     vec2_t const w = { wall[dawall].x, wall[dawall].y };
     vec2_t const d = { POINT2(dawall).x - w.x, POINT2(dawall).y - w.y };
-    int64_t i = d.x * ((int64_t)pos.x - w.x) + d.y * ((int64_t)pos.y - w.y);
+    const int64_t x = int64_t(pos.x) - w.x;
+    const int64_t y = int64_t(pos.y) - w.y;
+    int64_t i = d.x * x + d.y * y;
 
     if (i < 0)
         return 1;
 
     int64_t const j = (int64_t)d.x * d.x + (int64_t)d.y * d.y;
 
-    if (i > j)
+    if (i > j || j == 0)
         return 1;
+
+    // Keep an on-wall point exact when the wall runs diagonally.
+    if (x * d.y == y * d.x)
+    {
+        *n = pos;
+        return 0;
+    }
 
     i = tabledivide64((i << 15), j) << 15;
 
@@ -5205,7 +5354,12 @@ static void polymost_flatskyrender(vec2f_t const* const dpxy, int32_t const n, i
     int const npot = (1<<(picsiz[globalpicnum]&15)) != tilesiz[globalpicnum].x;
     int const xpanning = (r_parallaxskypanning?global_cf_xpanning:0);
 
-    polymost_setClamp((npot || xpanning != 0) ? 0 : 2);
+    // A short, repeating ART sky needs vertical wrapping on ANGLE too.
+    // Keep distinct panels clamped so filtering cannot bleed across seams.
+    bool repeatSky = metalBackendActive() && tilesiz[globalpicnum].y * int64_t(daptileyscale) < (256 << 16);
+    for (int panel = 1; repeatSky && panel < (1 << dapskybits); ++panel)
+        repeatSky = dapskyoff[panel] == dapskyoff[0];
+    polymost_setClamp((npot || xpanning != 0 || repeatSky) ? 0 : 2);
 
     int picnumbak = globalpicnum;
     int32_t const ogclipdist = globalclipdist;
@@ -5519,7 +5673,7 @@ static void polymost_drawalls(int32_t const bunch)
         else if ((nextsectnum < 0) || (!(sector[nextsectnum].floorstat&1)))
         {
             //Parallaxing sky... hacked for Ken's mountain texture
-            if (polymost_usetileshades() != TS_SHADETABLE || (usehightile && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
+            if (polymost_usetileshades() != TS_SHADETABLE || (polymost_usesReplacementTextures() && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
                 calc_and_apply_fog_factor(sec->floorshade, sec->visibility, sec->floorpal, 0.005f);
 
             globvis2 = globalpisibility;
@@ -5536,7 +5690,7 @@ static void polymost_drawalls(int32_t const bunch)
 
             skyzbufferhack = 1;
 
-            if (!usehightile || !hicfindskybox(globalpicnum, globalpal))
+            if (!polymost_usesReplacementTextures() || !hicfindskybox(globalpicnum, globalpal))
             {
                 float const ghorizbak = ghoriz;
                 if (r_flatsky && ! r_yshearing)
@@ -5938,7 +6092,7 @@ static void polymost_drawalls(int32_t const bunch)
         else if ((nextsectnum < 0) || (!(sector[nextsectnum].ceilingstat&1)))
         {
             //Parallaxing sky... hacked for Ken's mountain texture
-            if (polymost_usetileshades() != TS_SHADETABLE || (usehightile && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
+            if (polymost_usetileshades() != TS_SHADETABLE || (polymost_usesReplacementTextures() && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
                 calc_and_apply_fog_factor(sec->ceilingshade, sec->visibility, sec->ceilingpal, 0.005f);
 
             globvis2 = globalpisibility;
@@ -5955,7 +6109,7 @@ static void polymost_drawalls(int32_t const bunch)
 
             skyzbufferhack = 1;
 
-            if (!usehightile || !hicfindskybox(globalpicnum, globalpal))
+            if (!polymost_usesReplacementTextures() || !hicfindskybox(globalpicnum, globalpal))
             {
                 float const ghorizbak = ghoriz;
                 if (r_flatsky && ! r_yshearing)
@@ -6399,7 +6553,7 @@ static void polymost_drawalls(int32_t const bunch)
                 }
                 if (wal->cstat&256) { xtex.v = -xtex.v; ytex.v = -ytex.v; otex.v = -otex.v; } //yflip
 
-                if (polymost_usetileshades() != TS_SHADETABLE || (usehightile && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
+                if (polymost_usetileshades() != TS_SHADETABLE || (polymost_usesReplacementTextures() && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
                     calc_and_apply_fog(fogshade(wal->shade, wal->pal), sec->visibility, get_floor_fogpal(sec));
 
                 pow2xsplit = 1;
@@ -6456,7 +6610,7 @@ static void polymost_drawalls(int32_t const bunch)
                 }
                 if (nwal->cstat&256) { xtex.v = -xtex.v; ytex.v = -ytex.v; otex.v = -otex.v; } //yflip
 
-                if (polymost_usetileshades() != TS_SHADETABLE || (usehightile && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
+                if (polymost_usetileshades() != TS_SHADETABLE || (polymost_usesReplacementTextures() && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
                     calc_and_apply_fog(fogshade(nwal->shade, nwal->pal), sec->visibility, get_floor_fogpal(sec));
 
                 pow2xsplit = 1;
@@ -6524,7 +6678,7 @@ static void polymost_drawalls(int32_t const bunch)
                 }
                 if (wal->cstat&256) { xtex.v = -xtex.v; ytex.v = -ytex.v; otex.v = -otex.v; } //yflip
 
-                if (polymost_usetileshades() != TS_SHADETABLE || (usehightile && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
+                if (polymost_usetileshades() != TS_SHADETABLE || (polymost_usesReplacementTextures() && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
                     calc_and_apply_fog(fogshade(wal->shade, wal->pal), sec->visibility, get_floor_fogpal(sec));
 
                 pow2xsplit = 1;
@@ -6600,7 +6754,7 @@ void polymost_scansector(int32_t sectnum)
             vec2_t const s = { spr->x-globalposx, spr->y-globalposy };
 
             if ((spr->cstat & CSTAT_SPRITE_ALIGNMENT) ||
-                (usemodels && tile2model[spr->picnum].modelid>=0) ||
+                (polymost_usesReplacementModels() && tile2model[spr->picnum].modelid>=0) ||
                 ((s.x * gcosang) + (s.y * gsinang) > 0))
             {
                 if ((spr->cstat & (CSTAT_SPRITE_ONE_SIDED|CSTAT_SPRITE_ALIGNMENT)) != (CSTAT_SPRITE_ONE_SIDED|CSTAT_SPRITE_ALIGNMENT_WALL) ||
@@ -6842,6 +6996,15 @@ void polymost_drawrooms()
     MICROPROFILE_SCOPEI("Engine", EDUKE32_FUNCTION, MP_AUTO);
 
     if (videoGetRenderMode() == REND_CLASSIC) return;
+
+#ifdef EDUKE32_METAL_BACKEND
+    const bool directRoom = polymostMetalEnabled() && !offscreenrendering;
+    if (directRoom)
+    {
+        polymostMetalBeginRoom(xdim, ydim);
+        polymostMetalSetPass(PolymostMetalPass::Rooms);
+    }
+#endif
 
     buildgl_outputDebugMessage(3, "polymost_drawrooms()");
 
@@ -7169,6 +7332,10 @@ void polymost_drawrooms()
 //        glDepthRange(0.0, 1.0); //<- this is more widely supported than glPolygonOffset
     polymost_identityrotmat();
 
+#ifdef EDUKE32_METAL_BACKEND
+    if (directRoom)
+        polymostMetalSetPass(PolymostMetalPass::Sprites);
+#endif
     videoEndDrawing();
 }
 
@@ -7292,7 +7459,7 @@ static void polymost_drawmaskwallinternal(int32_t wallIndex)
     drawpoly_alpha = 0.f;
     drawpoly_blend = blend;
 
-    if (polymost_usetileshades() != TS_SHADETABLE || (usehightile && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
+    if (polymost_usetileshades() != TS_SHADETABLE || (polymost_usesReplacementTextures() && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
         calc_and_apply_fog(fogshade(wal->shade, wal->pal), sec->visibility, get_floor_fogpal(sec));
 
     float const csy[4] = { ((float)(cz[0] - globalposz)) * ryp0 + ghoriz,
@@ -7463,7 +7630,15 @@ void polymost_prepareMirror(int32_t dax, int32_t day, int32_t daz, fix16_t daang
     glStencilFunc(GL_ALWAYS, 1, 0xFF);
     buildgl_setDisabled(GL_ALPHA_TEST);
     buildgl_setDisabled(GL_DEPTH_TEST);
+#ifdef EDUKE32_METAL_BACKEND
+    if (polymostMetalEnabled())
+        polymostMetalSetMirror(PolymostMetalMirror::Mask);
+#endif
     polymost_drawmaskwallinternal(mirrorWall);
+#ifdef EDUKE32_METAL_BACKEND
+    if (polymostMetalEnabled())
+        polymostMetalSetMirror(PolymostMetalMirror::Reflection);
+#endif
     buildgl_setEnabled(GL_ALPHA_TEST);
     buildgl_setEnabled(GL_DEPTH_TEST);
 
@@ -7476,6 +7651,10 @@ void polymost_completeMirror()
 {
     buildgl_outputDebugMessage(3, "polymost_completeMirror()");
     buildgl_setDisabled(GL_STENCIL_TEST);
+#ifdef EDUKE32_METAL_BACKEND
+    if (polymostMetalEnabled())
+        polymostMetalSetMirror(PolymostMetalMirror::None);
+#endif
 }
 
 wallspriteinfo_t ornament[MAXSPRITES];
@@ -7588,7 +7767,7 @@ void polymost2_drawsprite(int32_t snum)
 
     if (!(tsprflags & TSPR_FLAGS_SLAB))  // only non-voxel sprites should do this
     {
-        int const flag = usehightile && h_xsize[globalpicnum];
+        int const flag = polymost_usesReplacementTextures() && h_xsize[globalpicnum];
         off.x = (float)((int32_t)tspr->xoffset + (flag ? h_xoffs[globalpicnum] : picanm[globalpicnum].xofs));
         off.y = (float)((int32_t)tspr->yoffset + (flag ? h_yoffs[globalpicnum] : picanm[globalpicnum].yofs));
     }
@@ -7611,7 +7790,7 @@ void polymost2_drawsprite(int32_t snum)
     while (!(spriteext[spritenum].flags & SPREXT_NOTMD))
     {
     	//POGOTODO: switch these to if/else for readability and rearrange for performance
-        if (usemodels && tile2model[Ptile2tile(tspr->picnum, tspr->pal)].modelid >= 0 &&
+        if (polymost_usesReplacementModels() && tile2model[Ptile2tile(tspr->picnum, tspr->pal)].modelid >= 0 &&
             tile2model[Ptile2tile(tspr->picnum, tspr->pal)].framenum >= 0)
         {
             if (polymost_mddraw(tspr)) return;
@@ -7657,7 +7836,7 @@ void polymost2_drawsprite(int32_t snum)
     vec2_16_t const oldsiz = tilesiz[globalpicnum];
     vec2_t tsiz = { oldsiz.x, oldsiz.y };
 
-    if (usehightile && h_xsize[globalpicnum])
+    if (polymost_usesReplacementTextures() && h_xsize[globalpicnum])
     {
         tsiz.x = h_xsize[globalpicnum];
         tsiz.y = h_ysize[globalpicnum];
@@ -8180,7 +8359,7 @@ void polymost_drawsprite(int32_t snum)
 
     if (!(tsprflags & TSPR_FLAGS_SLAB))  // only non-voxel sprites should do this
     {
-        int const flag = usehightile && h_xsize[globalpicnum];
+        int const flag = polymost_usesReplacementTextures() && h_xsize[globalpicnum];
         off = { flag ? h_xoffs[globalpicnum] : picanm[globalpicnum].xofs,
                 flag ? h_yoffs[globalpicnum] : picanm[globalpicnum].yofs };
         if ((tspr->cstat & CSTAT_SPRITE_ALIGNMENT) != CSTAT_SPRITE_ALIGNMENT_SLOPE)
@@ -8192,13 +8371,13 @@ void polymost_drawsprite(int32_t snum)
 
     sec = (usectorptr_t)&sector[tspr->sectnum];
 
-    if (polymost_usetileshades() != TS_SHADETABLE || (usehightile && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART))
-        || (usemodels && md_tilehasmodel(globalpicnum, globalpal) >= 0))
+    if (polymost_usetileshades() != TS_SHADETABLE || (polymost_usesReplacementTextures() && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART))
+        || (polymost_usesReplacementModels() && md_tilehasmodel(globalpicnum, globalpal) >= 0))
         calc_and_apply_fog(fogshade(globalshade, globalpal), sec->visibility, get_floor_fogpal(sec));
 
     while (!(spriteext[spritenum].flags & SPREXT_NOTMD))
     {
-        if (usemodels && tile2model[Ptile2tile(tspr->picnum, tspr->pal)].modelid >= 0 &&
+        if (polymost_usesReplacementModels() && tile2model[Ptile2tile(tspr->picnum, tspr->pal)].modelid >= 0 &&
             tile2model[Ptile2tile(tspr->picnum, tspr->pal)].framenum >= 0)
         {
             if (polymost_mddraw(tspr))
@@ -8262,7 +8441,7 @@ void polymost_drawsprite(int32_t snum)
     vec2_16_t const oldsiz = tilesiz[globalpicnum];
     vec2_t tsiz = { oldsiz.x, oldsiz.y };
 
-    if (usehightile && h_xsize[globalpicnum])
+    if (polymost_usesReplacementTextures() && h_xsize[globalpicnum])
         tsiz = { h_xsize[globalpicnum], h_ysize[globalpicnum] };
 
     if (tsiz.x <= 0 || tsiz.y <= 0)
@@ -8448,6 +8627,9 @@ void polymost_drawsprite(int32_t snum)
 
                     vec0 = { (float)((pos.x - globalposx) - (extent.x * f)) * TSPR_OFFSET_FACTOR2 - fsin.x,
                              (float)((pos.y - globalposy) - (extent.y * f)) * TSPR_OFFSET_FACTOR2 - fsin.y };
+                    const float layer = renderWallSpriteLayer(snum);
+                    vec0.x -= fsin.y * layer;
+                    vec0.y += fsin.x * layer;
                 }
             }
 
@@ -9135,7 +9317,7 @@ void polymost_dorotatesprite(int32_t sx, int32_t sy, int32_t z, int16_t a, int16
                              int8_t dashade, char dapalnum, int32_t dastat, uint8_t daalpha, uint8_t dablend,
                              int32_t cx1, int32_t cy1, int32_t cx2, int32_t cy2, int32_t uniqid)
 {
-    if (usemodels && tile2model[picnum].hudmem[(dastat&4)>>2])
+    if (polymost_usesReplacementModels() && tile2model[picnum].hudmem[(dastat&4)>>2])
     {
         polymost_dorotatespritemodel(sx, sy, z, a, picnum, dashade, dapalnum, dastat, daalpha, dablend, uniqid);
         return;
@@ -9414,6 +9596,7 @@ void polymost_dorotatesprite(int32_t sx, int32_t sy, int32_t z, int16_t a, int16
     gvrcorrection = ogvrcorrection;
 
     polymost_identityrotmat();
+
 }
 
 static float trapextx[2];
@@ -9807,6 +9990,44 @@ int32_t polymost_printtext256(int32_t xpos, int32_t ypos, int16_t col, int16_t b
     bricolor(&p, col);
     bricolor(&b, arbackcol);
 
+#ifdef EDUKE32_METAL_BACKEND
+    if (polymostMetalEnabled() && videoGetRenderMode() == REND_POLYMOST && !offscreenrendering)
+    {
+        polymostMetalBeginRoom(xdim, ydim);
+        const int width = fontsize ? 4 : 8;
+        const int height = fontsize ? 6 : 8;
+        const char *font = fontsize ? smalltextfont : textfont;
+        std::vector<PolymostMetalRect> rects;
+        if (backcol >= 0)
+            rects.push_back({float(xpos), float(ypos), float(Bstrlen(name) * width), float(height),
+                             b.r / 255.f, b.g / 255.f, b.b / 255.f, 1.f});
+        for (int c = 0; name[c]; ++c)
+        {
+            if (name[c] == '^' && isdigit(name[c + 1]))
+            {
+                int nextColor = 0;
+                for (int digits = 0; digits < 3 && isdigit(name[c + 1]); ++digits)
+                    nextColor = 10 * nextColor + name[++c] - '0';
+                if (col)
+                    col = (unsigned)nextColor < 256 ? nextColor : 0;
+                bricolor(&p, col);
+                continue;
+            }
+
+            const auto glyph = reinterpret_cast<const unsigned char *>(font) + 8 * (unsigned char)name[c];
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x)
+                    if (glyph[y] & (1u << (7 - fontsize - x)))
+                        rects.push_back({float(xpos + x), float(ypos + y), 1.f, 1.f,
+                                         p.r / 255.f, p.g / 255.f, p.b / 255.f, 1.f});
+            xpos += width;
+        }
+
+        polymostMetalSubmitRects(rects.data(), unsigned(rects.size()), PolymostMetalPass::Text);
+        return 0;
+    }
+#endif
+
     if (videoGetRenderMode() < REND_POLYMOST || !in3dmode() || (!polymosttext && gen_font_glyph_tex() < 0))
         return -1;
 
@@ -10155,6 +10376,7 @@ void polymost_precache(int32_t dapicnum, int32_t dapalnum, int32_t datype)
 #else /* if !defined USE_OPENGL */
 
 #include "compat.h"
+
 
 int32_t polymost_drawtilescreen(int32_t tilex, int32_t tiley, int32_t tilenum, int32_t dimen,
                                 int32_t usehitile, uint8_t *loadedhitile)

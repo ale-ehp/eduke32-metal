@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-09, 2026-12-18.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 1997, 2005 - 3D Realms Entertainment
@@ -41,6 +43,9 @@ Things required to make savegames work:
 
 #define MAIN
 #define QUIET
+#ifdef EDUKE32_METAL_BACKEND
+#include "metal_backend.h"
+#endif
 #include "build.h"
 #include "baselayer.h"
 #include "cache1d.h"
@@ -653,6 +658,7 @@ LoadLevel(const char *filename)
     int16_t ang;
     if (engineLoadBoard(filename, SW_SHAREWARE ? 1 : 0, &Player[0].pos, &ang, &Player[0].cursectnum) == -1)
         TerminateWithMsg(0, "Level not found: %s", filename);
+    LOG_F(INFO, "Loaded Shadow Warrior level: %s", filename);
 
     Player[0].q16ang = fix16_from_int(ang);
 }
@@ -715,6 +721,74 @@ void DisplayDemoText(void)
 }
 
 
+static void ReportRenderer()
+{
+    const auto renderer = videoGetRenderMode();
+    const char *description = renderer == REND_POLYMER ? "Polymer" : renderer == REND_POLYMOST ? "Polymost" : "Classic";
+#ifdef EDUKE32_METAL_BACKEND
+    if (metalBackendActive() && renderer != REND_CLASSIC)
+        description = renderer == REND_POLYMER ? "Polymer ANGLE Metal" : "Polymost ANGLE Metal";
+#endif
+    LOG_F(INFO, "Shadow Warrior renderer: %s (%d-bit)", description, bpp);
+}
+
+#if defined(EDUKE32_METAL_BACKEND) && defined(POLYMER)
+bool SW_ApplyMetalVideo(int renderer, int mode, int width, int height, int depth)
+{
+    const int oldRenderer = videoGetRenderMode(), oldGlMode = glrendmode;
+    const int oldMode = fullscreen, oldWidth = xres, oldHeight = yres, oldDepth = bpp;
+
+    if (oldRenderer == renderer && oldMode == mode && oldWidth == width && oldHeight == height && oldDepth == depth)
+        return true;
+
+    // Release Polymer's resources while their context is current, then rebuild the video mode.
+    // Changing only the render mode leaves GL4ES and ANGLE with stale draw state.
+    if (oldRenderer == REND_POLYMER)
+        videoSetRenderMode(REND_POLYMOST);
+    glrendmode = renderer == REND_CLASSIC ? oldGlMode : renderer;
+    videoResetMode();
+
+    const bool applied = COVERsetgamemode(mode, width, height, depth) == 0 && videoGetRenderMode() == renderer;
+    if (!applied)
+    {
+        LOG_F(WARNING, "Could not set Shadow Warrior renderer %d. Restoring %d.", renderer, oldRenderer);
+        glrendmode = oldGlMode;
+        videoResetMode();
+        if (COVERsetgamemode(oldMode, oldWidth, oldHeight, oldDepth) != 0 || videoGetRenderMode() != oldRenderer)
+            TerminateWithSimpleMsg(0, "Unable to restore the previous video mode.");
+    }
+
+    SetupAspectRatio();
+    SetRedrawScreen(Player + myconnectindex);
+    ReportRenderer();
+    return applied;
+}
+
+static int SetMetalRenderMode(osdcmdptr_t parm)
+{
+    if (parm->numparms != 1)
+        return OSDCMD_SHOWHELP;
+
+    char *end;
+    const long renderer = Bstrtol(parm->parms[0], &end, 10);
+    if (end == parm->parms[0] || *end != '\0' ||
+        (renderer != REND_CLASSIC && renderer != REND_POLYMOST && renderer != REND_POLYMER))
+        return OSDCMD_SHOWHELP;
+
+    const int depth = renderer == REND_CLASSIC ? 8 : 32;
+    if (!GraphicsMode)
+    {
+        if (renderer != REND_CLASSIC)
+            glrendmode = renderer;
+        ud_setup.ScreenBPP = depth;
+        return OSDCMD_OK;
+    }
+
+    SW_ApplyMetalVideo(renderer, fullscreen, xres, yres, depth);
+    return OSDCMD_OK;
+}
+#endif
+
 void Set_GameMode(void)
 {
     int result;
@@ -728,6 +802,18 @@ void Set_GameMode(void)
         LOG_F(ERROR, "Failure setting video mode %dx%dx%d %s! Attempting safer mode...",
                      ud_setup.ScreenWidth,ud_setup.ScreenHeight,ud_setup.ScreenBPP,
                      ud_setup.ScreenMode ? "fullscreen" : "windowed");
+#ifdef POLYMER
+        if (glrendmode == REND_POLYMER)
+        {
+            glrendmode = REND_POLYMOST;
+            videoResetMode();
+            if (COVERsetgamemode(ud_setup.ScreenMode, ud_setup.ScreenWidth, ud_setup.ScreenHeight, 32) == 0)
+            {
+                ReportRenderer();
+                return;
+            }
+        }
+#endif
         ud_setup.ScreenMode = 0;
         ud_setup.ScreenWidth = 640;
         ud_setup.ScreenHeight = 480;
@@ -747,6 +833,7 @@ void Set_GameMode(void)
             exit(0);
         }
     }
+    ReportRenderer();
 }
 
 void MultiSharewareCheck(void)
@@ -842,6 +929,11 @@ InitGame(int32_t argc, char const * const * argv)
 
     if (engineInit())
         SW_FatalEngineError();
+
+#if defined(EDUKE32_METAL_BACKEND) && defined(POLYMER)
+    if (metalBackendActive())
+        OSD_RegisterFunction("setrendermode", "setrendermode <mode>: 0 = Classic, 3 = Polymost, 4 = Polymer", SetMetalRenderMode);
+#endif
 
     {
         char tempbuf[256];
@@ -3248,6 +3340,9 @@ int32_t app_main(int32_t argc, char const * const * argv)
     void DoSector(void);
     void gameinput(void);
     int cnt = 0;
+#ifdef POLYMER
+    bool forcePolymer = false;
+#endif
 
     for (i=1; i<argc; i++)
     {
@@ -3269,6 +3364,18 @@ int32_t app_main(int32_t argc, char const * const * argv)
             CommandSetup = FALSE;
             g_noSetup = 1;
         }
+#ifdef EDUKE32_METAL_BACKEND
+        else if (!Bstrcasecmp(argv[i]+1, "metal"))
+        {
+            g_metalBackend = MetalBackendMode::Full;
+        }
+#endif
+#ifdef POLYMER
+        else if (!Bstrcasecmp(argv[i]+1, "polymer"))
+        {
+            forcePolymer = true;
+        }
+#endif
         else if (!Bstrcasecmp(argv[i]+1, "nologo") || !Bstrcasecmp(argv[i]+1, "quick"))
         {
             g_noLogo = 1;
@@ -3385,6 +3492,14 @@ int32_t app_main(int32_t argc, char const * const * argv)
     }
 
     i = CONFIG_ReadSetup();
+
+#ifdef POLYMER
+    if (forcePolymer)
+    {
+        glrendmode = REND_POLYMER;
+        ud_setup.ScreenBPP = 32;
+    }
+#endif
 
     if (enginePreInit())
     {

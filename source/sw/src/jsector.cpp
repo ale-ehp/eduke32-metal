@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-25. Adapted separately for r10673 on 2026-12-29.
+// Modified for the EDuke32 Metal beta on 2026-12-25.
 
 //-------------------------------------------------------------------------
 /*

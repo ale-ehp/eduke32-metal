@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-18, 2026-12-24.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 1997, 2005 - 3D Realms Entertainment
@@ -25,6 +27,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 //-------------------------------------------------------------------------
 #include "build.h"
 #include "osd.h"
+#include "metal_backend.h"
 
 #include "keys.h"
 #include "names2.h"
@@ -167,6 +170,17 @@ static SWBOOL ApplyModeSettings(void)
     newbpp = validbpps[slidersettings[sldr_videobpp]];
     newfs  = buttonsettings[btn_videofs];
 
+#if defined(EDUKE32_METAL_BACKEND) && defined(POLYMER)
+    if (metalBackendActive())
+    {
+        const int glMode = buttonsettings[btn_videopolymer] ? REND_POLYMER : REND_POLYMOST;
+        if (SW_ApplyMetalVideo(newbpp == 8 ? REND_CLASSIC : glMode, newfs, newx, newy, newbpp) && newbpp == 8)
+            glrendmode = glMode;
+        buttonsettings[btn_videopolymer] = glrendmode == REND_POLYMER;
+        return FALSE;
+    }
+#endif
+
     if (lastx == newx && lasty == newy && lastbpp == newbpp && lastfs == newfs) return FALSE;
 
     if (videoSetGameMode(newfs, newx, newy, newbpp, upscalefactor))
@@ -216,6 +230,17 @@ MenuItem parental_i[] =
 
 MenuGroup parentalgroup = {65, 5, "^Kid Mode", parental_i, pic_newgametitl, 0, m_defshade, MNU_DoParentalPassword,NULL,0};
 
+#if defined(EDUKE32_METAL_BACKEND) && defined(POLYMER)
+static SWBOOL CheckMetalPolymer(MenuItem *item)
+{
+    if (metalBackendActive())
+        RESET(item->flags, mf_disabled);
+    else
+        SET(item->flags, mf_disabled);
+    return TRUE;
+}
+#endif
+
 MenuItem screen_i[] =
 {
     {DefSlider(sldr_scrsize, 0, "Screen Size"), OPT_XS,          OPT_LINE(0), 1, m_defshade, 0, NULL, NULL, NULL}, //, MNU_BorderCheck},
@@ -235,11 +260,17 @@ MenuItem screen_i[] =
     {DefInert(0, NULL), OPT_XSIDE,                               OPT_LINE(6), 0, m_defshade, 0, NULL, NULL, NULL},
     {DefSlider(sldr_videores, 0, "Resolution"), OPT_XS,          OPT_LINE(7), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefInert(0, NULL), OPT_XSIDE,                               OPT_LINE(7), 0, m_defshade, 0, NULL, NULL, NULL},
+#if defined(EDUKE32_METAL_BACKEND) && defined(POLYMER)
+    {DefButton(btn_videopolymer, 0, "Polymer"), OPT_XS,           OPT_LINE(8), 1, m_defshade, 0, NULL, CheckMetalPolymer, NULL},
+#endif
     {DefOption(0, "Apply Settings"), OPT_XSIDE,                  OPT_LINE(9), 1, m_defshade, 0, ApplyModeSettings, NULL, NULL},
     {DefNone}
 };
 
 MenuGroup screengroup = {65, 5, "^Screen", screen_i, pic_newgametitl, 0, m_defshade, NULL,NULL, 0};
+
+// Keep the original gain of each slider stop. Config files use a different scale.
+static constexpr float kMouseSliderStep = float(65536 / SLDR_MOUSESENSEMAX) / 1024.f;
 
 MenuItem mouse_i[] =
 {
@@ -541,9 +572,8 @@ const char *dialog[MAXDIALOG];
 int SENSITIVITY = SENSE_MIN + (SENSE_DEFAULT *SENSE_MUL);
 
 // Sound vars
-#define FX_MIN                  0
-#define MUSIC_MIN               0
-#define VOL_MUL                 16
+static constexpr int kFxVolumeStep = FX_VOL_MAX_VALUE / (SLDR_SNDFXVOLMAX - 1);
+static constexpr int kMusicVolumeStep = MUSIC_VOL_MAX_VALUE / (SLDR_MUSICVOLMAX - 1);
 
 // User input data for all devices
 UserInput mnu_input;
@@ -2064,10 +2094,11 @@ MNU_InitMenus(void)
 {
     pClearTextLine(Player + myconnectindex, TEXT_INFO_LINE(0));
 
-    slidersettings[sldr_mouse] = gs.MouseSpeed/(MOUSE_SENS_MAX_VALUE/SLDR_MOUSESENSEMAX);
+    slidersettings[sldr_mouse] = clamp(int(CONTROL_MouseSensitivity / kMouseSliderStep + .5f),
+                                      0, SLDR_MOUSESENSEMAX - 1);
 
-    slidersettings[sldr_sndfxvolume] = gs.SoundVolume / (FX_VOL_MAX_VALUE/SLDR_SNDFXVOLMAX);
-    slidersettings[sldr_musicvolume] = gs.MusicVolume / (MUSIC_VOL_MAX_VALUE/SLDR_MUSICVOLMAX);
+    slidersettings[sldr_sndfxvolume] = (gs.SoundVolume + kFxVolumeStep / 2) / kFxVolumeStep;
+    slidersettings[sldr_musicvolume] = (gs.MusicVolume + kMusicVolumeStep / 2) / kMusicVolumeStep;
     slidersettings[sldr_scrsize] = gs.BorderNum;
     slidersettings[sldr_brightness] = gs.Brightness;
     slidersettings[sldr_bordertile] = gs.BorderTile;
@@ -2077,6 +2108,9 @@ MNU_InitMenus(void)
         int i,newx=xdim,newy=ydim;
 
         buttonsettings[btn_videofs] = fullscreen;
+#if defined(EDUKE32_METAL_BACKEND) && defined(POLYMER)
+        buttonsettings[btn_videopolymer] = glrendmode == REND_POLYMER;
+#endif
 
         UpdateValidModes(bpp,fullscreen);
         for (i=0; i<numvalidbpps; i++)
@@ -3505,48 +3539,38 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
     {
     case sldr_mouse:
         barwidth = SLDR_MOUSESENSEMAX;
-        offset = slidersettings[sldr_mouse] += dir;
-
-        if (TEST(item->flags, mf_disabled))
-            break;
-
-        offset = max(offset, short(0));
-        offset = min(offset, short(SLDR_MOUSESENSEMAX-1));
-
-        slidersettings[sldr_mouse] = offset;
-
-        gs.MouseSpeed = offset * (MOUSE_SENS_MAX_VALUE/SLDR_MOUSESENSEMAX);
-        CONTROL_MouseSensitivity = float(gs.MouseSpeed) * (1.f/1024.f); // fix magic scale factor
+        offset = clamp(slidersettings[sldr_mouse] + dir, 0, SLDR_MOUSESENSEMAX - 1);
+        // Drawing the menu must preserve custom values between slider stops.
+        if (dir && offset != slidersettings[sldr_mouse])
+        {
+            slidersettings[sldr_mouse] = offset;
+            CONTROL_MouseSensitivity = offset * kMouseSliderStep;
+            gs.MouseSpeed = int(CONTROL_MouseSensitivity * kMouseSpeedScale);
+        }
         break;
 
     case sldr_sndfxvolume:
-        barwidth = SLDR_SNDFXVOLMAX;
-        offset = slidersettings[sldr_sndfxvolume] += dir;
-
-        if (TEST(item->flags, mf_disabled))
-            break;
-
-        offset = max(offset, short(0));
-        offset = min(offset, short(SLDR_SNDFXVOLMAX-1));
-
-        slidersettings[sldr_sndfxvolume] = offset;
-        gs.SoundVolume = FX_MIN + (offset * VOL_MUL);
-        FX_SetVolume(gs.SoundVolume);
-        break;
-
     case sldr_musicvolume:
-        barwidth = SLDR_MUSICVOLMAX;
-        offset = slidersettings[sldr_musicvolume] += dir;
-        if (TEST(item->flags, mf_disabled))
+    {
+        bool const music = item->slider == sldr_musicvolume;
+        barwidth = music ? SLDR_MUSICVOLMAX : SLDR_SNDFXVOLMAX;
+        offset = clamp(slidersettings[item->slider] + dir, 0, barwidth - 1);
+        if (!dir || offset == slidersettings[item->slider])
             break;
 
-        offset = max(offset, short(0));
-        offset = min(offset, short(SLDR_MUSICVOLMAX-1));
-
-        slidersettings[sldr_musicvolume] = offset;
-        gs.MusicVolume = MUSIC_MIN + (offset * VOL_MUL);
-        SetSongVolume(gs.MusicVolume);
+        slidersettings[item->slider] = offset;
+        if (music)
+        {
+            gs.MusicVolume = offset * kMusicVolumeStep;
+            SetSongVolume(gs.MusicVolume);
+        }
+        else
+        {
+            gs.SoundVolume = offset * kFxVolumeStep;
+            FX_SetVolume(gs.SoundVolume);
+        }
         break;
+    }
 
     case sldr_scrsize:
     {

@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-18.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 1997, 2005 - 3D Realms Entertainment
@@ -2383,6 +2385,9 @@ void SyncStatMessage(void); // sync.c
 void drawscreen(PLAYERp pp);    // draw.c
 void post_analyzesprites(void); // draw.c
 int COVERsetgamemode(int mode, int xdim, int ydim, int bpp);    // draw.c
+#if defined(EDUKE32_METAL_BACKEND) && defined(POLYMER)
+bool SW_ApplyMetalVideo(int renderer, int mode, int width, int height, int depth);
+#endif
 void ScreenCaptureKeys(void);   // draw.c
 
 int minigametext(int x,int y,const char *t,short dabits);  // jplayer.c

@@ -23,16 +23,16 @@ To verify just the current app, download its [ZIP checksum](https://github.com/a
 
 ## Engine patches
 
-I prepared [Metal review 1](https://github.com/ale-ehp/eduke32-metal/releases/tag/metal-review-1) against [EDuke32 r10673](https://github.com/ale-ehp/eduke32-metal/commit/0baaeaab4d4169e6842a45002298b4458aff49a0). These downloads are source changes for an existing EDuke32 checkout. The Mac app and dependency sources are in the table above.
+The [r10673 review guide](UPSTREAM-PROPOSAL.md) covers the two standalone patches, the Mac series and the tests for each change. I prepared [Metal review 1](https://github.com/ale-ehp/eduke32-metal/releases/tag/metal-review-1) against [EDuke32 r10673](https://github.com/ale-ehp/eduke32-metal/commit/0baaeaab4d4169e6842a45002298b4458aff49a0).
 
 | Scope | Inspect | Download |
 | --- | --- | --- |
 | Polymer voxel loading, rendering and lighting | [6 BUILD files and 1 VoidSW file](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...2018c3a8086b1fb5bbbad94158b08b72a9ee2e80) | [Voxel patch](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/EDuke32-r10673-Polymer-voxels.patch) |
-| Rotating bridge controllers | [2 game files](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...5bcc48b5c54b2670b84e1c1517d6191d78668f93) | [Bridge patch](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/EDuke32-r10673-Bridge-controllers.patch) |
+| Rotating bridges with upstream diagnostics | [2 game files](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...5bcc48b5c54b2670b84e1c1517d6191d78668f93) | [Bridge patch](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/EDuke32-r10673-Bridge-controllers.patch) |
 | Complete review series, including both changes | [9 commits](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...e5e2e4eaed210f65b833e61c56a102640447dfea) | [Mailbox](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/EDuke32-r10673-Metal-review.mbox) |
 
 [Patch checksums](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/SHA256SUMS) · [Application instructions and tests](UPSTREAM-PROPOSAL.md#apply-the-patches)
 
-Apply one standalone patch to a clean r10673 checkout, or start from that same revision and apply the mailbox once. It already contains both fixes. The bridge patch preserves the original map diagnostics. [Commit 6](https://github.com/ale-ehp/eduke32-metal/commit/51100b1538222872a8e811ab0e7c5d0708c0154a) also changes the log level for seven known Ion Fury markers.
+Apply the mailbox once to a clean r10673 checkout for the full series. It includes the voxel patch as commit 1. Commit 6 contains the bridge fix and [one port-specific change to map diagnostics](UPSTREAM-PROPOSAL.md#why-the-bridge-patch-differs-from-commit-6).
 
 The Mac release and the patch release each have their own `SHA256SUMS`. Keep the patches and their checksum list in a separate directory from the Mac archives.

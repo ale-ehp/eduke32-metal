@@ -1,27 +1,33 @@
 # Changes from EDuke32 r10673
 
-I traced two problems on the Mac back to EDuke32 r10673. Starting directly in Polymer leaves Ion Fury’s medkits flat. A rotating bridge with a missing pivot can later operate on an unrelated sprite. I separated those changes so each can be tested without building the Mac port.
+I traced two problems on the Mac back to [EDuke32 r10673](https://voidpoint.io/terminx/eduke32/-/commit/0baaeaab4d4169e6842a45002298b4458aff49a0). A direct Polymer launch leaves Ion Fury’s medkits flat. A rotating bridge with a missing pivot can later operate on an unrelated sprite. Both fixes can be reviewed and tested without Metal.
 
-Both standalone patches start at [Voidpoint’s r10673, `0baaeaab4`](https://voidpoint.io/terminx/eduke32/-/commit/0baaeaab4d4169e6842a45002298b4458aff49a0). That exact commit is also the parent of the first patch in the [nine-commit series](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...e5e2e4eaed210f65b833e61c56a102640447dfea). The distribution history stays on `main`.
-
-[Mac app, source and checksums](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.22-beta) · [Try it on a Mac](#try-it-on-a-mac) · [Patch downloads](https://github.com/ale-ehp/eduke32-metal/releases/tag/metal-review-1) · [Frame walkthrough](RENDERING.md)
+[Try 0.1.22 on a Mac](#try-it-on-a-mac) · [Mac app, source and checksums](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.22-beta) · [Review the Mac port](#review-series) · [Apply a patch](#apply-the-patches)
 
 ## Two independent changes
 
-| Patch against r10673 | Scope | Control |
+For EDuke32, start with the standalone patch for the problem you want to test. Each applies directly to `0baaeaab4`. The [full mailbox](#review-series) already includes both fixes.
+
+| Standalone patch | What changes | Relation to the Mac series |
 | --- | --- | --- |
-| [Polymer voxels](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...2018c3a8086b1fb5bbbad94158b08b72a9ee2e80) · [patch](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/EDuke32-r10673-Polymer-voxels.patch) | Six files in `source/build` and VoidSW’s `jsector.cpp`. Reuse EDuke32’s mesher, preserve texture orientation and bind face normals for Polymer’s light passes. | [Start on desktop GL](#desktop-gl-control) and disable replacements. The frame should return to the original sprite image. |
-| [Rotating bridges](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...5bcc48b5c54b2670b84e1c1517d6191d78668f93) · [patch](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/EDuke32-r10673-Bridge-controllers.patch) | Two game files. Wait for the pivot before registering a bridge controller. Check the sprite type, status and sector before toggling it. | [Exercise a recycled slot](TESTING.md#rotating-bridge-controllers) and a valid controller. |
+| **Polymer voxels** · [Diff](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...2018c3a8086b1fb5bbbad94158b08b72a9ee2e80) · [Download .patch](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/EDuke32-r10673-Polymer-voxels.patch) | Reuse EDuke32’s mesher at Polymer startup and supply normals for lighting. [Desktop GL test](#desktop-gl-control) | Same source changes as commit 1. |
+| **Rotating bridges** · [Diff](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...5bcc48b5c54b2670b84e1c1517d6191d78668f93) · [Download .patch](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/EDuke32-r10673-Bridge-controllers.patch) | Register a controller only after finding its pivot. Check its identity again on activation. [Recycled slot test](TESTING.md#rotating-bridge-controllers) | Same gameplay fix as [commit 6](#why-the-bridge-patch-differs-from-commit-6). The patch preserves r10673’s error reporting. |
 
 I compiled EDuke32 and VoidSW with `METAL_BACKEND=0` for each patch. For voxels I compared rendered frames on Apple OpenGL 2.1. For the bridge I tested the game logic in memory, without loading a map or opening a window. The dated comments record which upstream files I changed.
 
-The bridge failure spans two functions. `A_Spawn` wrote the controller index to `sector.hitag` before finding its pivot. The game could discard that controller and reuse its slot. By the time `G_OperateSectors` ran, a check for a live sprite could pass for the wrong actor. I tested both ends by [putting each original file back separately](TESTING.md#rotating-bridge-controllers).
+### Why the bridge patch differs from commit 6
 
-The [standalone bridge fix](https://github.com/ale-ehp/eduke32-metal/tree/review/bridge-logic-r10673) keeps the original map diagnostics. In [commit 6 of the series](https://github.com/ale-ehp/eduke32-metal/commit/51100b1538222872a8e811ab0e7c5d0708c0154a) I also changed the log level for seven unpaired Ion Fury rotators. The map fingerprint, sprite index, position and tag must all match. Edited maps still report the error. I also checked [saves and demo playback from 0.1.20](TESTING.md#saves-and-demos-from-0120).
+`A_Spawn` wrote the controller index to `sector.hitag` before finding its pivot. The game could discard that controller and reuse its slot. By the time `G_OperateSectors` ran, a check for a live sprite could pass for the wrong actor. I tested both functions by [putting each original file back separately](TESTING.md#rotating-bridge-controllers).
+
+I found [seven unpaired rotators](https://github.com/ale-ehp/eduke32-metal/issues/33) in Ion Fury and Aftershock. Only two were in bridge sectors. The controller checks use only sector and sprite state, so I kept the [standalone branch](https://github.com/ale-ehp/eduke32-metal/tree/review/bridge-logic-r10673) free of map-specific data.
+
+In [commit 6 of the Mac series](https://github.com/ale-ehp/eduke32-metal/commit/51100b1538222872a8e811ab0e7c5d0708c0154a) I also log those seven markers at `INFO`. The [map fingerprint, sprite index, position and tag](https://github.com/ale-ehp/eduke32-metal/blob/51100b1538222872a8e811ab0e7c5d0708c0154a/source/duke3d/src/game.cpp#L1447-L1482) must match. Edited maps and dynamically spawned sprites still take the [original error path](https://github.com/ale-ehp/eduke32-metal/blob/51100b1538222872a8e811ab0e7c5d0708c0154a/source/duke3d/src/game.cpp#L3323-L3335).
+
+[Compare the two files in Git](#inspect-the-published-commits) · [Saves and demo playback from 0.1.20](TESTING.md#saves-and-demos-from-0120)
 
 ## Review series
 
-The [`review/metal-r10673` branch](https://github.com/ale-ehp/eduke32-metal/tree/review/metal-r10673) includes both changes. I put the Finder launcher last so the engine changes can be reviewed separately. The launcher clears the legacy `ION_LOAD_BENCHMARK_SAVE` variable before `execv`. The review engines never read it.
+The [nine commits](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...e5e2e4eaed210f65b833e61c56a102640447dfea) on [`review/metal-r10673`](https://github.com/ale-ehp/eduke32-metal/tree/review/metal-r10673) start at `0baaeaab4`. I put the Finder launcher last so the engine changes can be reviewed separately. [Download the mailbox](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/EDuke32-r10673-Metal-review.mbox) · [Frame walkthrough](RENDERING.md)
 
 To build the Mac app or reproduce the camera tests, use the [0.1.22 distribution source](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.22-beta/EDuke32-Metal-0.1.22-beta-source.tar.gz). It includes the dependency sources, manifest generator, packaging scripts and [optional QA engines](BUILD.md#build-the-qa-engines). The review branch omits those tools and the engine benchmark. Supply game data separately.
 
@@ -32,32 +38,49 @@ To build the Mac app or reproduce the camera tests, use the [0.1.22 distribution
 | [3 · `58d0b57d3`](https://github.com/ale-ehp/eduke32-metal/commit/58d0b57d36e8d628d1d844c64468d1cf804de061) | Native Polymost | Indexed ART, palette lookups, ordered draw batching and the individual-draw fallback. [Compare the 4K readbacks](TESTING.md#native-metal-draw-counts). |
 | [4 · `d7d662403`](https://github.com/ale-ehp/eduke32-metal/commit/d7d662403c4a1926c5aaadd4c142d14743ed6b80) | Polymer traversal | Clip each portal to the inherited bounds. At the [eye-plane crossing](TESTING.md#polymer-portal-control), retain the neighboring sector. |
 | [5 · `da4937b5b`](https://github.com/ale-ehp/eduke32-metal/commit/da4937b5bb32788ce1a384c9f8b1f8b33465d472) | CoreAudio | Device UID selection, silent mixer clock and cleanup after partial startup. |
-| [6 · `51100b153`](https://github.com/ale-ehp/eduke32-metal/commit/51100b1538222872a8e811ab0e7c5d0708c0154a) | Bridge controllers | Gameplay fix. The standalone patch above isolates the controller checks. This commit also classifies the seven known unpaired markers. |
+| [6 · `51100b153`](https://github.com/ale-ehp/eduke32-metal/commit/51100b1538222872a8e811ab0e7c5d0708c0154a) | Bridge controllers and Ion Fury diagnostics | [Compare the general fix with the Mac-specific logging change](#why-the-bridge-patch-differs-from-commit-6). |
 | [7 · `8adec961d`](https://github.com/ale-ehp/eduke32-metal/commit/8adec961d35ea19cb71aa4a8747e53c44d25e217) | EDuke32 | Setup, profile persistence, renderer switching, save thumbnails, audio startup and game-specific compatibility. |
 | [8 · `83f911d3e`](https://github.com/ale-ehp/eduke32-metal/commit/83f911d3ef2a6f19104c6cf680cff1a52ad76594) | VoidSW | Video settings, display layout and audio shutdown on the shared compatibility path. |
-| [9 · `e5e2e4eae`](https://github.com/ale-ehp/eduke32-metal/commit/e5e2e4eaed210f65b833e61c56a102640447dfea) | Finder launcher | Downstream app code for archive discovery, output selection, dependency verification and repair. |
+| [9 · `e5e2e4eae`](https://github.com/ale-ehp/eduke32-metal/commit/e5e2e4eaed210f65b833e61c56a102640447dfea) | Finder launcher | Archive discovery, output selection, dependency verification and repair. The launcher clears `ION_LOAD_BENCHMARK_SAVE` before `execv`. The review engines never read it. |
 
 ## Apply the patches
 
-Download the files from [Metal review 1](https://github.com/ale-ehp/eduke32-metal/releases/tag/metal-review-1). In a clean EDuke32 clone with the original commit available, choose **one** of the commands below for each fresh branch. Set `patches` to the download directory. To verify all three files, run `shasum -c SHA256SUMS` in that directory.
+Download the file you want from [Metal review 1](https://github.com/ale-ehp/eduke32-metal/releases/tag/metal-review-1). With all three files and the patch release’s `SHA256SUMS` in the same directory, `shasum -c SHA256SUMS` verifies the set. In a clean EDuke32 clone that contains r10673, set `patches` to the download directory and choose one block below.
 
 ```sh
 patches="/path/to/downloads"
-git switch -c review-local 0baaeaab4d4169e6842a45002298b4458aff49a0
-
-# Choose one
-git am "$patches/EDuke32-r10673-Polymer-voxels.patch"
-# git am "$patches/EDuke32-r10673-Bridge-controllers.patch"
-# git -c core.whitespace=cr-at-eol am --keep-cr "$patches/EDuke32-r10673-Metal-review.mbox"
 ```
 
-The mailbox already contains both fixes. Use `--keep-cr` to preserve CRLF in `GameListSource.game.h`, `GameListSource.game.mm` and `startosx.game.mm`. Git can print `quoted CRLF detected`. I applied the mailbox to a clean worktree and compared the Git trees after each commit. After `git am`, check `git rev-parse 'HEAD^{tree}'`. Commit IDs can differ with the committer and date.
+**Rotating bridges only** · Keeps upstream diagnostics.
+
+```sh
+git switch -c review-bridges 0baaeaab4d4169e6842a45002298b4458aff49a0 &&
+    git am "$patches/EDuke32-r10673-Bridge-controllers.patch"
+```
+
+**Polymer voxels only** · Uses desktop OpenGL.
+
+```sh
+git switch -c review-voxels 0baaeaab4d4169e6842a45002298b4458aff49a0 &&
+    git am "$patches/EDuke32-r10673-Polymer-voxels.patch"
+```
+
+**Complete Mac series** · Includes both fixes and the Ion Fury diagnostic change.
+
+```sh
+git switch -c review-mac 0baaeaab4d4169e6842a45002298b4458aff49a0 &&
+    git -c core.whitespace=cr-at-eol am --keep-cr "$patches/EDuke32-r10673-Metal-review.mbox"
+```
+
+The mailbox needs `--keep-cr` to preserve CRLF in `GameListSource.game.h`, `GameListSource.game.mm` and `startosx.game.mm`. Git can print `quoted CRLF detected`. I compared the Git trees after each commit. Use `git rev-parse 'HEAD^{tree}'` to check the result after `git am`. Commit IDs can differ with the committer and date.
 
 | Applied change | Expected Git tree |
 | --- | --- |
 | Voxels alone | `ca8050a488264748052881d7dab57ccd172adb1d` |
 | Bridges alone | `ca835ee38bc483421e11901dcbaca61efd9aca3c` |
 | Complete mailbox | `fcd6d0effae4e4c20b6b229f1d7ca52a407e337a` |
+
+### Inspect the published commits
 
 To inspect the changes without applying mail, clone the review branch and compare against its base.
 
@@ -67,6 +90,15 @@ cd eduke32-review
 git log --reverse --oneline 0baaeaab4..HEAD
 git diff --stat 0baaeaab4..HEAD
 ```
+
+To isolate the difference between the bridge patch and commit 6, run these commands in that clone. The first five commits leave both files untouched. Restricting the comparison to them excludes the unrelated rendering and audio changes.
+
+```sh
+git fetch --no-tags origin review/bridge-logic-r10673
+git diff FETCH_HEAD 51100b153 -- source/duke3d/src/game.cpp source/duke3d/src/sector.cpp
+```
+
+`sector.cpp` is byte-identical. The diff in `game.cpp` shows the marker table, the check for a map-loaded sprite and the choice of log level. Both versions discard an unpaired controller without writing its index to the sector.
 
 ## Try it on a Mac
 

@@ -32,7 +32,7 @@ In [r10673](https://github.com/ale-ehp/eduke32-metal/blob/0baaeaab4d4169e6842a45
 
 I [moved registration after the pivot lookup](https://github.com/ale-ehp/eduke32-metal/commit/5bcc48b5c54b2670b84e1c1517d6191d78668f93). On activation, `G_OperateSectors` checks that the sprite still belongs to this sector and has `STAT_EFFECTOR`, tile `SECTOREFFECTOR` and lotag `SE_0_ROTATING_SECTOR`. The [gameplay fix](https://github.com/ale-ehp/eduke32-metal/issues/33) shipped in 0.1.21. The [0.1.22 test](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.22-beta/scripts/test-rotating-bridge.py) covers activation. On `main` I extended the [same test](../scripts/test-rotating-bridge.py) to cover registration.
 
-The test builds a sector in memory with tag 73, one pivot tagged 41 and two rotators tagged 42 and 41. I linked one original source file at a time against the same app objects so a failure in `A_Spawn` could not hide the activation bug.
+The test builds a sector in memory with tag 73, one pivot tagged 41 and two rotators tagged 42 and 41. I linked one original source file at a time against the same app objects so a failure in `A_Spawn` could not hide the activation bug. The test needs no Ion Fury map or [map-specific logging change](UPSTREAM-PROPOSAL.md#why-the-bridge-patch-differs-from-commit-6).
 
 | Function | Input | r10673 | Corrected |
 | --- | --- | --- | --- |

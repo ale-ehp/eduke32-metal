@@ -1,5 +1,46 @@
 # Compatibility and testing
 
+## 0.1.22 Beta
+
+I ran these checks on 30 December 2026 on an Apple M4 Pro with 12 CPU cores, 16 GPU cores and 24 GiB of unified memory, running macOS 27.2.1. I used Xcode 27.2 and a macOS 14 deployment target. [A second Mac](https://github.com/ale-ehp/eduke32-metal/issues/7) would provide an independent hardware check.
+
+| Check | Result |
+| --- | --- |
+| App and QA builds | The SHA-256 hashes of both app engines stayed unchanged after building `eduke32-qa` and `voidsw-qa`. The app engines contained none of the [checked test controls](../scripts/engine_profiles.py). |
+| App ZIP | A fresh extraction passed the arm64, signature, minimum OS, library path and repair payload checks. The launcher reported the M4 Pro. The app is ad hoc signed. |
+| Normal renderer objects | I relinked the normal objects with a temporary SDL layer that keeps the window hidden. Duke Shareware entered E1L1 in all four modes. Ion Fury entered Z3A1 in native Polymost and Polymer. VoidSW loaded `$bullet.map` in Polymost and Polymer through ANGLE. |
+| Native draw batching | The individual and batched paths matched for [12 images at 4K](#native-metal-draw-counts). |
+| Polymer | The [portal crossing](#polymer-portal-control), [voxel replacement](#polymer-voxel-check) and [separate light control](#controlled-light-on-voxel-models) repeated the 0.1.21 results with filters 0 and 5 for the voxel cases. |
+| Camera and startup probes | All 14 [return cases](#exact-return-frames) passed, along with the map startup, mirror order and four-launch [lighting checks](#startup-and-polymer-lighting-across-launches). |
+| Accelerated map tours | Both renderers completed 41 Atomic maps, 26 outdoor Atomic starts with noclip, and all 44 Ion Fury and Aftershock entries. I checked the menu pause and direct map jump in both Ion Fury runs. |
+| Build without Metal | EDuke32 and VoidSW linked with `METAL_BACKEND=0`. I also compiled both engines at each step of the [review series](UPSTREAM-PROPOSAL.md#review-series). |
+
+The camera tests and accelerated tours use the [separate QA engines](BUILD.md#build-the-qa-engines). These checks cover selected views and state transitions. My [full playthroughs](#manual-playthroughs) took place during development.
+
+### Rotating bridge controllers
+
+In [r10673](https://github.com/ale-ehp/eduke32-metal/blob/0baaeaab4d4169e6842a45002298b4458aff49a0/source/duke3d/src/sector.cpp#L598-L610), a rotating bridge stores its controller’s sprite index in `sector.hitag`. The spawn code wrote that index before finding the pivot. If the pivot was absent, the game discarded the controller and could reuse its slot. `E_SpriteIsValid` then saw a live sprite. Activating the bridge toggled the unrelated actor’s `extra` field.
+
+I [moved registration after the pivot lookup](https://github.com/ale-ehp/eduke32-metal/commit/5bcc48b5c54b2670b84e1c1517d6191d78668f93). On activation, `G_OperateSectors` checks that the sprite still belongs to this sector and has `STAT_EFFECTOR`, tile `SECTOREFFECTOR` and lotag `SE_0_ROTATING_SECTOR`. The [gameplay fix](https://github.com/ale-ehp/eduke32-metal/issues/33) shipped in 0.1.21. I added a [regression test](../scripts/test-rotating-bridge.py) in 0.1.22.
+
+I linked the original and corrected `sector.cpp` separately against the same app objects. In both runs sector 1 referenced slot 7. A valid controller toggled `1 → 3 → 1`. After reusing the slot for `STAT_ACTOR`, the original code changed `1 → 3`. The corrected code left it at `1`. The test also rejects an invalid or freed slot, a different sector, a different tile and a pivot in place of a controller.
+
+Run the test from the distribution source. No game files are needed. The optional second command uses the [review clone](UPSTREAM-PROPOSAL.md#apply-the-patches) to supply the original file. The script checks its SHA-256 before compiling it.
+
+```sh
+./build-metal.sh
+python3 -B scripts/test-rotating-bridge.py
+original="$(mktemp)"
+git -C ../eduke32-review show 0baaeaab4:source/duke3d/src/sector.cpp > "$original"
+python3 -B scripts/test-rotating-bridge.py --reference "$original"
+```
+
+### Saves and demos from 0.1.20
+
+I made two saves with the published 0.1.20 engine on the affected Ion Fury maps `maps/z3a4.map` and `maps/arrange/z3a4.map`. The old engine reported the unpaired effector in both maps. I loaded copies of both saves in 0.1.22 QA and completed five seconds of scripted motion in native Polymost and Polymer on each map. I also loaded an older Aftershock save in native Polymost.
+
+I recorded a short Duke Atomic E1L1 demo in 0.1.20 using a local CON event to end the level. The 0.1.20 engine and 0.1.22 QA both read 123 game ticks and exited normally. This checks playback of that file. I did not compare every simulation state or exercise a bridge inside the demo.
+
 ## 0.1.21 Beta
 
 ### Manual playthroughs
@@ -20,9 +61,27 @@ Apple M4 Pro, macOS 27.2.1. Game data and saves stay local. The [Mac review guid
 | [Audio startup](https://github.com/ale-ehp/eduke32-metal/issues/36) | Simulated device failure during a nine-second Ion Fury launch, with effects enabled | The device error remained visible. False reports of corrupt effects went from 817 to zero. A separate device-free test exercised two failures, a silent retry and shutdown. |
 | App ZIP | Clean extraction, arm64, signatures, dependencies and offline repair | All nine signed binaries passed inspection. The eight files in the recovery archive matched their installed copies byte for byte. |
 
+### Native Polymost and ANGLE
+
+I ran the [0.1.21 app](RELEASES.md#mac-builds) on 30 December 2026 on the M4 Pro above. The two profiles share a single EDuke32 executable. Each table entry gives the median completed frames per second over six runs, with the full range in parentheses. The ratio divides the two medians. I did not control other applications or GPU clock speed. The 0.1.22 player build omits these benchmark controls.
+
+| Scene | Native Metal | GL4ES and ANGLE | Ratio |
+| --- | ---: | ---: | ---: |
+| Duke Shareware E1L1 | 1,684.68 (1,682.97–1,686.62) | 1,033.76 (1,031.53–1,035.58) | 1.63× |
+| Aftershock `10_town_1` spawn | 485.65 (482.66–491.30) | 225.76 (223.60–229.27) | 2.15× |
+| Aftershock save A | 330.49 (304.93–332.57) | 90.19 (88.81–90.47) | 3.66× |
+
+[All 36 runs in order](measurements/polymost-backends-0.1.21.csv) · [Reproduction commands](BUILD.md#compare-the-two-polymost-paths) · [Timing code](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L1616-L1658)
+
+I alternated which profile ran first in six consecutive pairs for each scene. The test used a fresh profile, a hidden 3840 × 2160 target, default nearest filtering, no sound, `r_maxfps -2` and `r_vsync 0`. After a three-second warmup, I drained the GPU queue, applied five seconds of scripted motion and waited for the last submitted frame. Each rate is `frames × 10⁹ / elapsed_ns`. The CSV keeps frame counts, elapsed nanoseconds and both endpoints. Start coordinates agree within each scene. Endpoints vary because input and simulation advance with elapsed time.
+
+The first two scenes require the game archives alone. The third uses a private save. I kept its slowest native run (304.93 FPS) in the sample. The Duke Shareware GRP CRC32 was `983ad923`, and the Aftershock GRP CRC32 was `e175fb41`. The executable SHA-256 was `7dcf4820783f17ca7ed8ba1d3c599f89152b96a7c2219af3bf2f99b884501405`.
+
+Both profiles report renderer 3. Native Polymost reads [indexed ART](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/include/polymost.h#L148-L160) and batches compatible geometry into private Metal targets. The GL path expands ART and draws into a 4K EGL pbuffer through GL4ES and ANGLE. A driver string alone cannot distinguish them. I checked the [active target](RENDERING.md#identifying-the-active-renderer) for each run. These figures cover CPU simulation, submission and GPU completion on one Mac. Presentation, input latency and visual equivalence between the two renderers are outside this measurement.
+
 ### Native Metal draw counts
 
-I ran this comparison after release, using the [0.1.21 renderer](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm) and the [current test script](../scripts/qa-metal-returns.py). The new `--batches` option is in `main`. I built the tagged engines separately and repeated the measurements with the same probe. The counters and all 12 pairs of frame hashes agreed.
+I ran this comparison after release, using the [0.1.21 renderer](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm) and the [current test script](../scripts/qa-metal-returns.py). The new `--batches` option is in `main`. I built the tagged engines separately and repeated the measurements with the same probe at the time. For a current checkout, build with `--qa` before running a camera probe. The counters and all 12 pairs of frame hashes agreed.
 
 On my M4 Pro (12 CPU cores, 16 GPU cores, 24 GiB, macOS 27.2.1, Xcode 27.2), the probe reported unified memory, Tier 2 argument buffers and memoryless depth. I used Duke Nukem 3D Shareware 1.3D (`983ad923`) and Ion Fury with Aftershock (`e175fb41`). Both identifiers are GRP CRC32 values.
 
@@ -39,7 +98,7 @@ The [measurement CSV](measurements/polymost-0.1.21.csv) contains the camera coor
 
 Each row had the same counts with `r_texfilter 0` and `5`. The counter increments at [`drawPrimitives`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L1054-L1055) for the scene, including sprites, overlays and text. The separate compositor triangle is excluded. Readback includes the compositor output. For timing, use the [motion benchmark](BUILD.md#measure-offscreen-throughput).
 
-Use a current checkout. After `./build-metal.sh` and `./scripts/fetch-angle.sh`, run either command with your own game files. The first requires only `duke/DUKE3D.GRP`. The second requires `fury/fury.grp` and `fury/fury.grpinfo` with Aftershock.
+Use a current checkout. After `./build-metal.sh --qa` and `./scripts/fetch-angle.sh`, run either command with your own game files. The first requires only `duke/DUKE3D.GRP`. The second requires `fury/fury.grp` and `fury/fury.grpinfo` with Aftershock.
 
 ```sh
 python3 -B scripts/qa-metal-returns.py /path/to/data --batches duke
@@ -64,7 +123,7 @@ In a temporary build I made `polymer_eyeinportal` return false for the control r
 
 The ordinary A → B → C → A check alone would miss this failure. Both runs return to A exactly. To test B, the script samples one pixel in 127 and computes the mean absolute RGB channel difference `d`. It flags a discontinuity when `min(d(A,B), d(B,C)) > 5 + 2d(A,C)` on the 0–255 scale. The smaller neighbor difference was 0.26 with the fix and 46.35 with the eye test bypassed. The threshold was 6.14 in both runs. This threshold is specific to the three adjacent views.
 
-After building `main` and fetching ANGLE, use the same local `fury/` directory as the medkit test. The negative control is compiled only into the temporary probe.
+After [building the QA engines](BUILD.md#build-the-qa-engines) and fetching ANGLE, use the same local `fury/` directory as the medkit test. The negative control is compiled only into the temporary probe.
 
 ```sh
 python3 -B scripts/qa-metal-returns.py /path/to/data --portal-only
@@ -85,7 +144,7 @@ These counts describe the local test installation. Other data revisions may diff
 
 The medkit comparison above measures the geometry change. In the fixed view no dynamic light reached the medkits. To measure lighting separately, the [point light probe](../scripts/qa-voxel-light.py) keeps the models on and adds a light at the medkit camera in sector 674. Its color is RGB (255, 128, 48) and its range is 4096 map units. Only the second view suppresses the light contribution to voxel geometry. Other surfaces remain lit.
 
-From the root of a built and packaged checkout, use the same local `fury/` directory as in the voxel comparison.
+From the root of a [QA checkout](BUILD.md#build-the-qa-engines), use the same local `fury/` directory as in the voxel comparison.
 
 ```sh
 python3 -B scripts/qa-voxel-light.py /path/to/data
@@ -98,13 +157,13 @@ In the medkit area, 16,024 of 42,640 RGB samples changed with filter 0 and 16,03
 Use a local copy of Duke Nukem 3D Atomic Edition. The normal route reads the GRP directory and requires all 41 maps. The outdoor coordinates are specific to Atomic 1.4, CRC32 `f514a6ac`.
 
 ```sh
-app="./dist/EDuke32 Metal Beta.app"
+engine="./eduke32-qa"
 grp="/path/to/duke3d.grp"
-python3 -B scripts/duke-atomic-tour.py --app "$app" --grp "$grp" --check
-python3 -B scripts/duke-atomic-tour.py --app "$app" --grp "$grp" --outdoors --noclip --check
+python3 -B scripts/duke-atomic-tour.py --app "$engine" --grp "$grp" --check
+python3 -B scripts/duke-atomic-tour.py --app "$engine" --grp "$grp" --outdoors --noclip --check
 ```
 
-Remove `--check` to play for 20 seconds per map in native Polymost and then Polymer. The tour uses separate profiles in `dist/atomic-tour/` and enables invincibility on entry. Start moving or press **G**. **Esc** pauses, **B** restarts the current map, **Page Up** and **Page Down** change maps, and **K** records a location in `markers.csv`. **U** displays the active renderer. The last Polymer map stays open. Use `--polymer-only` for a single Polymer pass.
+Use `--app "dist/EDuke32 Metal Beta.app"` and remove `--check` to play for 20 seconds per map in native Polymost and then Polymer. The tour uses separate profiles in `dist/atomic-tour/` and enables invincibility on entry. Start moving or press **G**. **Esc** pauses, **B** restarts the current map, **Page Up** and **Page Down** change maps, and **K** records a location in `markers.csv`. **U** displays the active renderer. The last Polymer map stays open. Use `--polymer-only` for a single Polymer pass.
 
 With `--noclip` the tour also supplies a jetpack on every map. **J** toggles flight, **Space** climbs and **Left Ctrl** descends with the default bindings.
 
@@ -149,7 +208,7 @@ All 407 runs returned to the starting image byte for byte. The number of runs wi
 
 ### Exact return frames
 
-After `./build-metal.sh` and `./scripts/fetch-angle.sh` (or packaging the app), use `python3 -B scripts/qa-metal-returns.py /path/to/data`. The 14 cases cover repeatable rendering, the [Shadow Warrior status-bar border](https://github.com/ale-ehp/eduke32-metal/issues/31) and [Polymer voxels](https://github.com/ale-ehp/eduke32-metal/issues/39). Use the following local data directories.
+After `./build-metal.sh --qa` and `./scripts/fetch-angle.sh` (or packaging the app), use `python3 -B scripts/qa-metal-returns.py /path/to/data`. The 14 cases cover repeatable rendering, the [Shadow Warrior status-bar border](https://github.com/ale-ehp/eduke32-metal/issues/31) and [Polymer voxels](https://github.com/ale-ehp/eduke32-metal/issues/39). Use the following local data directories.
 
 | Directory | Files | Profiles |
 | --- | --- | --- |
@@ -197,7 +256,7 @@ If you walk back into an earlier sector, you can play there for the rest of the 
 
 Tour jumps clear the previous map's wall origins and sector flags. Ion Fury then initializes the new map or restores its saved state on a return visit. Start a fresh tour to use this fix. Older tour saves can already contain coordinates from another map.
 
-Add `--check` to the launch command for a hidden, silent test of the menu pause, an accelerated tour and a direct jump. On first entry to each of the 44 maps, the test compares every cached wall origin with the loaded wall coordinates before moving sectors activate. It also simulates the exit from Nukage Nightmare to D.C. Meltdown and checks that you can move there and in The Washington Institute. It verifies voxel mesh generation at startup and the requested renderer on every entry. Include `--renderer polymer` to test Polymer. With `--god` it checks the confirmation on all 44 maps. The test removes its own profiles and leaves the visible session alone.
+Use `--engine ./eduke32-qa --check` with the same data directory for a hidden, silent test of the menu pause, an accelerated tour and a direct jump. On first entry to each of the 44 maps, the test compares every cached wall origin with the loaded wall coordinates before moving sectors activate. It also simulates the exit from Nukage Nightmare to D.C. Meltdown and checks that you can move there and in The Washington Institute. It verifies voxel mesh generation at startup and the requested renderer on every entry. Include `--renderer polymer` to test Polymer. With `--god` it checks the confirmation on all 44 maps. The test removes its own profiles and leaves the visible session alone.
 
 ## 0.1.20 Beta
 

@@ -1,8 +1,66 @@
-# Reviewing the macOS and Metal changes
+# Changes from EDuke32 r10673
 
-I started from **EDuke32 r10673-0baaeaab4**. The [Polymer voxel patch](#ion-fury-voxels-in-polymer) can run on a desktop GL build. The native Polymost path depends on the macOS surface code. I kept Polymost’s wall ordering and clipping on the CPU.
+I based this port on [Voidpoint’s `0baaeaab4`](https://voidpoint.io/terminx/eduke32/-/commit/0baaeaab4d4169e6842a45002298b4458aff49a0). For review I split the engine and launcher changes into [nine commits](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...e5e2e4eaed210f65b833e61c56a102640447dfea) with that exact Git commit as the parent of the first patch. The distribution history stays on `main`.
 
-[0.1.21 Beta app and checksums](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.21-beta) · [Tagged source](https://github.com/ale-ehp/eduke32-metal/tree/v0.1.21-beta) · [Delta from 0.1.20](https://github.com/ale-ehp/eduke32-metal/compare/v0.1.20-beta...v0.1.21-beta) · [Frame walkthrough](RENDERING.md)
+[Mac app, source and checksums](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.22-beta) · [Try it on a Mac](#try-it-on-a-mac) · [Patch downloads](https://github.com/ale-ehp/eduke32-metal/releases/tag/metal-review-1) · [Frame walkthrough](RENDERING.md)
+
+## Two independent changes
+
+| Patch against r10673 | Scope | Control |
+| --- | --- | --- |
+| [Polymer voxels](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...2018c3a8086b1fb5bbbad94158b08b72a9ee2e80) · [patch](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/EDuke32-r10673-Polymer-voxels.patch) | Six files in `source/build` and VoidSW’s `jsector.cpp`. Reuse EDuke32’s mesher, preserve texture orientation and bind face normals for Polymer’s light passes. | [Start on desktop GL](#desktop-gl-control) and disable replacements. The frame should return to the original sprite image. |
+| [Rotating bridges](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...5bcc48b5c54b2670b84e1c1517d6191d78668f93) · [patch](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/EDuke32-r10673-Bridge-controllers.patch) | Two game files. Wait for the pivot before registering a bridge controller. Check the sprite type, status and sector before toggling it. | [Exercise a recycled slot](TESTING.md#rotating-bridge-controllers) and a valid controller. |
+
+Both patches use upstream APIs. I compiled EDuke32 and VoidSW with `METAL_BACKEND=0` for each patch on macOS. The dated “Modified for the EDuke32 Metal beta” lines record provenance. Neither patch links Metal.
+
+The standalone bridge patch preserves the original map diagnostics. The complete series also [changes the diagnostic for known Ion Fury markers](https://github.com/ale-ehp/eduke32-metal/compare/5bcc48b5c54b2670b84e1c1517d6191d78668f93..47d1ae3469612d2fd5d5eef372a62d0a38a0ac62). Only seven matching map fingerprints, sprite indices, positions and tags qualify. Edited maps retain the normal error. I also checked [saves and demo playback from 0.1.20](TESTING.md#saves-and-demos-from-0120).
+
+## Review series
+
+The [`review/metal-r10673` branch](https://github.com/ale-ehp/eduke32-metal/tree/review/metal-r10673) includes both independent changes. It excludes the engine benchmark, scripted camera, vendored libraries, packaging scripts and game data. The launcher clears the legacy `ION_LOAD_BENCHMARK_SAVE` variable before `execv`. The review engines never read it. It contains the Finder launcher sources so the boundary with the engine is visible. The [distribution source](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.22-beta/EDuke32-Metal-0.1.22-beta-source.tar.gz) supplies the pinned dependencies, manifest generator, packaging and opt-in QA build.
+
+| Commit | Scope | What to inspect |
+| --- | --- | --- |
+| [1 · `2018c3a80`](https://github.com/ale-ehp/eduke32-metal/commit/2018c3a8086b1fb5bbbad94158b08b72a9ee2e80) | Polymer voxels | Mesh lifetime, model precedence, pivot, winding and per-light normals. |
+| [2 · `3fae4be2a`](https://github.com/ale-ehp/eduke32-metal/commit/3fae4be2a23c2328f19a4c0e833779888d5ab267) | SDL and EGL | SDL owns the window. Native presentation moves ANGLE to a 1 × 1 pbuffer. The next commit enables both Objective-C++ objects together. |
+| [3 · `58d0b57d3`](https://github.com/ale-ehp/eduke32-metal/commit/58d0b57d36e8d628d1d844c64468d1cf804de061) | Native Polymost | Indexed ART, palette lookups, ordered draw batching and the individual-draw fallback. [Compare the 4K readbacks](TESTING.md#native-metal-draw-counts). |
+| [4 · `d7d662403`](https://github.com/ale-ehp/eduke32-metal/commit/d7d662403c4a1926c5aaadd4c142d14743ed6b80) | Polymer traversal | Clip each portal to the inherited bounds. At the [eye-plane crossing](TESTING.md#polymer-portal-control), retain the neighboring sector. |
+| [5 · `da4937b5b`](https://github.com/ale-ehp/eduke32-metal/commit/da4937b5bb32788ce1a384c9f8b1f8b33465d472) | CoreAudio | Device UID selection, silent mixer clock and cleanup after partial startup. |
+| [6 · `51100b153`](https://github.com/ale-ehp/eduke32-metal/commit/51100b1538222872a8e811ab0e7c5d0708c0154a) | Bridge controllers | Gameplay fix. The standalone patch above isolates the controller checks. This commit also classifies the seven known unpaired markers. |
+| [7 · `8adec961d`](https://github.com/ale-ehp/eduke32-metal/commit/8adec961d35ea19cb71aa4a8747e53c44d25e217) | EDuke32 | Setup, profile persistence, renderer switching, save thumbnails, audio startup and game-specific compatibility. |
+| [8 · `83f911d3e`](https://github.com/ale-ehp/eduke32-metal/commit/83f911d3ef2a6f19104c6cf680cff1a52ad76594) | VoidSW | Video settings, display layout and audio shutdown on the shared compatibility path. |
+| [9 · `e5e2e4eae`](https://github.com/ale-ehp/eduke32-metal/commit/e5e2e4eaed210f65b833e61c56a102640447dfea) | Finder launcher | Downstream app code for archive discovery, output selection, dependency verification and repair. |
+
+## Apply the patches
+
+Download the files from [Metal review 1](https://github.com/ale-ehp/eduke32-metal/releases/tag/metal-review-1). In a clean EDuke32 clone with the original commit available, choose **one** of the commands below for each fresh branch. Set `patches` to the download directory. To verify all three files, run `shasum -c SHA256SUMS` in that directory.
+
+```sh
+patches="/path/to/downloads"
+git switch -c review-local 0baaeaab4d4169e6842a45002298b4458aff49a0
+
+# Choose one
+git am "$patches/EDuke32-r10673-Polymer-voxels.patch"
+# git am "$patches/EDuke32-r10673-Bridge-controllers.patch"
+# git -c core.whitespace=cr-at-eol am --keep-cr "$patches/EDuke32-r10673-Metal-review.mbox"
+```
+
+The mailbox already contains both fixes. Use `--keep-cr` to preserve CRLF in `GameListSource.game.h`, `GameListSource.game.mm` and `startosx.game.mm`. Git can print `quoted CRLF detected`. I applied the mailbox to a clean worktree and compared the Git trees after each commit. After `git am`, check `git rev-parse 'HEAD^{tree}'`. Commit IDs can differ with the committer and date.
+
+| Applied change | Expected Git tree |
+| --- | --- |
+| Voxels alone | `ca8050a488264748052881d7dab57ccd172adb1d` |
+| Bridges alone | `ca835ee38bc483421e11901dcbaca61efd9aca3c` |
+| Complete mailbox | `fcd6d0effae4e4c20b6b229f1d7ca52a407e337a` |
+
+To inspect the changes without applying mail, clone the review branch and compare against its base.
+
+```sh
+git clone --single-branch --branch review/metal-r10673 https://github.com/ale-ehp/eduke32-metal.git eduke32-review
+cd eduke32-review
+git log --reverse --oneline 0baaeaab4..HEAD
+git diff --stat 0baaeaab4..HEAD
+```
 
 ## Try it on a Mac
 
@@ -28,39 +86,26 @@ echo "$EDUKE32_METAL_BETA_SUPPORT"
 
 For a repeatable comparison, see the [4K camera checks](TESTING.md#exact-return-frames) and [Ion Fury tour](TESTING.md#playable-ion-fury-tour). The tour reserves **U** to report the active mode. Run the switching test in a normal game.
 
-## Suggested review order
-
-I would review the surface switch first. The native renderer assumes it has exclusive access to the drawable while ANGLE is bound to the pbuffer.
-
-| Boundary | Change | What to check |
-| --- | --- | --- |
-| [SDL](../source/build/src/sdlayer.cpp) and [Metal surfaces](../source/build/src/metal_backend.mm#L375-L405) | The compatibility context stays alive on a 1 × 1 EGL pbuffer while native Polymost owns presentation. The switch drains pending native work and restores the swap interval. | Change modes and resize while windowed. Check the first displayed frame for old color, an empty HUD or a second swap. |
-| [Mode persistence](../source/duke3d/src/config.cpp), [Setup](../source/duke3d/src/startosx.game.mm) and [in-game menu](../source/duke3d/src/menus.cpp) | Restore `MetalRenderer` and `MetalUHD` before allocating the target. | Quit and reopen in each mode. Verify the internal resolution separately from the drawable size. [Link both engines without Metal](BUILD.md#check-the-build-without-game-data). |
-| [Polymost fans](../source/build/src/polymost.cpp#L3595-L3637) and [Metal submission](../source/build/src/polymost_metal.mm#L968-L1056) | Carry the material index with each vertex and merge contiguous draws that share GPU state. | [Disable batching](TESTING.md#native-metal-draw-counts). The command count should change while every BGRA8 sample stays identical. |
-| [Polymer portal traversal](../source/build/src/polymer.cpp#L2087-L2140) | Test the camera against the segment and the opening height before projecting a portal through the eye. | [Cross wall 6111](TESTING.md#polymer-portal-control). Only the middle position should change when the eye test is bypassed. |
-| [Polymer voxel patch](https://github.com/ale-ehp/eduke32-metal/commit/bf9e96229eba69595b6279ec34c958ca592d140d) | Share mesh loading with Polymost. Keep the normal buffer and lighting in Polymer. | Start directly in Polymer. Check an on/off transition and the separate point light control. |
-
-I would keep the Finder launcher, audio output picker, dependency repair, distribution scripts, vendored libraries and test tours outside the first platform patch.
-
 ## Ion Fury voxels in Polymer
 
-The game supplies the voxel data. In r10673, Classic can draw it in software and Polymost uses [`vox2poly`](../source/build/src/voxmodel.cpp#L428-L528). I reused that mesher. The integration changes three parts of the path.
+The game supplies the voxel data. In r10673, Classic can draw it in software and Polymost uses [`vox2poly`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/voxmodel.cpp#L428-L528). I reused that mesher. The integration changes three parts of the path.
 
-1. **Startup and lifetime.** [`videoProcessVoxels`](../source/build/src/engine.cpp#L11997-L12045) allocates buffers for loaded models and consumes pending registrations once. [Video setup](../source/build/src/engine.cpp#L12171-L12184) now calls it for both hardware modes. [`voxvbofree`](../source/build/src/voxmodel.cpp#L416-L426) releases the normal buffer with the vertex and index buffers.
-2. **Replacement and texture orientation.** [`polymer_drawsprite`](../source/build/src/polymer.cpp#L1688-L1717) respects explicit models, slabs and automatic tile replacements. [`voxbindtexture`](../source/build/src/voxmodel.cpp#L1044-L1067) tracks the indexed atlas orientation because the GL Polymost shader swaps texture coordinates. Changing modes can require a new upload. An unusable voxel replacement falls through to the sprite path.
-3. **Light selection.** [`polymer_drawvoxel`](../source/build/src/polymer.cpp#L5174-L5289) applies the pivot, scale, offsets and flips before selecting lights. A separate normal buffer adds 48 bytes per quad on the first lit draw. [Geometry, light bounds and winding](RENDERING.md#ion-fury-voxel-meshes-and-light-passes)
+1. **Startup and lifetime.** [`videoProcessVoxels`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/engine.cpp#L11997-L12045) allocates buffers for loaded models and consumes pending registrations once. [Video setup](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/engine.cpp#L12171-L12184) now calls it for both hardware modes. [`voxvbofree`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/voxmodel.cpp#L416-L426) releases the normal buffer with the vertex and index buffers.
+2. **Replacement and texture orientation.** [`polymer_drawsprite`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L1688-L1717) respects explicit models, slabs and automatic tile replacements. [`voxbindtexture`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/voxmodel.cpp#L1044-L1067) tracks the indexed atlas orientation because the GL Polymost shader swaps texture coordinates. Changing modes can require a new upload. An unusable voxel replacement falls through to the sprite path.
+3. **Light selection.** [`polymer_drawvoxel`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L5174-L5289) applies the pivot, scale, offsets and flips before selecting lights. A separate normal buffer adds 48 bytes per quad on the first lit draw. [Geometry, light bounds and winding](RENDERING.md#ion-fury-voxel-meshes-and-light-passes)
 
 ### Desktop GL control
 
-I also tested the seven engine files in the [voxel change](https://github.com/ale-ehp/eduke32-metal/commit/bf9e96229eba69595b6279ec34c958ca592d140d) adapted to r10673, using Apple OpenGL 2.1 on the same M4 Pro. The stock Polymer frame stayed unchanged when I toggled replacements. With the patch, startup built 260 meshes. Switching replacements off restored the stock frame byte for byte with filters 0 and 5.
+I tested the [voxel change](https://github.com/ale-ehp/eduke32-metal/commit/2018c3a8086b1fb5bbbad94158b08b72a9ee2e80) adapted to r10673, using Apple OpenGL 2.1 on the same M4 Pro. The stock Polymer frame stayed unchanged when I toggled replacements. With the patch, startup built 260 meshes. The comparison changed 20,991 of 42,640 RGB samples at filter 0 and 22,377 at filter 5. Switching replacements off restored the stock frame byte for byte with filters 0 and 5.
 
 Both desktop GL builds logged a warning during ImGui version queries and a texture warning for empty ART tile 6135 at filter 0. The Metal build handles that tile as a depth mask. A separate check on the release source found no GL error after ImGui initialization and no empty ART texture uploads in either filter run.
 
 ### Reproduce the comparison
 
-Place your local `fury.grp` and `fury.grpinfo` together in `/path/to/data/fury/`. From a [built checkout](BUILD.md) of `main` with ANGLE installed, run the medkit test with Ion Fury alone.
+Place your local `fury.grp` and `fury.grpinfo` together in `/path/to/data/fury/`. In a [QA checkout](BUILD.md#build-the-qa-engines) of the distribution source with ANGLE installed, run the medkit test with Ion Fury alone.
 
 ```sh
+./build-metal.sh --qa
 python3 -B scripts/qa-metal-returns.py /path/to/data --voxels-only
 ```
 
@@ -70,4 +115,6 @@ To isolate the light response while keeping the 3D models enabled, use the [cont
 
 ## Provenance
 
-The [modification index](MODIFICATION-NOTICES.tsv) lists files edited relative to the upstream snapshot. It excludes new translation units and vendor archives. File history and existing license headers matter when splitting a change for upstream. The [existing licenses and notices](LICENSES.md) remain in place.
+The original distribution import [`4ada89a`](https://github.com/ale-ehp/eduke32-metal/commit/4ada89a6a78229117d00a3f01c6d6d3d698cf7a2) combined the upstream snapshot with port changes. I reconstructed the review series on the original Git history. The upstream `source/` tree is `5ba3ede6300c96a1875fbdd2d00108498b2f1219`. It matches the source files in the [r10673 synthesis archive](https://dukeworld.duke4.net/eduke32/synthesis/20261126-10673-0baaeaab4/eduke32_src_20261126-10673-0baaeaab4.tar.xz), SHA-256 `50d6c4bb0aceb35e29ee7c4776028a09d3c24a4f29f6bfbc2b514ebdebc61fb2`. The archive adds `EDUKE32_REVISION.mak` and omits Windows debug libraries.
+
+The [modification index](MODIFICATION-NOTICES.tsv) covers edited upstream files in the distribution tree. It excludes new translation units and vendor archives. [Existing license terms and attribution](LICENSES.md) apply throughout.

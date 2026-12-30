@@ -11,6 +11,10 @@ Use the [issue tracker](https://github.com/ale-ehp/eduke32-metal/issues) for pro
 
 Keep game archives, saves, commercial assets and personal paths out of reports and commits. Review log excerpts before posting them.
 
+## How I work
+
+I conceived this port and set its technical direction. I use Codex and Claude Code to assist with code review, implementation, tests and documentation. I’m responsible for the changes I publish.
+
 ## Submit a change
 
 Branch from `main`. Keep platform, renderer and packaging changes separate when possible. Explain the problem, the trade-off behind the fix and the smallest test that fails before the change. Include both the change and a regression check when practical.

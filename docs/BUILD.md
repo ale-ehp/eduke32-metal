@@ -4,13 +4,6 @@ This beta is based on EDuke32 r10673-0baaeaab4. The release source archive inclu
 
 On an Apple silicon Mac, install Xcode or the Command Line Tools, CMake, pkg-config, GNU make, and Python 3. Packaging downloads ANGLE from the Electron release over HTTPS. I tested the local build with Xcode 27.2. Use a source checkout path without spaces for GNU make. You can move the finished app to a path with spaces.
 
-**Packaging the 0.1.21 source archive with Xcode 26.** If `lipo` reports an unknown architecture followed by a file path, apply the [two-line compatibility fix](https://github.com/ale-ehp/eduke32-metal/commit/3b4fcd72a354956a7a8f2bb0739bebca9e4e5ed4) before packaging. The fix puts the input file before `-verify_arch` in both scripts. Current checkouts include it. The published Mac app needs no changes.
-
-```sh
-curl -fL https://github.com/ale-ehp/eduke32-metal/commit/3b4fcd72a354956a7a8f2bb0739bebca9e4e5ed4.patch -o xcode26.patch
-git apply --check xcode26.patch && git apply xcode26.patch
-```
-
 ## Build the engines and app
 
 ```sh
@@ -28,9 +21,9 @@ shasum -c vendor/source-sha256.txt
 | `eduke32` | `.build/obj-metal-startup` | 1 | Native Polymost, Polymost ANGLE, Polymer |
 | `voidsw` | `.build/obj-voidsw-metal` | 0 | Polymost ANGLE, Polymer |
 
-On arm64, [`Common.mak`](../Common.mak#L395-L403) sets `NOASM=1`. [`GNUmakefile`](../GNUmakefile#L321-L340) selects `a-c.cpp` for the classic rasterizer. The Darwin Metal block defines `EDUKE32_METAL_BACKEND`, compiles `metal_backend.mm` and `polymost_metal.mm` as Objective-C++ with ARC, and links Metal, QuartzCore and Foundation. The engines share those build rules. Runtime mode selection determines which path submits the frame.
+On arm64, [`Common.mak`](../Common.mak#L395-L403) sets `NOASM=1`. [`GNUmakefile`](../GNUmakefile#L321-L343) selects `a-c.cpp` for the classic rasterizer. The Darwin Metal block defines `EDUKE32_METAL_BACKEND`, compiles `metal_backend.mm` and `polymost_metal.mm` as Objective-C++ with ARC, and links Metal, QuartzCore and Foundation. The engines share those build rules. Runtime mode selection determines which path submits the frame.
 
-Keep `USE_OPENGL=1`. Polymer and the compatibility renderer still compile against the engine’s GL API. [`setupLibraries`](../source/build/src/metal_backend.mm#L119-L145) loads GL4ES and the ANGLE ES and EGL libraries with `dlopen` at runtime. This explains why they have no ordinary load commands in `otool -L`. For native Polymost, [`initializePipeline`](../source/build/src/polymost_metal.mm#L566-L583) compiles the embedded Metal Shading Language source with `newLibraryWithSource` on the selected device. Linking the executable alone cannot catch a shader compilation failure.
+Keep `USE_OPENGL=1`. Polymer and the compatibility renderer still compile against the engine’s GL API. [`setupLibraries`](../source/build/src/metal_backend.mm#L125-L153) loads GL4ES and the ANGLE ES and EGL libraries with `dlopen` at runtime. This explains why they have no ordinary load commands in `otool -L`. For native Polymost, [`initializePipeline`](../source/build/src/polymost_metal.mm#L603-L632) compiles the embedded Metal Shading Language source with `newLibraryWithSource` on the selected device. Linking the executable alone cannot catch a shader compilation failure.
 
 ### Inspect the arm64 binaries
 
@@ -92,6 +85,7 @@ python3 -B scripts/check-project.py
 python3 -B scripts/test-metal-qa.py
 python3 -B scripts/test-launcher-archives.py
 python3 -B scripts/test-metal-audio.py
+python3 -B scripts/test-rotating-bridge.py
 ./package-transfer.sh --public "dist/EDuke32 Metal Beta.app" dist/app.zip
 python3 -B scripts/check-metal-package.py dist/app.zip --runtime
 sh scripts/check-nonmetal.sh
@@ -107,15 +101,28 @@ The ZIP check extracts into a temporary directory, validates the signatures, arm
 
 The engine log, app manifest and runtime report use [one version file](../package/metal-version.sh). A release also needs updated download links, offline guide and archive notices. Build with `./build-metal.sh` before packaging so both engines identify the same release.
 
+## Build the QA engines
+
+Starting with 0.1.22 I compile the scripted camera, frame capture, timers, menu trace and audio counters only when `METAL_QA=1`. The app uses the normal `eduke32` and `voidsw` binaries. A QA build uses separate object directories and produces `eduke32-qa` and `voidsw-qa`. It leaves the app engines in place.
+
+```sh
+./build-metal.sh
+./build-metal.sh --qa
+./scripts/fetch-angle.sh
+python3 -B scripts/engine_profiles.py --qa
+```
+
+The [workflow](../.github/workflows/macos.yml) checks the SHA-256 hashes of both app engines before and after the QA build. The [package check](../scripts/check-metal-package.py) rejects test controls in either executable, including the copies in the offline repair payload. Temporary camera probes link the QA objects. The [bridge](TESTING.md#rotating-bridge-controllers) and audio tests link the normal objects.
+
 ## Run checks in the background
 
 Run `python3 -B scripts/test-metal-qa.py` for offline checks of the image reader, timing report and option validation. For the engine tests, supply a local Duke shareware archive. Use a fresh output directory for each run.
 
 ```sh
-app="./dist/EDuke32 Metal Beta.app"
-python3 scripts/qa-metal.py "$app" /path/to/DUKE3D.GRP ./dist/qa-mirror --background --feature mirror --window 1024 768
-python3 scripts/qa-metal.py "$app" /path/to/DUKE3D.GRP ./dist/qa-motion --background --window 3840 2160
-python3 scripts/qa-metal.py "$app" /path/to/fury.grp ./dist/qa-aftershock --background --save /path/to/save0001.esv
+engine="./eduke32-qa"
+python3 scripts/qa-metal.py "$engine" /path/to/DUKE3D.GRP ./dist/qa-mirror --background --feature mirror --window 1024 768
+python3 scripts/qa-metal.py "$engine" /path/to/DUKE3D.GRP ./dist/qa-motion --background --window 3840 2160
+python3 scripts/qa-metal.py "$engine" /path/to/fury.grp ./dist/qa-aftershock --background --save /path/to/save0001.esv
 ```
 
 With `--background`, the engine uses a hidden 960×540 SDL window by default, skips Setup and leaves the mouse free. The runner mutes music and effects and sets `EDUKE32_AUDIO_DISABLED=1` for the child process. The mixer uses a software clock and leaves the Mac’s audio output closed. This also works with the released 0.1.19 engine. It refuses fullscreen fallback. The runner checks for hidden-window support before starting the process and checks `boot.log` for an unfocused window and the silent driver. Opening a CoreAudio output fails the test. It terminates the child after collecting the result, so the log may end with `SIGTERM`. The output contains a temporary profile, including a copy of any supplied save. Keep these files private.
@@ -130,11 +137,11 @@ Hidden motion runs check that the scene moves and GPU commands finish. macOS can
 
 ### Measure offscreen throughput
 
-Use 0.1.20 Beta or later. The 0.1.19 engine lacks this option. To compare the same 4K scene with and without Metal drawable acquisition, run the two commands sequentially.
+Use `./eduke32-qa` or the archived 0.1.20 or 0.1.21 app. To compare the same 4K scene with and without Metal drawable acquisition, run the two commands sequentially.
 
 ```sh
-python3 scripts/qa-metal.py ./eduke32 /path/to/DUKE3D.GRP ./dist/qa-control --background --window 3840 2160
-python3 scripts/qa-metal.py ./eduke32 /path/to/DUKE3D.GRP ./dist/qa-offscreen --background --window 3840 2160 --offscreen
+python3 scripts/qa-metal.py ./eduke32-qa /path/to/DUKE3D.GRP ./dist/qa-control --background --window 3840 2160
+python3 scripts/qa-metal.py ./eduke32-qa /path/to/DUKE3D.GRP ./dist/qa-offscreen --background --window 3840 2160 --offscreen
 ```
 
 For Aftershock, supply the local `fury.grp` and add `--save /path/to/save0001.esv` to both commands. Use new output directories. The offscreen option requires hidden motion with VSync and the engine limiter disabled. By default it runs native Polymost, keeping scene rendering, the UHD compositor and the three frames in flight. A private Metal texture in each frame slot replaces the display surface. The GPU still completes the command buffers. The report checks for consecutive frame IDs, zero drawable acquisition time and no presentation callbacks. The [measurements](TESTING.md#offscreen-4k-throughput) describe rendering capacity under those conditions. They cannot establish visible FPS or input latency.
@@ -144,7 +151,7 @@ For Aftershock, supply the local `fury.grp` and add `--save /path/to/save0001.es
 Use a fresh output directory for each scene. The following command runs the same 3840 × 2160 route three times per renderer, rotating the order each round.
 
 ```sh
-python3 scripts/qa-metal.py ./eduke32 /path/to/DUKE3D.GRP ./dist/qa-duke \
+python3 scripts/qa-metal.py ./eduke32-qa /path/to/DUKE3D.GRP ./dist/qa-duke \
     --background --offscreen --compare-renderer all
 ```
 
@@ -154,7 +161,7 @@ To keep individual profiles and logs for debugging, run each renderer separately
 
 ```sh
 for renderer in classic polymost polymer; do
-    python3 scripts/qa-metal.py ./eduke32 /path/to/DUKE3D.GRP "./dist/qa-$renderer" \
+    python3 scripts/qa-metal.py ./eduke32-qa /path/to/DUKE3D.GRP "./dist/qa-$renderer" \
         --background --offscreen --compare-renderer "$renderer" || break
 done
 ```
@@ -164,6 +171,23 @@ For a separate Polymost compatibility check, use `--background --offscreen --com
 For Aftershock, replace the game archive and add `--save` as above. Classic renders at 8 bits per pixel and converts the palette for output. Polymer uses GL4ES and ANGLE Metal. Both draw to an EGL pixel buffer instead of swapping a window surface. Polymost renders to private Metal textures.
 
 Each comparison waits for queued work to finish after a three-second warmup, runs the same five-second motion script, then waits for the last frame to finish. The runner divides the frame count by the actual elapsed time, including the final wait. It checks the active renderer, color depth, internal size, motion and timing settings in `renderer.csv`. The [comparison results](TESTING.md#three-renderers-at-4k) cover whole frames including CPU work. Use the default Polymost benchmark for individual Metal command timings.
+
+### Compare the two Polymost paths
+
+I used the [0.1.21 Mac app](RELEASES.md#mac-builds) for the [published measurements](TESTING.md#native-polymost-and-angle). Set `engine` to the extracted `.app` directory to measure that build. Use `./eduke32-qa` to measure a current checkout. The latest player ZIP omits the benchmark.
+
+```sh
+engine="./eduke32-qa"
+results="$(mktemp -d)"
+python3 -B scripts/qa-metal.py "$engine" /path/to/DUKE3D.GRP "$results/duke" \
+    --background --offscreen --compare-renderer polymost-pair
+python3 -B scripts/qa-metal.py "$engine" /path/to/fury.grp "$results/town" \
+    --background --offscreen --compare-renderer polymost-pair --aftershock-town
+```
+
+Use Duke Nukem 3D Shareware for the first command. The second requires Aftershock and the matching `fury.grpinfo` next to the archive. It starts at the spawn point of `maps/dlc/10_town_1.map`. To time a different scene, replace `--aftershock-town` with `--save /path/to/save0001.esv`.
+
+Each command runs six pairs. Native Metal goes first in odd pairs, ANGLE in even pairs. The runner preserves all 12 results in `comparisons.csv`, prints the median and range, and checks for a changed engine, archive, save or starting position. Both paths report renderer 3. The runner distinguishes them by the active render target in the log and rejects ambiguous output. It also checks `r_texfilter 0`, `r_maxfps -2`, `r_vsync 0` and 3840 × 2160.
 
 ## Package the app as a ZIP
 
@@ -175,6 +199,15 @@ shasum -a 256 "./dist/EDuke32-Metal-Beta-Finder.zip"
 ```
 
 With `--public`, the ZIP also includes a `Licenses` folder with supplementary notices. The HTML guide can open the relevant System Settings pane from your browser. The script preserves the signed app bundle and requires a new output filename.
+
+### Building the archived 0.1.21 source
+
+**Packaging the 0.1.21 source archive with Xcode 26.** If `lipo` reports an unknown architecture followed by a file path, apply the [two-line compatibility fix](https://github.com/ale-ehp/eduke32-metal/commit/3b4fcd72a354956a7a8f2bb0739bebca9e4e5ed4) before packaging. The fix puts the input file before `-verify_arch` in both scripts. Current checkouts include it. The published Mac app needs no changes.
+
+```sh
+curl -fL https://github.com/ale-ehp/eduke32-metal/commit/3b4fcd72a354956a7a8f2bb0739bebca9e4e5ed4.patch -o xcode26.patch
+git apply --check xcode26.patch && git apply xcode26.patch
+```
 
 ## Developer ID signing and notarization
 

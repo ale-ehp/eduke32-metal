@@ -125,15 +125,17 @@ For the offscreen test, I ran Duke Nukem 3D Shareware E1L1 on an M4 Pro with 0.1
 | `polymost-angle` | 3 | `EDuke32 QA EGL pbuffer 3840x2160` |
 | `polymer` | 4 | `EDuke32 QA EGL pbuffer 3840x2160` and `Initializing Polymer subsystem` |
 
+Use the [QA engines](BUILD.md#build-the-qa-engines) for the following commands. [Timing both Polymost paths](TESTING.md#native-polymost-and-angle) uses the same target checks.
+
 The 3840 × 2160 pbuffer replaces the window for these offscreen GL tests. It is separate from the 1 × 1 pbuffer used while native Metal draws the scene.
 
 ```sh
-app="/path/to/EDuke32 Metal Beta.app"
+engine="./eduke32-qa"
 grp="/path/to/DUKE3D.GRP"
 run=$(mktemp -d)
 for mode in polymost polymost-angle polymer
 do
-    python3 -B scripts/qa-metal.py "$app" "$grp" "$run/$mode" \
+    python3 -B scripts/qa-metal.py "$engine" "$grp" "$run/$mode" \
         --background --offscreen --compare-renderer "$mode" || break
     head -n 2 "$run/$mode/renderer.csv"
     grep -E 'Metal room offscreen|EDuke32 QA EGL pbuffer|Initializing Polymer subsystem' "$run/$mode/boot.log"

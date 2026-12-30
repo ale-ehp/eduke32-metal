@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Check repository links, release references and upstream modification notices."""
+"""Check links, release assets, measurements and upstream modification notices."""
+import csv
 from pathlib import Path
 import re
+import statistics
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,15 +41,59 @@ def check_version():
     version = re.search(r"^version=(\d+\.\d+\.\d+)$", config, re.MULTILINE)[1]
     tag = f"v{version}-beta"
     archive = f"EDuke32-Metal-{version}-beta-macOS-app.zip"
-    for filename in ("README.md", "docs/QUICKSTART.md", "docs/UPSTREAM-PROPOSAL.md"):
+    for filename in ("README.md", "docs/QUICKSTART.md", "docs/UPSTREAM-PROPOSAL.md", "docs/RELEASES.md"):
         text = (ROOT / filename).read_text()
         check(f"/releases/tag/{tag}" in text, f"Update release link in {filename}")
         if filename != "docs/UPSTREAM-PROPOSAL.md":
             check(f"/releases/download/{tag}/{archive}" in text, f"Update download in {filename}")
+        if filename in ("README.md", "docs/RELEASES.md"):
+            for asset in (f"EDuke32-Metal-{version}-beta-source.tar.gz", "SHA256SUMS"):
+                check(f"/releases/download/{tag}/{asset})" in text, f"Update {asset} in {filename}")
+    build = re.search(r"^build_number=(\d+)$", config, re.MULTILINE)[1]
+    form = (ROOT / ".github/ISSUE_TEMPLATE/bug.yml").read_text()
+    check(f"{version} Beta, build {build}" in form, "Update the issue form example")
     for filename in ("package/1 - EDuke32 Metal Beta Guide.html", "package/App Archive Notices.md"):
         versions = set(re.findall(r"\b0\.1\.\d+\b", (ROOT / filename).read_text()))
         check(versions == {version}, f"Check beta numbers in {filename} — {versions}")
     print(f"PASS {tag} download links and offline version references")
+
+
+def check_polymost_measurements():
+    """Recompute the published medians from frame counts and unrounded elapsed times."""
+    data = ROOT / "docs/measurements/polymost-backends-0.1.21.csv"
+    with data.open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    scenes = {
+        "E1L1": ("983ad923", -31243, 7160),
+        "Aftershock-save-A": ("e175fb41", 37154, 18456),
+        "Aftershock-town": ("e175fb41", 52872, 23880),
+    }
+    digest = "7dcf4820783f17ca7ed8ba1d3c599f89152b96a7c2219af3bf2f99b884501405"
+    check(len(rows) == 12 * len(scenes), "Expected six pairs per scene")
+    home = (ROOT / "README.md").read_text()
+    notes = (ROOT / "docs/TESTING.md").read_text()
+    for scene, start in scenes.items():
+        samples = [row for row in rows if row["scene"] == scene]
+        native, angle = "polymost", "polymost-angle"
+        check([r["mode"] for r in samples] == [native, angle, angle, native] * 3, f"Run order for {scene}")
+        rates = {native: [], angle: []}
+        for i, row in enumerate(samples):
+            check(row["engine_sha256"] == digest and int(row["run"]) == 1 + i // 2, f"Build or pair in {scene}")
+            check((row["grp_crc32"], int(row["x0"]), int(row["y0"])) == start, f"Start for {scene}")
+            check((row["x0"], row["y0"]) != (row["x1"], row["y1"]), f"No movement in {scene}")
+            settings = tuple(int(row[k]) for k in ("renderer", "bpp", "width", "height", "maxfps", "vsync"))
+            check(settings == (3, 32, 3840, 2160, -2, 0), f"Unexpected settings for {scene}")
+            frames, elapsed = int(row["frames"]), int(row["elapsed_ns"])
+            check(frames > 0 and elapsed >= 5_000_000_000, f"Short sample in {scene}")
+            rate = frames * 1e9 / elapsed
+            check(row["fps"] == f"{rate:.3f}", f"FPS differs from measured time in {scene}")
+            rates[row["mode"]].append(rate)
+        medians = [statistics.median(r) for r in rates.values()]
+        check(f"| {medians[0]:,.2f} FPS | {medians[1]:,.2f} FPS |" in home, f"README medians for {scene}")
+        ranges = [f"{statistics.median(r):,.2f} ({min(r):,.2f}–{max(r):,.2f})" for r in rates.values()]
+        check(f"| {ranges[0]} | {ranges[1]} | {medians[0] / medians[1]:.2f}× |" in notes,
+              f"Published range or ratio for {scene}")
+    print(f"PASS {len(rows)} offscreen measurements, ranges and medians")
 
 
 def check_notices():
@@ -65,4 +111,5 @@ def check_notices():
 if __name__ == "__main__":
     check_links()
     check_version()
+    check_polymost_measurements()
     check_notices()

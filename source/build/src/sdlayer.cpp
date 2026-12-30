@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24, 2026-12-30.
 
 // SDL interface layer for the Build Engine
 // Use SDL 1.2 or 2.0 from http://www.libsdl.org
@@ -180,9 +180,19 @@ HINSTANCE win_gethinstance(void)
 
 static bool hiddenMetalQA()
 {
-#ifdef EDUKE32_METAL_BACKEND
+#ifdef EDUKE32_METAL_QA
     static const bool hidden = Bgetenv("EDUKE32_METAL_QA_HIDDEN") != nullptr;
     return hidden;
+#else
+    return false;
+#endif
+}
+
+static bool backgroundMetalQA()
+{
+#ifdef EDUKE32_METAL_QA
+    static const bool background = hiddenMetalQA() || Bgetenv("EDUKE32_QA_BACKGROUND") != nullptr;
+    return background;
 #else
     return false;
 #endif
@@ -1335,7 +1345,7 @@ static inline char grabmouse_low(char a)
 //
 void mouseGrabInput(bool grab)
 {
-    static const bool backgroundQA = hiddenMetalQA() || Bgetenv("EDUKE32_QA_BACKGROUND") != nullptr;
+    const bool backgroundQA = backgroundMetalQA();
     if (backgroundQA)
         grab = false;
 
@@ -1356,7 +1366,7 @@ void mouseGrabInput(bool grab)
 
 void mouseLockToWindow(char a)
 {
-    static const bool backgroundQA = hiddenMetalQA() || Bgetenv("EDUKE32_QA_BACKGROUND") != nullptr;
+    const bool backgroundQA = backgroundMetalQA();
     if (backgroundQA)
         a = 0;
 
@@ -1570,8 +1580,12 @@ static bool uhdRequested()
     if (metalBackendActive())
         return g_metalBackend == MetalBackendMode::Full && g_metalUhd;
 #endif
+#ifdef EDUKE32_METAL_QA
     const char *option = getenv("ION_POLYMER_UHD16X9");
     return option && Bstrcmp(option, "1") == 0;
+#else
+    return false;
+#endif
 }
 
 static bool classicUhdRequested()
@@ -1991,7 +2005,7 @@ int setvideomode_sdlcommonpost(int32_t x, int32_t y, int32_t c, int32_t fs, int3
     }
 
     SDL_FlushEvent(SDL_WINDOWEVENT);
-#ifdef EDUKE32_METAL_BACKEND
+#ifdef EDUKE32_METAL_QA
     if (hiddenMetalQA())
     {
         const auto flags = SDL_GetWindowFlags(sdl_window);

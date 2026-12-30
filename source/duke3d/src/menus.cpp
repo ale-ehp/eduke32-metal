@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-30.
 
 //-------------------------------------------------------------------------
 /*
@@ -8388,7 +8388,7 @@ void M_DisplayMenus(void)
             ud.returnvar[3] = M_NEWGAMECUSTOMSUB.currentEntry;
     }
     VM_OnEventWithReturn(EVENT_DISPLAYMENUREST, g_player[screenpeek].ps->i, screenpeek, g_currentMenu);
-#ifdef EDUKE32_METAL_BACKEND
+#ifdef EDUKE32_METAL_QA
     static const bool traceMenus = Bgetenv("EDUKE32_MENU_TRACE") != nullptr;
     if (traceMenus)
     {

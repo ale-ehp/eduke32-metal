@@ -262,7 +262,8 @@ def launch(app, grp, run, mode, ticks, start, hidden, wait, maps=MAPS, noclip=Fa
         profile = folder
         env.update(EDUKE32_METAL_QA_HIDDEN="1", EDUKE32_AUDIO_DISABLED="1",
                    SDL_MAC_BACKGROUND_APP="1", SDL_AUDIODRIVER="dummy")
-        cmd = [str(app / "Contents/MacOS/eduke32"), "-usecwd", "-metal-profile",
+        engine = app if app.is_file() else app / "Contents/MacOS/eduke32"
+        cmd = [str(engine), "-usecwd", "-metal-profile",
                "-noautoload", "-j", str(grp.parent), "-gamegrp", grp.name, "-ns"]
     else:
         env["EDUKE32_METAL_BETA_SUPPORT"] = str(folder)
@@ -370,7 +371,7 @@ def run_tour(args, run):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--grp", type=Path, required=True)
-    parser.add_argument("--app", type=Path, required=True)
+    parser.add_argument("--app", type=Path, required=True, help="Mac app or ./eduke32-qa for --check")
     parser.add_argument("--outdoors", action="store_true", help="Visit outdoor areas in Atomic 1.4")
     parser.add_argument("--noclip", action="store_true", help="Enable noclip and supply a jetpack at each map start")
     parser.add_argument("--check", action="store_true", help="Hidden accelerated verification")
@@ -380,6 +381,13 @@ def main():
     args = parser.parse_args()
     args.grp = args.grp.resolve(strict=True)
     args.app = args.app.resolve(strict=True)
+    if not args.check and not args.app.is_dir():
+        parser.error("The interactive tour requires the Mac app")
+    engine = args.app if args.app.is_file() else args.app / "Contents/MacOS/eduke32"
+    if not engine.is_file():
+        parser.error("Missing EDuke32 engine")
+    if args.check and b"EDUKE32_METAL_QA_HIDDEN" not in engine.read_bytes():
+        parser.error("For --check, run ./build-metal.sh --qa and pass --app ./eduke32-qa")
     try:
         verify(args.grp)
     except (OSError, ValueError) as exc:
@@ -394,7 +402,6 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(dir=OUT, prefix="check-" if args.check else "play-"))
     print(run, flush=True)
-    engine = args.app / "Contents/MacOS/eduke32"
     digest = hashlib.sha256(engine.read_bytes()).hexdigest()
     (run / "engine.txt").write_text(f"{digest}  {engine}\n")
     if not args.check:

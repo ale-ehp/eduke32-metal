@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the contribution of a controlled point light to Ion Fury voxels on 0.1.21."""
+"""Check the contribution of a controlled point light to Ion Fury voxels in Polymer."""
 import argparse
 import importlib.util
 from pathlib import Path
@@ -60,8 +60,8 @@ def main():
     args = parser.parse_args()
     scripts = Path.cwd() / "scripts"
     sources = scripts / "qa-metal-returns.py"
-    if not sources.exists() or not (Path.cwd() / ".build/obj-metal-startup").is_dir():
-        parser.error("Run from the root of a built EDuke32 Metal 0.1.21 Beta source tree")
+    if not sources.exists():
+        parser.error("Run from the EDuke32 Metal source root")
     for filename in ("fury.grp", "fury.grpinfo"):
         if not (args.data / "fury" / filename).is_file():
             parser.error(f"Missing fury/{filename}")

@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24, 2026-12-25.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24, 2026-12-25, 2026-12-30.
 
 // blah
 
@@ -70,10 +70,21 @@ GLenum mapvbousage   = GL_STREAM_DRAW;
 GLenum modelvbousage = GL_STATIC_DRAW;
 
 // The macOS OpenGL compatibility driver can flush when a draw references a buffer being updated.
+// Optional experiment switches do not alter normal game builds.
+static const char *polymerTestOption(const char *name)
+{
+#ifdef EDUKE32_METAL_QA
+    return Bgetenv(name);
+#else
+    (void)name;
+    return nullptr;
+#endif
+}
+
 static bool polymer_useclientarrays()
 {
     static const bool enabled = [] {
-        const auto *clientArrays = Bgetenv("ION_POLYMER_CLIENT_ARRAYS");
+        const auto *clientArrays = polymerTestOption("ION_POLYMER_CLIENT_ARRAYS");
         return clientArrays ? Bstrcmp(clientArrays, "0") != 0 : metalBackendActive();
     }();
     return enabled && !pr_buckets;
@@ -279,7 +290,7 @@ static float polymerLightProjection[PR_MAXLIGHTS][16];
 
 static bool polymer_cachelightprojection()
 {
-    static const bool enabled = metalBackendActive() || Bgetenv("ION_POLYMER_CACHE_LIGHT_PROJECTION") != nullptr;
+    static const bool enabled = metalBackendActive() || polymerTestOption("ION_POLYMER_CACHE_LIGHT_PROJECTION") != nullptr;
     return enabled;
 }
 
@@ -1112,7 +1123,7 @@ void                polymer_loadboard(void)
     glGenBuffers(1, &prmapvbo);
     buildgl_bindBuffer(GL_ARRAY_BUFFER, prmapvbo);
     const GLsizeiptr mapSize = prwalldataoffset + numwalls * prwalldatasize;
-    static const bool deduplicateUploads = Bgetenv("ION_POLYMER_DEDUP_UPLOADS") != nullptr;
+    static const bool deduplicateUploads = polymerTestOption("ION_POLYMER_DEDUP_UPLOADS") != nullptr;
     polymerBuildingMapBuffer = metalBackendActive() && mapSize > 0;
     if (deduplicateUploads || polymerBuildingMapBuffer)
         polymerMapVertices.assign(mapSize, 0);
@@ -1234,21 +1245,27 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
     pos[1] = -(float)(daposz) * (1.f/16.f);
     pos[2] = -(float)daposx;
 
-    static const bool profilePhases = Bgetenv("ION_POLYMER_PROFILE_PHASES") != nullptr;
+#ifdef EDUKE32_METAL_QA
+    static const bool profilePhases = polymerTestOption("ION_POLYMER_PROFILE_PHASES") != nullptr;
     const auto sampleStart = profilePhases ? timerGetFractionalTicks() : 0.;
+#endif
     polymer_updatelights();
 
 //     polymer_resetlights();
 //     if (pr_lighting)
 //         polymer_applylights();
 
+#ifdef EDUKE32_METAL_QA
     const auto sampleAfterLights = profilePhases ? timerGetFractionalTicks() : 0.;
+#endif
     depth = 0;
 
     if (pr_shadows && lightcount && (pr_shadowcount > 0))
         polymer_prepareshadows();
 
+#ifdef EDUKE32_METAL_QA
     const auto sampleAfterShadow = profilePhases ? timerGetFractionalTicks() : 0.;
+#endif
 
     // Start a view inside a parallax sector with that sector's sky.
     if ((unsigned)dacursectnum < (unsigned)numsectors)
@@ -1386,6 +1403,7 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
     // GO!
     polymer_displayrooms(dacursectnum);
 
+#ifdef EDUKE32_METAL_QA
     if (profilePhases)
     {
         static double periodStart = sampleStart;
@@ -1405,6 +1423,7 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
             periodStart = finish;
         }
     }
+#endif
 
     curmodelviewmatrix = rootmodelviewmatrix;
 
@@ -1982,7 +2001,7 @@ static float polymerMaskProjection[16];
 
 static bool polymer_retainshader()
 {
-    static const bool enabled = metalBackendActive() || Bgetenv("ION_POLYMER_RETAIN_SHADER") != nullptr;
+    static const bool enabled = metalBackendActive() || polymerTestOption("ION_POLYMER_RETAIN_SHADER") != nullptr;
     return enabled && (polymerDrawBounds || polymerMaskPass);
 }
 
@@ -2005,7 +2024,7 @@ static void polymer_viewprojection(float *matrix, const float *view, const float
 
 void polymer_beginMaskPass()
 {
-    static const bool enabled = metalBackendActive() || Bgetenv("ION_POLYMER_MASK_OPT") != nullptr;
+    static const bool enabled = metalBackendActive() || polymerTestOption("ION_POLYMER_MASK_OPT") != nullptr;
     if (!enabled || searchit == 2)
         return;
 
@@ -2263,8 +2282,8 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     prcanbucket = 1;
     prdidsky = false;
 
-    static const bool conservativePortals = Bgetenv("ION_POLYMER_CONSERVATIVE_PORTALS") != nullptr;
-    static const bool projectedPortals = metalBackendActive() || Bgetenv("ION_POLYMER_PROJECTED_PORTALS") != nullptr;
+    static const bool conservativePortals = polymerTestOption("ION_POLYMER_CONSERVATIVE_PORTALS") != nullptr;
+    static const bool projectedPortals = metalBackendActive() || polymerTestOption("ION_POLYMER_PROJECTED_PORTALS") != nullptr;
     bool hasSky = false;
     std::vector<PolymerPortalBounds> portalVisibility;
     float viewProjection[16];
@@ -2295,8 +2314,8 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         buildgl_setEnabled(GL_DEPTH_TEST);
     }
 
-    static const bool clipPlanes = metalBackendActive() || Bgetenv("ION_POLYMER_CLIP_PLANES") != nullptr;
-    static const bool batchShadows = metalBackendActive() || Bgetenv("ION_POLYMER_BATCH_SHADOWS") != nullptr;
+    static const bool clipPlanes = metalBackendActive() || polymerTestOption("ION_POLYMER_CLIP_PLANES") != nullptr;
+    static const bool batchShadows = metalBackendActive() || polymerTestOption("ION_POLYMER_BATCH_SHADOWS") != nullptr;
     const bool batchOpaqueShadow = batchShadows && !portalVisibility.empty() && depth &&
                                    !mirrors[depth - 1].plane && !pr_ati_fboworkaround &&
                                    !glIsEnabled(GL_ALPHA_TEST) && !glIsEnabled(GL_BLEND);
@@ -2985,7 +3004,7 @@ static void         polymer_drawplane(_prplane* plane)
         glTexCoordPointer(2, GL_FLOAT, sizeof(_prvert), &vertices->u);
     }
 
-    static const bool skipZeroLights = metalBackendActive() || Bgetenv("ION_POLYMER_SKIP_ZERO_LIGHTS") != nullptr;
+    static const bool skipZeroLights = metalBackendActive() || polymerTestOption("ION_POLYMER_SKIP_ZERO_LIGHTS") != nullptr;
     const bool testLightRange = skipZeroLights && polymerDrawBounds && !depth &&
                                 plane->vertcount && plane->lightcount > 1;
     vec3f_t minVertex{}, maxVertex{};

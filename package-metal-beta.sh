@@ -2,6 +2,7 @@
 set -eu
 cd -- "$(dirname -- "$0")"
 . ./package/metal-version.sh
+python3 -B scripts/engine_profiles.py
 app="${1:-$PWD/dist/EDuke32 Metal Beta.app}"
 if [ -e "$app" ]; then
     printf 'Choose an unused output path: %s\n' "$app" >&2

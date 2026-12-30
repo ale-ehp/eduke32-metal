@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-24.
+// Modified for the EDuke32 Metal beta on 2026-12-24, 2026-12-30.
 
 //-------------------------------------------------------------------------
 /*
@@ -32,7 +32,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "duke3d.h"
 #include "input.h"
 #include "microprofile.h"
-#ifdef EDUKE32_METAL_BACKEND
+#ifdef EDUKE32_METAL_QA
 #include "polymost_metal.h"
 #endif
 #include "screens.h"
@@ -8890,7 +8890,7 @@ static int A_FlickerLightRadius(int spriteNum)
 {
     auto const &s = sprite[spriteNum];
     int sample;
-#ifdef EDUKE32_METAL_BACKEND
+#ifdef EDUKE32_METAL_QA
     // Keep flicker in offscreen comparisons, but make each sprite's
     // sample independent of the process RNG and the order of drawing.
     if (metalRendererBenchmark())

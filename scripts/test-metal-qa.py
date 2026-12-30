@@ -14,6 +14,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from engine_profiles import QA_CONTROLS, DUKE_CONTROLS, verify_engine
+
 scripts = Path(__file__).resolve().parent
 
 
@@ -35,6 +37,21 @@ class MetalQA(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_build_profiles_reject_a_swapped_engine_or_missing_qa_hook(self):
+        engine = self.root / "eduke32"
+        data = b"EDUKE32_METAL_DEPS"
+        engine.write_bytes(data)
+        verify_engine(engine)
+        with self.assertRaisesRegex(SystemExit, "missing QA"):
+            verify_engine(engine, qa=True)
+        engine.write_bytes(b"\0".join((data, *QA_CONTROLS, *DUKE_CONTROLS)))
+        verify_engine(engine, qa=True)
+        with self.assertRaisesRegex(SystemExit, "contains the test control"):
+            verify_engine(engine)
+        engine.write_bytes(data + b"\0EDUKE32_METAL_QA_NEW_TEST")
+        with self.assertRaisesRegex(SystemExit, "contains the test control"):
+            verify_engine(engine)
 
     def test_atomic_routes_have_distinct_destinations(self):
         self.assertEqual(len(set(atomic.MAPS)), 41)
@@ -287,6 +304,9 @@ class MetalQA(unittest.TestCase):
         engine.write_bytes(b"old")
         args = ["qa-metal.py", str(engine), str(engine), str(self.root / "output")]
         for options, message in (
+            ("", "build-metal.sh --qa"),
+            ("--aftershock-town", "requires --compare-renderer"),
+            ("--aftershock-town --save unused.esv", "not allowed"),
             ("--background", "no hidden-window support"),
             ("--background --angle --feature mirror", "manual capture"),
             ("--angle --trace --feature mirror", "native Metal"),
@@ -449,10 +469,11 @@ class MetalQA(unittest.TestCase):
         engine = self.root / "engine"
         engine.write_bytes(b"EDUKE32_METAL_QA_HIDDEN EDUKE32_METAL_QA_OFFSCREEN EDUKE32_METAL_QA_COMPARE")
         for label, marker in (("driver", "GL4ES using ANGLE"), ("surface", "EDuke32 QA EGL pbuffer 3840x2160"),
-                              ("both", "GL4ES using ANGLE\nEDuke32 QA EGL pbuffer 3840x2160")):
+                              ("both", "GL4ES using ANGLE\nEDuke32 QA EGL pbuffer 3840x2160"),
+                              ("mixed", "GL4ES using ANGLE\nEDuke32 QA EGL pbuffer 3840x2160\nMetal room offscreen")):
             def finish(cmd, cwd, env, stdout, stderr):
                 stdout.write("Hidden Metal QA window, no input focus\nAudio output disabled for this session.\n"
-                             "'r_maxfps' is '-2'\n'r_vsync' is '0'\n" + marker + "\n")
+                             "'r_maxfps' is '-2'\n'r_vsync' is '0'\n'r_texfilter' is '0'\n" + marker + "\n")
                 Path(env["EDUKE32_METAL_BENCH"]).write_text(
                     "renderer,bpp,width,height,frames,elapsed_ns,x0,y0,x1,y1,maxfps,vsync\n"
                     "3,32,3840,2160,510,5100000000,1,2,3,4,-2,0\n# complete\n")
@@ -464,6 +485,9 @@ class MetalQA(unittest.TestCase):
                     patch.object(qa.subprocess, "Popen", side_effect=finish), contextlib.redirect_stdout(io.StringIO()):
                 if label == "both":
                     self.assertEqual(qa.main()["renderer"], 3)
+                elif label == "mixed":
+                    with self.assertRaisesRegex(SystemExit, "Ambiguous Polymost target"):
+                        qa.main()
                 else:
                     with self.assertRaisesRegex(SystemExit, "Offscreen|GL4ES"):
                         qa.main()
@@ -488,7 +512,8 @@ class MetalQA(unittest.TestCase):
             bpp = screen.getint("ScreenBPP")
             stdout.write("Hidden Metal QA window, no input focus\nAudio output disabled for this session.\n"
                          "'r_maxfps' is '-2'\n'r_vsync' is '0'\nION BENCH SAVE loaded:\n"
-                         "EDuke32 QA EGL pbuffer 3840x2160\nMetal room offscreen\n")
+                         + "'r_texfilter' is '0'\n"
+                         + ("Metal room offscreen\n" if mode == 3 else "EDuke32 QA EGL pbuffer 3840x2160\n"))
             Path(env["EDUKE32_METAL_BENCH"]).write_text(
                 "renderer,bpp,width,height,frames,elapsed_ns,x0,y0,x1,y1,maxfps,vsync\n"
                 f"{mode},{bpp},3840,2160,510,5100000000,1,2,3,4,-2,0\n# complete\n")
@@ -505,10 +530,38 @@ class MetalQA(unittest.TestCase):
         self.assertEqual([int(row["renderer"]) for row in rows], [0, 3, 4, 3, 4, 0, 4, 0, 3])
         self.assertEqual([int(row["run"]) for row in rows], [1] * 3 + [2] * 3 + [3] * 3)
 
+    def test_polymost_pair_balances_order_for_one_binary_and_records_every_run(self):
+        output = self.root / "paired"
+        grp = self.root / "game.grp"
+        grp.write_bytes(b"group")
+        args = ["qa-metal.py", "engine", str(grp), str(output), "--background",
+                "--offscreen", "--compare-renderer", "polymost-pair"]
+
+        def sample(job, parser):
+            job.output.mkdir()
+            (job.output / "build-sha256.txt").write_text("one-engine")
+            frames = 700 if job.compare_renderer == "polymost" else 600
+            return dict(renderer=3, x0=1, y0=2, frames=frames, elapsed_ns=5_000_000_000)
+
+        with patch.object(sys, "argv", args), patch.object(qa, "run_one", side_effect=sample), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            qa.main()
+        self.assertIn("polymost 4K median 140.00 FPS", out.getvalue())
+        self.assertIn("polymost-angle 4K median 120.00 FPS", out.getvalue())
+        self.assertEqual(list(output.iterdir()), [output / "comparisons.csv"])
+        with (output / "comparisons.csv").open() as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual([row["mode"] for row in rows],
+                         ["polymost", "polymost-angle", "polymost-angle", "polymost"] * 3)
+        self.assertEqual([int(row["run"]) for row in rows], [i for i in range(1, 7) for _ in range(2)])
+        self.assertEqual({row["engine_sha256"] for row in rows}, {"one-engine"})
+
     def test_compare_all_rejects_changes_and_cleans_up(self):
-        for field in ("engine", "position", "failure"):
+        grp = self.root / "game.grp"
+        for field in ("engine", "position", "group", "failure"):
             output = self.root / field
-            args = ["qa-metal.py", "engine", "game.grp", str(output), "--background",
+            grp.write_bytes(b"group")
+            args = ["qa-metal.py", "engine", str(grp), str(output), "--background",
                     "--offscreen", "--compare-renderer", "all"]
 
             def sample(job, parser):
@@ -519,6 +572,8 @@ class MetalQA(unittest.TestCase):
                     log.write_text("test failure")
                     raise SystemExit(f"Test incomplete. See {log}")
                 changed = job.compare_renderer != "classic"
+                if changed and field == "group":
+                    grp.write_bytes(b"changed group")
                 sha = "second" if changed and field == "engine" else "first"
                 (job.output / "build-sha256.txt").write_text(sha)
                 return dict(x0=int(changed and field == "position"), y0=0, frames=500, elapsed_ns=5_000_000_000)

@@ -29,13 +29,9 @@ struct PolymostMetalSurface
 
 struct SDL_Window;
 
-int polymostMetalAspect();
 bool polymostMetalEnabled();
-bool polymostMetalReference();
-bool polymostMetalWantsEvidence();
 void polymostMetalSetWindow(SDL_Window *window);
 void polymostMetalSurfaceSize(int &width, int &height);
-bool polymostMetalHasPresented();
 void polymostMetalBeginRoom(int width, int height);
 bool polymostMetalCapturing();
 void polymostMetalSubmitFan(const float *xyzuv, int count, const float *modelView,
@@ -58,11 +54,13 @@ struct PolymostMetalSaveCheckpoint
 PolymostMetalSaveCheckpoint polymostMetalSaveStart();
 bool polymostMetalReadSaveThumbnail(PolymostMetalSaveCheckpoint checkpoint, unsigned char *bgra);
 void polymostMetalNoteUnsupported();
-void polymostMetalWriteReference(const unsigned char *rgb, const float *depth, int width, int height);
 
+#ifdef EDUKE32_METAL_QA
+bool polymostMetalWantsEvidence();
 void polymostMetalBenchmarkLoaded();
 bool metalRendererBenchmark();
 void metalRendererFrame();
 void polymostMetalBenchmarkPose(int x, int y, int z, int angle, int horizon, int sector);
+#endif
 void polymostMetalSetSwapInterval(int interval);
 void polymostMetalFinishWork();

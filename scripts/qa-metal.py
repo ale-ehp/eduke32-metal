@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the signed engine with fresh QA settings. Use only game data you can access."""
+"""Run an opt-in QA engine with a fresh profile and local game data."""
 import argparse
 import configparser
 import csv
@@ -20,6 +20,7 @@ RENDERERS = {"classic": (0, 8), "polymost": (3, 32), "polymer": (4, 32)}
 # The compatibility profile selects GL4ES via mode 5. Both Polymost paths
 # report renderer 3. Keep the standard three-renderer rotation unchanged.
 COMPARISON_PROFILES = {**RENDERERS, "polymost-angle": (5, 32)}
+AFTERSHOCK_TOWN = "maps/dlc/10_town_1.map"
 
 
 def report_comparison(data, name):
@@ -45,16 +46,33 @@ def report_comparison(data, name):
     return row
 
 
-def compare_all(args, parser):
-    """Run each renderer once in each position and keep just the measurement table."""
+def input_identity(args):
+    """Track changes to the GRP, any adjacent group definition and the original save."""
+    grp = args.grp.resolve(strict=True)
+    result = []
+    for path in (grp, grp.with_suffix(".grpinfo"), args.save):
+        if not path or not path.is_file():
+            result.append(None)
+            continue
+        info = path.stat()
+        result.append((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns))
+    return result
+
+
+def compare_series(args, parser):
+    """Keep the original three-way rotation or run six order-balanced Polymost pairs."""
     output = args.output.resolve()
     output.mkdir(parents=True)
-    modes = list(RENDERERS)
+    paired = args.compare_renderer == "polymost-pair"
+    modes = ["polymost", "polymost-angle"] if paired else list(RENDERERS)
+    rounds = 6 if paired else len(modes)
     rates = {name: [] for name in modes}
     identity = None
+    inputs = input_identity(args)
     with (output / "comparisons.csv").open("x", newline="") as stream:
-        for index in range(len(modes)):
-            for name in modes[index:] + modes[:index]:
+        for index in range(rounds):
+            first = index % len(modes)
+            for name in modes[first:] + modes[:first]:
                 job = argparse.Namespace(**vars(args))
                 job.compare_renderer = name
                 with tempfile.TemporaryDirectory(dir=output) as temp:
@@ -69,6 +87,8 @@ def compare_all(args, parser):
                             raise SystemExit(str(error).replace(str(log), str(saved))) from None
                         raise
                     sha = (job.output / "build-sha256.txt").read_text().strip()
+                if inputs != input_identity(args):
+                    raise SystemExit("Game data or save changed during comparison")
                 current = sha, row["x0"], row["y0"]
                 if identity is None:
                     identity = current
@@ -81,7 +101,8 @@ def compare_all(args, parser):
                 writer.writerow(dict(row, mode=name, run=index + 1, engine_sha256=sha, fps=f"{fps:.3f}"))
                 stream.flush()
     for name in modes:
-        print(f"{name} 4K median {statistics.median(rates[name]):.2f} FPS")
+        print(f"{name} 4K median {statistics.median(rates[name]):.2f} FPS "
+              f"(range {min(rates[name]):.2f}–{max(rates[name]):.2f}, n={len(rates[name])})")
 
 
 def complete_ppm(path, expected=None):
@@ -131,10 +152,13 @@ def verify_background(log, maxfps, vsync):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("app", type=Path, help="Beta app bundle or standalone engine with sibling runtime")
+    parser.add_argument("app", type=Path, help="./eduke32-qa or a QA-capable archived app such as 0.1.21")
     parser.add_argument("grp", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--save", type=Path, help="Local Aftershock save for the motion scene")
+    scene = parser.add_mutually_exclusive_group()
+    scene.add_argument("--save", type=Path, help="Local Aftershock save for the motion scene")
+    scene.add_argument("--aftershock-town", action="store_true",
+                       help="Start a renderer comparison at the Aftershock 10_town_1 map spawn")
     parser.add_argument("--feature", choices=("mirror", "replacements"))
     parser.add_argument("--pose", default="28032,39744,-5500,1536,100,313",
                         help="Override the E1L1 evidence camera: x,y,z,yaw,horizon,sector")
@@ -146,12 +170,15 @@ def main():
                         help="Use a hidden, silent window with no input focus (default 960 by 540)")
     parser.add_argument("--offscreen", action="store_true",
                         help="Measure uncapped motion in --background without the display")
-    parser.add_argument("--compare-renderer", choices=[*COMPARISON_PROFILES, "all"],
-                        help="Measure 4K throughput including GPU completion. 'all' runs three rounds.")
+    parser.add_argument("--compare-renderer", choices=[*COMPARISON_PROFILES, "all", "polymost-pair"],
+                        help="Measure completed 4K frames. 'all' runs three rounds. "
+                             "'polymost-pair' alternates native and ANGLE first across six pairs.")
     parser.add_argument("--silent", action="store_true", help="Disable music and game sounds")
     parser.add_argument("--vsync", action="store_true", help="Enable VSync for this run")
     parser.add_argument("--maxfps", type=int, default=0, help="Frame cap (30–1000, default 0 disables the limiter)")
     args = parser.parse_args()
+    if args.aftershock_town and not args.compare_renderer:
+        parser.error("--aftershock-town requires --compare-renderer")
     if args.compare_renderer:
         if not args.offscreen or (args.window and args.window != [3840, 2160]):
             parser.error("--compare-renderer requires --offscreen at 3840 by 2160")
@@ -173,8 +200,8 @@ def main():
         parser.error("--trace requires the native Metal renderer")
     if args.feature and args.save:
         parser.error("feature scenes require Duke shareware")
-    if args.compare_renderer == "all":
-        return compare_all(args, parser)
+    if args.compare_renderer in ("all", "polymost-pair"):
+        return compare_series(args, parser)
     return run_one(args, parser)
 
 
@@ -182,8 +209,9 @@ def run_one(args, parser):
     grp = args.grp.resolve(strict=True)
     binary = (args.app if args.app.is_file() else args.app / "Contents/MacOS/eduke32").resolve(strict=True)
     engine = binary.read_bytes()
-    if args.background and b"EDUKE32_METAL_QA_HIDDEN" not in engine:
-        parser.error("this engine has no hidden-window support, use 0.1.19 or newer")
+    if b"EDUKE32_METAL_QA_HIDDEN" not in engine:
+        parser.error("this engine has no hidden-window support or QA controls. "
+                     "Run ./build-metal.sh --qa and use ./eduke32-qa")
     if args.offscreen and b"EDUKE32_METAL_QA_OFFSCREEN" not in engine:
         parser.error("this engine has no offscreen benchmark support")
     if args.compare_renderer and b"EDUKE32_METAL_QA_COMPARE" not in engine:
@@ -208,9 +236,10 @@ def run_one(args, parser):
     engine_maxfps = -2 if args.maxfps == 0 else args.maxfps
     vsync = int(args.vsync)
     # Query both settings after assignment so boot.log records what the engine accepted.
-    (profile / "autoexec.cfg").write_text(
-        f"r_vsync {vsync}\nr_maxfps {engine_maxfps}\nr_showfps 1\nr_maxfps\nr_vsync\n"
-    )
+    commands = f"r_vsync {vsync}\nr_maxfps {engine_maxfps}\nr_showfps 1\nr_maxfps\nr_vsync\n"
+    if args.compare_renderer in ("polymost", "polymost-angle"):
+        commands += "r_texfilter\n"
+    (profile / "autoexec.cfg").write_text(commands)
     env = dict(os.environ)
     for key in list(env):
         if key.startswith(("EDUKE32_METAL_", "ION_", "DYLD_")) or key == "SDL_AUDIODRIVER":
@@ -228,6 +257,8 @@ def run_one(args, parser):
     if args.save:
         shutil.copyfile(args.save, profile / "save0001.esv")
         env["ION_LOAD_BENCHMARK_SAVE"] = "1"
+    elif args.aftershock_town:
+        params += ["-map", AFTERSHOCK_TOWN]
     else:
         params += ["-v1", "-l1"]
     if args.feature:
@@ -283,9 +314,17 @@ def run_one(args, parser):
                       else "Metal room offscreen")
             if args.compare_renderer == "polymost-angle" and "GL4ES using ANGLE" not in log:
                 raise SystemExit("Engine did not confirm Polymost via GL4ES and ANGLE")
+            # Both paths report renderer 3, and even the native path initializes ANGLE.
+            if args.compare_renderer in ("polymost", "polymost-angle") and (
+                    "Metal room offscreen" in log and "EDuke32 QA EGL pbuffer 3840x2160" in log):
+                raise SystemExit("Ambiguous Polymost target: native and EGL outputs both active")
             if args.offscreen and (marker not in log or "Metal room presented" in log or "Metal room command:" in log):
                 raise SystemExit("Offscreen benchmark failed or used the display path")
             if args.compare_renderer:
+                if args.aftershock_town and f"Using level: '/{AFTERSHOCK_TOWN}'" not in log:
+                    raise SystemExit("Engine did not load the requested Aftershock map")
+                if args.compare_renderer in ("polymost", "polymost-angle") and "'r_texfilter' is '0'" not in log:
+                    raise SystemExit("Engine did not confirm r_texfilter 0")
                 if args.save and "ION BENCH SAVE loaded:" not in log:
                     raise SystemExit("Benchmark save was not loaded")
                 if "ANGLE GLES validation:" in log or "ERROR|" in log:

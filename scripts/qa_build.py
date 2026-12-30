@@ -13,13 +13,16 @@ def replace_once(text, anchor, replacement):
     return text.replace(anchor, replacement)
 
 
-def build_probe(directory, sw, sources, instrument):
-    """Reuse the normal make commands, redirecting changed objects and the binary to scratch."""
+def build_probe(directory, sw, sources, instrument, *, qa=True):
+    """Relink a probe against one build profile without changing its objects or executable."""
+    suffix = "-qa" if qa else ""
+    obj = Path((".build/obj-voidsw-metal" if sw else ".build/obj-metal-startup") + suffix)
+    engine = ("voidsw" if sw else "eduke32") + suffix
+    if not (ROOT / obj).is_dir() or not (ROOT / engine).is_file():
+        raise SystemExit("Build the engines first with ./build-metal.sh" + (" --qa" if qa else ""))
     directory.mkdir()
     for name in ("Frameworks", "metal-deps"):
         (directory / name).symlink_to(ROOT / name, target_is_directory=True)
-    obj = Path(".build/obj-voidsw-metal" if sw else ".build/obj-metal-startup")
-    engine = "voidsw" if sw else "eduke32"
     for name, src in sources.items():
         (directory / src.name).write_text(instrument(name, (ROOT / src).read_text(), sw))
     deps = ROOT / ".build/deps"
@@ -27,6 +30,7 @@ def build_probe(directory, sw, sources, instrument):
                PATH=f"{deps}/bin:{os.environ['PATH']}")
     steps = subprocess.check_output([
         "make", "-n", *[f"-W{src}" for src in sources.values()], "PRETTY_OUTPUT=0", engine, f"obj={obj}",
+        f"EXESUFFIX={suffix}", f"METAL_QA={int(qa)}",
         "METAL_BACKEND=1", f"STARTUP_WINDOW={int(not sw)}", "LTO=0", "STRIP=", f"CFLAGS=-I{deps}/include",
         f"LDFLAGS=-L{deps}/lib -Wl,-rpath,@loader_path/Frameworks -Wl,-rpath,@loader_path/../Frameworks"
     ], cwd=ROOT, env=env, text=True)

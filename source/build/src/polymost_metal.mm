@@ -114,7 +114,9 @@ struct ResidentPalette
 struct FrameSlot
 {
     id<MTLCommandBuffer> command = nil;
+#ifdef EDUKE32_METAL_QA
     id<MTLTexture> benchmarkOutput = nil;
+#endif
     id<MTLBuffer> vertices = nil;
     id<MTLBuffer> arguments = nil;
     id<MTLBuffer> materials = nil;
@@ -122,7 +124,9 @@ struct FrameSlot
 struct Capture
 {
     int width = 0, height = 0;
+#ifdef EDUKE32_METAL_QA
     uint64_t start = 0;
+#endif
     bool active = false, hasMirrorMask = false;
     std::vector<Vertex> vertices;
     std::vector<Draw> draws;
@@ -138,22 +142,33 @@ SDL_Window *metalWindow;
 CAMetalLayer *metalLayer;
 id<MTLDevice> device;
 id<MTLCommandQueue> queue;
-id<MTLRenderPipelineState> pipelines[2][3], batchPipelines[2][3], presentPipeline;
-id<MTLRenderPipelineState> customBlendPipelines[2][2][NUMBLENDFACTORS][NUMBLENDFACTORS];
+#ifdef EDUKE32_METAL_QA
+constexpr unsigned outputVariants = 2;
+#else
+constexpr unsigned outputVariants = 1;
+#endif
+id<MTLRenderPipelineState> pipelines[outputVariants][3], batchPipelines[outputVariants][3], presentPipeline;
+id<MTLRenderPipelineState> customBlendPipelines[2][outputVariants][NUMBLENDFACTORS][NUMBLENDFACTORS];
 id<MTLLibrary> roomLibrary;
 id<MTLRenderPipelineState> saveThumbnailPipeline;
 id<MTLArgumentEncoder> batchArguments;
 bool batchingAvailable;
 id<MTLDepthStencilState> depthState, depthReadState, depthWriteAlways, overlayState;
-id<MTLTexture> visibleDepth, depth, uhdColor, mirrorStencil;
+#ifdef EDUKE32_METAL_QA
+id<MTLTexture> visibleDepth;
+#endif
+id<MTLTexture> depth, uhdColor, mirrorStencil;
 id<MTLDepthStencilState> stencilMask, stencilReflection[4];
 struct RoomVariants
 {
-    id<MTLRenderPipelineState> states[2][2][3][NUMBLENDFACTORS][NUMBLENDFACTORS];
+    id<MTLRenderPipelineState> states[2][outputVariants][3][NUMBLENDFACTORS][NUMBLENDFACTORS];
 };
 RoomVariants mirrorPipelines[2], filteredPipelines;
-bool presented, evidenceWritten;
+bool presented;
+#ifdef EDUKE32_METAL_QA
+bool evidenceWritten;
 unsigned rooms, frames;
+#endif
 uint64_t resourceFrame = 0;
 std::unordered_map<int, ResidentTile> residentTiles;
 std::unordered_map<int, ResidentPalette> residentPalettes;
@@ -162,6 +177,7 @@ unsigned nextSlot = 0;
 
 int directSwapInterval;
 
+#ifdef EDUKE32_METAL_QA
 uint64_t rawTime() { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW); }
 
 struct BenchPose { int x, y, z, angle, horizon, sector; };
@@ -263,8 +279,9 @@ const char *evidenceDirectory()
 {
     return std::getenv("EDUKE32_METAL_OUTPUT");
 }
+#endif
 
-constexpr auto shaderSource = R"MSL(
+constexpr const char *shaderSource = R"MSL(
 #include <metal_stdlib>
 using namespace metal;
 
@@ -352,12 +369,18 @@ static Fragment shadeRoom(Varying in, Material m, float4 correction,
     }
     return {color, in.position.z};
 }
+)MSL"
+#ifdef EDUKE32_METAL_QA
+R"MSL(
 fragment Fragment room_evidence(Varying in [[stage_in]], constant Material &m [[buffer(0)]],
     texture2d<uint, access::read> art [[texture(0)]],
     texture2d<float, access::read> palette [[texture(1)]], constant float4 &correction [[buffer(2)]])
 {
     return shadeRoom(in, m, correction, art, palette);
 }
+)MSL"
+#endif
+R"MSL(
 fragment float4 room_fragment(Varying in [[stage_in]], constant Material &m [[buffer(0)]],
     texture2d<uint, access::read> art [[texture(0)]],
     texture2d<float, access::read> palette [[texture(1)]], constant float4 &correction [[buffer(2)]])
@@ -383,12 +406,18 @@ static Fragment shadeBatch(BatchVarying in, const device BatchMaterial *material
     return shadeRoom({in.position, float4(in.values, item.material.color.a)}, item.material, correction,
                      resources.tiles[item.tile], resources.palettes[item.palette]);
 }
+)MSL"
+#ifdef EDUKE32_METAL_QA
+R"MSL(
 fragment Fragment room_batch_evidence(BatchVarying in [[stage_in]], const device BatchMaterial *materials [[buffer(0)]],
                                       const device BatchResources &resources [[buffer(1)]],
                                       constant float4 &correction [[buffer(2)]])
 {
     return shadeBatch(in, materials, resources, correction);
 }
+)MSL"
+#endif
+R"MSL(
 fragment float4 room_batch_fragment(BatchVarying in [[stage_in]], const device BatchMaterial *materials [[buffer(0)]],
                                     const device BatchResources &resources [[buffer(1)]],
                                     constant float4 &correction [[buffer(2)]])
@@ -435,6 +464,7 @@ Palette makePalette(const PolymostMetalSurface &surface)
     return result;
 }
 
+#ifdef EDUKE32_METAL_QA
 bool writeImage(NSString *path, const std::vector<unsigned char> &rgb, int width, int height)
 {
     FILE *file = std::fopen(path.fileSystemRepresentation, "wb");
@@ -444,6 +474,7 @@ bool writeImage(NSString *path, const std::vector<unsigned char> &rgb, int width
     const bool data = std::fwrite(rgb.data(), 1, rgb.size(), file) == rgb.size();
     return std::fclose(file) == 0 && header && data;
 }
+#endif
 
 id<MTLTexture> texture(id<MTLDevice> device, MTLPixelFormat format, int width, int height,
                        MTLTextureUsage usage, MTLStorageMode storage)
@@ -467,12 +498,16 @@ id<MTLTexture> transientAttachment(MTLPixelFormat format, int width, int height)
     return texture(device, format, width, height, MTLTextureUsageRenderTarget, MTLStorageModePrivate);
 }
 
-MTLRenderPipelineDescriptor *roomPipelineDescriptor(bool batch, bool evidence, bool mirror = false, bool linear = false)
+MTLRenderPipelineDescriptor *roomPipelineDescriptor(bool batch, [[maybe_unused]] bool evidence,
+                                                   bool mirror = false, bool linear = false)
 {
     auto descriptor = [MTLRenderPipelineDescriptor new];
     descriptor.vertexFunction = [roomLibrary newFunctionWithName:batch ? @"room_batch_vertex" : @"room_vertex"];
-    NSString *fragment = batch ? (evidence ? @"room_batch_evidence" : @"room_batch_fragment")
-                               : (evidence ? @"room_evidence" : @"room_fragment");
+    NSString *fragment = batch ? @"room_batch_fragment" : @"room_fragment";
+#ifdef EDUKE32_METAL_QA
+    if (evidence)
+        fragment = batch ? @"room_batch_evidence" : @"room_evidence";
+#endif
     // Specialize the filter so nearest sampling keeps the smaller shader.
     auto constants = [MTLFunctionConstantValues new];
     [constants setConstantValue:&linear type:MTLDataTypeBool atIndex:0];
@@ -484,8 +519,10 @@ MTLRenderPipelineDescriptor *roomPipelineDescriptor(bool batch, bool evidence, b
         return nil;
     }
     descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+#ifdef EDUKE32_METAL_QA
     if (evidence)
         descriptor.colorAttachments[1].pixelFormat = MTLPixelFormatR32Float;
+#endif
     descriptor.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
     if (mirror)
         descriptor.stencilAttachmentPixelFormat = MTLPixelFormatStencil8;
@@ -575,11 +612,14 @@ bool initializePipeline()
         return false;
     }
 
-    batchingAvailable = device.argumentBuffersSupport == MTLArgumentBuffersTier2 &&
-                        std::getenv("EDUKE32_METAL_UNBATCHED") == nullptr;
+    batchingAvailable = device.argumentBuffersSupport == MTLArgumentBuffersTier2;
+#ifdef EDUKE32_METAL_QA
+    if (std::getenv("EDUKE32_METAL_UNBATCHED"))
+        batchingAvailable = false;
+#endif
     for (unsigned batch = 0; batch <= unsigned(batchingAvailable); ++batch)
     {
-        for (unsigned evidence = 0; evidence != 2; ++evidence)
+        for (unsigned evidence = 0; evidence < outputVariants; ++evidence)
         {
             auto descriptor = roomPipelineDescriptor(batch, evidence);
             if (!descriptor)
@@ -711,6 +751,7 @@ bool prepareTextures(const PolymostMetalSurface &surface)
     return true;
 }
 
+#ifdef EDUKE32_METAL_QA
 bool writeDepth(NSString *path, const std::vector<float> &values)
 {
     FILE *file = std::fopen(path.fileSystemRepresentation, "wb");
@@ -719,31 +760,42 @@ bool writeDepth(NSString *path, const std::vector<float> &values)
     const bool written = std::fwrite(values.data(), sizeof(float), values.size(), file) == values.size();
     return std::fclose(file) == 0 && written;
 }
+#endif
 
 bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
 {
     if (!initializePipeline())
         return false;
 
+#ifdef EDUKE32_METAL_QA
     if (!thumbnail && !metalRendererBenchmark())
         injectMotion(metalWindow);
     const auto encodeStart = rawTime();
+#endif
     int w, h;
     SDL_Metal_GetDrawableSize(metalWindow, &w, &h);
     if (w <= 0 || h <= 0)
         return false;
+#ifdef EDUKE32_METAL_QA
     const bool measure = !thumbnail && benchmarkPath();
     const bool offscreen = measure && offscreenBenchmark();
     uint64_t acquire = 0;
+#else
+    constexpr bool offscreen = false;
+#endif
     id<CAMetalDrawable> drawable = nil;
     if (!thumbnail && !offscreen)
     {
         const auto size = CGSizeMake(w, h);
         if (!CGSizeEqualToSize(metalLayer.drawableSize, size))
             metalLayer.drawableSize = size;
+#ifdef EDUKE32_METAL_QA
         const auto started = measure ? rawTime() : 0;
+#endif
         drawable = [metalLayer nextDrawable];
+#ifdef EDUKE32_METAL_QA
         if (measure) acquire = rawTime() - started;
+#endif
         if (!drawable)
             return false;
         w = int(drawable.texture.width);
@@ -766,17 +818,26 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     if (composite && !uhdColor)
         uhdColor = texture(device, MTLPixelFormatBGRA8Unorm, 3840, 2160,
                            MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
+#ifdef EDUKE32_METAL_QA
     const bool evidence = !thumbnail && polymostMetalWantsEvidence();
     if (evidence && (!visibleDepth || visibleDepth.width != NSUInteger(renderWidth) ||
                     visibleDepth.height != NSUInteger(renderHeight)))
         visibleDepth = texture(device, MTLPixelFormatR32Float, renderWidth, renderHeight,
                                MTLTextureUsageRenderTarget, MTLStorageModeShared);
+    if (evidence && !visibleDepth)
+        return false;
+#else
+    constexpr bool evidence = false;
+#endif
 
+#ifdef EDUKE32_METAL_QA
     const auto reuseStart = measure ? rawTime() : 0;
+#endif
     auto &slot = inFlight[nextSlot];
     nextSlot = (nextSlot + 1) % inFlight.size();
     if (slot.command && slot.command.status < MTLCommandBufferStatusCompleted)
         [slot.command waitUntilCompleted];
+#ifdef EDUKE32_METAL_QA
     const auto reuse = measure ? rawTime() - reuseStart : 0;
     // Keep the normal scene and compositor passes. Only replace the display surface.
     if (offscreen && (!slot.benchmarkOutput || slot.benchmarkOutput.width != NSUInteger(w) ||
@@ -784,6 +845,9 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
         slot.benchmarkOutput = texture(device, MTLPixelFormatBGRA8Unorm, w, h,
                                        MTLTextureUsageRenderTarget, MTLStorageModePrivate);
     const auto outputTexture = offscreen ? slot.benchmarkOutput : drawable.texture;
+#else
+    const auto outputTexture = drawable.texture;
+#endif
     if (!thumbnail && !outputTexture)
         return false;
     const auto sceneTexture = thumbnail ? texture(device, MTLPixelFormatBGRA8Unorm, renderWidth, renderHeight,
@@ -796,7 +860,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
         slot.vertices = [device newBufferWithLength:capacity options:MTLResourceStorageModeShared];
     }
     const auto vertices = slot.vertices;
-    if (!depth || (evidence && !visibleDepth) || !vertices || !sceneTexture)
+    if (!depth || !vertices || !sceneTexture)
         return false;
     std::memcpy(vertices.contents, capture.vertices.data(), bytes);
 
@@ -835,6 +899,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
         }
     }
 
+#ifdef EDUKE32_METAL_QA
     NSString *directory = evidence ? @(evidenceDirectory()) : nil;
     MTLCaptureManager *manager = evidence ? [MTLCaptureManager sharedCaptureManager] : nil;
     bool tracing = false;
@@ -851,6 +916,9 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
         if (!tracing)
             std::fprintf(stderr, "Metal room trace: %s\n", error.localizedDescription.UTF8String);
     }
+#else
+    constexpr bool tracing = false;
+#endif
 
     bool usesMirror = capture.hasMirrorMask &&
         std::any_of(capture.draws.begin() + firstDraw, capture.draws.end(), [](const Draw &draw) {
@@ -877,6 +945,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     pass.colorAttachments[0].loadAction = MTLLoadActionClear;
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+#ifdef EDUKE32_METAL_QA
     if (evidence)
     {
         pass.colorAttachments[1].texture = visibleDepth;
@@ -884,6 +953,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
         pass.colorAttachments[1].storeAction = MTLStoreActionStore;
         pass.colorAttachments[1].clearColor = MTLClearColorMake(1, 0, 0, 0);
     }
+#endif
     pass.depthAttachment.texture = depth;
     pass.depthAttachment.loadAction = MTLLoadActionClear;
     pass.depthAttachment.storeAction = MTLStoreActionDontCare;
@@ -930,8 +1000,10 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
 
     // Match engine pixel coordinates to the compositor drawable.
     const double scaleX = double(renderWidth) / capture.width, scaleY = double(renderHeight) / capture.height;
+#ifdef EDUKE32_METAL_QA
     unsigned drawCounts[5] = {}, masked = 0, translucent = 0, depthOnly = 0;
     unsigned encodedDraws = 0;
+#endif
     for (size_t i = firstDraw; i < capture.draws.size();)
     {
         const auto &draw = capture.draws[i];
@@ -941,8 +1013,10 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
         {
             [encoder endEncoding];
             pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+#ifdef EDUKE32_METAL_QA
             if (evidence)
                 pass.colorAttachments[1].loadAction = MTLLoadActionLoad;
+#endif
             pass.stencilAttachment.texture = nil;
             encoder = openEncoder();
             boundPipeline = nil;
@@ -992,6 +1066,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
                 ++end;
             }
 
+#ifdef EDUKE32_METAL_QA
         for (size_t n = i; n < end; ++n)
         {
             const auto &item = capture.draws[n];
@@ -1000,6 +1075,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
             translucent += item.tile >= 0 && item.blend && item.material.color.a < 1.f;
             depthOnly += !item.colorWrite;
         }
+#endif
         i = end;
         if (boundPipeline != requiredPipeline)
         {
@@ -1048,13 +1124,17 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
         }
         if (!batch)
             [encoder setFragmentBytes:&draw.material length:sizeof(Material) atIndex:0];
+#ifdef EDUKE32_METAL_QA
         if (evidence)
             [encoder pushDebugGroup:[NSString stringWithFormat:@"EDuke32 direct pass %u tile %d, vertices %zu..%zu",
                                       static_cast<unsigned>(draw.pass), draw.tile, draw.first, draw.first + verticesInGroup - 1]];
+#endif
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:draw.first vertexCount:verticesInGroup];
+#ifdef EDUKE32_METAL_QA
         ++encodedDraws;
         if (evidence)
             [encoder popDebugGroup];
+#endif
     }
     [encoder endEncoding];
 
@@ -1112,6 +1192,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
         return true;
     }
 
+#ifdef EDUKE32_METAL_QA
     ++frames;
     static bool reportedRooms = false;
     const bool firstRooms = drawCounts[0] && !reportedRooms;
@@ -1124,6 +1205,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
         std::fprintf(stderr, "EDuke32 direct Metal frame %u: room=%u sprites=%u overlay=%u text=%u fade=%u masked=%u translucent=%u depthOnly=%u skipped=%u encoded=%u batch=%d\n",
                      frames, drawCounts[0], drawCounts[1], drawCounts[2], drawCounts[3], drawCounts[4], masked,
                      translucent, depthOnly, capture.skipped, encodedDraws, batch);
+#endif
 
     const int presentScale = uhd ? std::min(w / 16, h / 9) : 0;
     const int presentWidth = uhd ? presentScale * 16 : w, presentHeight = uhd ? presentScale * 9 : h;
@@ -1144,6 +1226,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
         [compositor endEncoding];
     }
 
+#ifdef EDUKE32_METAL_QA
     const size_t rowBytes = (size_t(w) * 4 + 255) & ~size_t(255);
     id<MTLBuffer> pixels = nil, uhdPixels = nil;
     const size_t uhdRowBytes = size_t(renderWidth) * 4;
@@ -1209,6 +1292,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
                 }
             }];
     }
+#endif
     if (drawable)
         [command presentDrawable:drawable];
     [command addCompletedHandler:^(id<MTLCommandBuffer> finished) {
@@ -1217,6 +1301,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     }];
     slot.command = command;
     [command commit];
+#ifdef EDUKE32_METAL_QA
     if (offscreen && metalRendererBenchmark())
         metalRendererFrame();
     if (evidence)
@@ -1225,8 +1310,13 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
         [manager stopCapture];
     if (evidence && command.status != MTLCommandBufferStatusCompleted)
         return false;
+#endif
 
+#ifdef EDUKE32_METAL_QA
     if ((offscreen ? frames == 1 : !presented) || evidence)
+#else
+    if (!presented)
+#endif
     {
         const auto &view = capture.draws.front().viewport;
         std::printf("Metal room %s GPU=\"%s\" %s=%dx%d engine=%dx%d viewport=[%.0f,%.0f,%.0f,%.0f] "
@@ -1242,6 +1332,7 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
     }
     presented = !offscreen;
 
+#ifdef EDUKE32_METAL_QA
     if (!pixels)
         return true;
     const auto *bgra = static_cast<const unsigned char *>(pixels.contents);
@@ -1278,36 +1369,17 @@ bool render(unsigned char *thumbnail = nullptr, unsigned firstDraw = 0)
                       writeImage([directory stringByAppendingPathComponent:@"metal-room.ppm"], rgb, w, h);
     if (!evidenceWritten)
         std::fprintf(stderr, "Metal room: unable to write evidence.\n");
+#endif
     return true;
 }
 } // namespace
-
-int polymostMetalAspect()
-{
-    static const int aspect = []
-    {
-        const char *value = std::getenv("EDUKE32_METAL_ASPECT");
-        if (value && std::strcmp(value, "16:9") == 0)
-            return 16;
-        if (value && std::strcmp(value, "21:9") == 0)
-            return 21;
-        if (value)
-            std::fprintf(stderr, "EDUKE32_METAL_ASPECT expects 16:9 or 21:9.\n");
-        return 0;
-    }();
-    return aspect;
-}
-
-bool polymostMetalReference()
-{
-    return polymostMetalAspect() && std::getenv("EDUKE32_METAL_GL_REFERENCE");
-}
 
 bool polymostMetalEnabled()
 {
     return g_metalBackend == MetalBackendMode::Direct;
 }
 
+#ifdef EDUKE32_METAL_QA
 bool polymostMetalWantsEvidence()
 {
     if (!evidenceDirectory() || evidenceWritten || rooms < 12)
@@ -1319,6 +1391,7 @@ bool polymostMetalWantsEvidence()
     }
     return true;
 }
+#endif
 
 void polymostMetalSetWindow(SDL_Window *window)
 {
@@ -1327,7 +1400,9 @@ void polymostMetalSetWindow(SDL_Window *window)
     metalWindow = window;
     metalLayer = nil;
     presented = false;
+#ifdef EDUKE32_METAL_QA
     rooms = 0;
+#endif
     if (!window)
         return;
     @autoreleasepool
@@ -1341,7 +1416,11 @@ void polymostMetalSetWindow(SDL_Window *window)
         device = metalLayer.device ?: MTLCreateSystemDefaultDevice();
         metalLayer.device = device;
         metalLayer.pixelFormat = MTLPixelFormatBGRA8Unorm;
-        metalLayer.framebufferOnly = polymostMetalEnabled() && evidenceDirectory() == nullptr;
+        metalLayer.framebufferOnly = polymostMetalEnabled();
+#ifdef EDUKE32_METAL_QA
+        if (evidenceDirectory())
+            metalLayer.framebufferOnly = NO;
+#endif
         metalLayer.opaque = YES;
         if (polymostMetalEnabled())
             metalLayer.displaySyncEnabled = directSwapInterval != 0;
@@ -1368,22 +1447,21 @@ void polymostMetalSurfaceSize(int &width, int &height)
     }
 }
 
-bool polymostMetalHasPresented()
-{
-    return presented;
-}
-
 void polymostMetalBeginRoom(int width, int height)
 {
     if (capture.active)
         return;
+#ifdef EDUKE32_METAL_QA
     ++rooms;
+#endif
     if (!metalLayer || width <= 0 || height <= 0)
         return;
     capture.width = width;
     capture.height = height;
     ++resourceFrame;
+#ifdef EDUKE32_METAL_QA
     capture.start = rawTime();
+#endif
     capture.active = true;
 }
 
@@ -1579,28 +1657,7 @@ void polymostMetalEndRoom(bool present)
     }
 }
 
-void polymostMetalWriteReference(const unsigned char *rgb, const float *depthValues, int width, int height)
-{
-    @autoreleasepool
-    {
-        NSString *directory = @(evidenceDirectory());
-        const size_t stride = size_t(width) * 3;
-        std::vector<unsigned char> reference(stride * height);
-        std::vector<float> z(size_t(width) * height);
-        for (int row = 0; row < height; ++row)
-        {
-            const int source = height - 1 - row;
-            std::memcpy(reference.data() + row * stride, rgb + source * stride, stride);
-            std::memcpy(z.data() + row * width, depthValues + source * width, size_t(width) * sizeof(float));
-        }
-        evidenceWritten = writeImage([directory stringByAppendingPathComponent:@"opengl-room.ppm"],
-                                     reference, width, height) &&
-                          writeDepth([directory stringByAppendingPathComponent:@"opengl-depth.f32"], z);
-        if (!evidenceWritten)
-            std::fprintf(stderr, "OpenGL room: unable to write evidence.\n");
-    }
-}
-
+#ifdef EDUKE32_METAL_QA
 void polymostMetalBenchmarkLoaded()
 {
     if (benchmarkPath() || std::getenv("ION_COMPARE_INITIAL_FRAME"))
@@ -1661,6 +1718,7 @@ void polymostMetalBenchmarkPose(int x, int y, int z, int angle, int horizon, int
     if (benchmarkPath())
         benchmarkPose = {x, y, z, angle, horizon, sector};
 }
+#endif
 
 void polymostMetalSetSwapInterval(int interval)
 {

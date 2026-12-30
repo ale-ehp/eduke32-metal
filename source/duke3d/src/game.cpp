@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-18, 2026-12-24.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-18, 2026-12-24, 2026-12-30.
 
 //-------------------------------------------------------------------------
 /*
@@ -31,9 +31,6 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "communityapi.h"
 #include "compat.h"
 #include "crc32.h"
-#if defined(__APPLE__)
-#include <dlfcn.h>
-#endif
 
 #include "demo.h"
 #include "duke3d.h"
@@ -1130,6 +1127,7 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
         //  like showview must cope with that situation or bail out!
         int const noDraw = VM_OnEventWithReturn(EVENT_DISPLAYROOMS, pPlayer->i, playerNum, 0);
 
+#ifdef EDUKE32_METAL_QA
         if (Bgetenv("ION_COMPARE_INITIAL_FRAME"))
         {
             CAMERA(pos.x) = 37154;
@@ -1140,7 +1138,6 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
             CAMERA(sect) = 2204;
         }
 
-#ifdef EDUKE32_METAL_BACKEND
         if (!FURY && ud.volume_number == 0 && ud.level_number == 0 && metalBackendActive())
         {
             static const char *pose = Bgetenv("EDUKE32_METAL_QA_CAMERA");
@@ -1187,20 +1184,10 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
             bitmap_set(gotpic, MIRROR);
 #else
             yax_preparedrawrooms();
-#if defined(__APPLE__)
-#ifdef EDUKE32_METAL_BACKEND
+#ifdef EDUKE32_METAL_QA
             if (polymostMetalEnabled() || metalRendererBenchmark())
                 polymostMetalBenchmarkPose(CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z), CAMERA(q16ang),
                                             CAMERA(q16horiz), CAMERA(sect));
-#endif
-            if (Bgetenv("ION_MOTION_BENCH"))
-            {
-                using ReportCamera = void (*)(int, int, int, int, int, int, int);
-                static const auto reportCamera = reinterpret_cast<ReportCamera>(dlsym(RTLD_DEFAULT, "ion_bench_camera"));
-                if (reportCamera)
-                    reportCamera(CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z), CAMERA(q16ang),
-                                 CAMERA(q16horiz), CAMERA(sect), videoGetRenderMode());
-            }
 #endif
             renderDrawRoomsQ16(CAMERA(pos.x),CAMERA(pos.y),CAMERA(pos.z),CAMERA(q16ang),CAMERA(q16horiz),CAMERA(sect));
             yax_drawrooms(G_DoSpriteAnimations, CAMERA(sect), 0, smoothRatio);
@@ -6616,17 +6603,23 @@ void drawframe_do(void)
 
     int const smoothratio = calc_smoothratio(totalclock, ototalclock);
 
+#ifdef EDUKE32_METAL_QA
     static const bool profilePhases = Bgetenv("ION_POLYMER_PROFILE_PHASES") != nullptr;
     const auto sampleBeforeRooms = profilePhases ? timerGetFractionalTicks() : 0.;
+#endif
     G_DrawRooms(screenpeek, smoothratio);
 
+#ifdef EDUKE32_METAL_QA
     const auto sampleAfterRooms = profilePhases ? timerGetFractionalTicks() : 0.;
+#endif
 
     if (videoGetRenderMode() >= REND_POLYMOST)
         G_DrawBackground();
 
     G_DisplayRest(smoothratio);
+#ifdef EDUKE32_METAL_QA
     const auto sampleBeforeSwap = profilePhases ? timerGetFractionalTicks() : 0.;
+#endif
 
     g_frameJustDrawn = true;
     g_lastFrameEndTime = timerGetNanoTicks();
@@ -6639,6 +6632,7 @@ void drawframe_do(void)
     g_lastFrameEndTime2 = timerGetNanoTicks();
     g_lastFrameDuration2 = g_lastFrameEndTime2 - g_lastFrameStartTime;
 
+#ifdef EDUKE32_METAL_QA
     if (profilePhases)
     {
         static double periodStart = sampleBeforeRooms;
@@ -6658,6 +6652,7 @@ void drawframe_do(void)
             periodStart = finish;
         }
     }
+#endif
 }
 
 //static void drawframe_entry(mco_coro *co)
@@ -7192,9 +7187,11 @@ int app_main(int argc, char const* const* argv)
     //dukeCreateFrameRoutine();
 
     VM_OnEvent(EVENT_INITCOMPLETE);
+#ifdef EDUKE32_METAL_QA
     bool const loadBenchmarkSave = Bgetenv("ION_LOAD_BENCHMARK_SAVE") != nullptr;
     if (loadBenchmarkSave)
         ud.warp_on = 2;
+#endif
 
 MAIN_LOOP_RESTART:
     totalclock = 0;
@@ -7279,6 +7276,7 @@ MAIN_LOOP_RESTART:
         else myplayer.palookup = g_player[myconnectindex].pcolor;
     }
 
+#ifdef EDUKE32_METAL_QA
     const bool compareInitialFrame = loadBenchmarkSave && Bgetenv("ION_COMPARE_INITIAL_FRAME");
 
     if (loadBenchmarkSave)
@@ -7289,10 +7287,8 @@ MAIN_LOOP_RESTART:
 
         g_quickload = &g_freshload;
         LOG_F(INFO, "ION BENCH SAVE loaded: save0001.esv");
-#ifdef EDUKE32_METAL_BACKEND
         if (polymostMetalEnabled() || metalRendererBenchmark())
             polymostMetalBenchmarkLoaded();
-#endif
         if (compareInitialFrame)
         {
             static const int ticks = 90;
@@ -7306,7 +7302,6 @@ MAIN_LOOP_RESTART:
         }
     }
 
-#ifdef EDUKE32_METAL_BACKEND
     if (!loadBenchmarkSave && ud.warp_on && (polymostMetalEnabled() || metalRendererBenchmark()) && Bgetenv("EDUKE32_METAL_BENCH"))
         polymostMetalBenchmarkLoaded();
 #endif
@@ -7326,7 +7321,7 @@ MAIN_LOOP_RESTART:
             quitevent = 0;
         }
 
-#ifdef EDUKE32_METAL_BACKEND
+#ifdef EDUKE32_METAL_QA
         if (metalBackendActive() && Bgetenv("EDUKE32_METAL_EVIDENCE_MENU") && (myplayer.gm & MODE_GAME))
         {
             static uint64_t menuEvidenceStart = timerGetNanoTicks();
@@ -7341,20 +7336,6 @@ MAIN_LOOP_RESTART:
         }
 #endif
 
-#if defined(__APPLE__)
-        if (Bgetenv("ION_MOTION_BENCH"))
-        {
-            using OpenMenu = int (*)();
-            static const auto requestMenu = reinterpret_cast<OpenMenu>(dlsym(RTLD_DEFAULT, "ion_full_metal_open_menu"));
-            if (requestMenu && requestMenu())
-            {
-                Menu_Open(myconnectindex);
-                Menu_Change(MENU_MAIN_INGAME);
-                LOG_F(INFO, "ION Metal evidence: opened in-game menu.");
-            }
-        }
-#endif
-
         G_ProcessRendererCycle();
 
         //if (g_restartFrameRoutine)
@@ -7363,8 +7344,10 @@ MAIN_LOOP_RESTART:
         //    g_restartFrameRoutine = 0;
         //}
 
+#ifdef EDUKE32_METAL_QA
         if (compareInitialFrame)
             totalclock = ototalclock = 89 * TICSPERFRAME;
+#endif
 
         double gameUpdateStartTime = timerGetFractionalTicks();
         auto framecnt = g_frameCounter;

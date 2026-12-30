@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import zipfile
 
+from engine_profiles import verify_engine
+
 ROOT = Path(__file__).resolve().parents[1]
 APP = "EDuke32 Metal Beta.app"
 GUIDE = "1 - EDuke32 Metal Beta Guide.html"
@@ -62,6 +64,7 @@ def verify(root, runtime):
     if tag.startswith("refs/tags/"):
         require(tag == f"refs/tags/v{version}-beta", f"Tag {tag} disagrees with app {version}")
     for engine in ("eduke32", "voidsw"):
+        verify_engine(contents / "MacOS" / engine)
         require(f"-metal-{version}-beta".encode() in (contents / "MacOS" / engine).read_bytes(),
                 f"{engine} does not match the app version")
     guide = (root / GUIDE).read_bytes()

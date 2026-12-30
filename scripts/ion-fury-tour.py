@@ -394,7 +394,7 @@ def check(engine, data, menu, god=False, renderer=3):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--engine", type=Path, default=ROOT / "eduke32", help="Metal .app or engine executable")
+    parser.add_argument("--engine", type=Path, help="Metal .app or engine executable (default eduke32-qa for --check)")
     parser.add_argument("--data", type=Path, help="Local Aftershock installation directory")
     parser.add_argument("--renderer", choices=("polymost", "polymer"), default="polymost")
     parser.add_argument("--god", action="store_true", help="Enable god mode on entry to each tour level")
@@ -415,7 +415,12 @@ def main():
         return
     if not args.data or not 1 <= args.seconds <= 1000:
         parser.error("Provide --data and a duration between 1 and 1000 seconds.")
-    engine = args.engine.resolve(strict=True)
+    engine = args.engine or ROOT / ("eduke32-qa" if args.check else "eduke32")
+    if args.check:
+        binary = engine / "Contents/MacOS/eduke32" if engine.suffix == ".app" else engine
+        if not binary.is_file() or b"EDUKE32_METAL_QA_HIDDEN" not in binary.read_bytes():
+            parser.error("For --check, run ./build-metal.sh --qa and use ./eduke32-qa")
+    engine = engine.resolve(strict=True)
     data = args.data.resolve(strict=True)
     if not (data / "fury.grpinfo").is_file() or not zipfile.is_zipfile(data / "fury.grp"):
         parser.error("Expected fury.grp and fury.grpinfo from Ion Fury with Aftershock")

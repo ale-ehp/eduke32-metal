@@ -50,12 +50,15 @@ bool directSurfaceCurrent;
 EGLHandle display, context, surface, pbufferSurface;
 int swapInterval;
 bool depthClamp;
+#ifdef EDUKE32_METAL_QA
 bool collectEvidence;
 uint64_t frame, drawCalls, clearCalls, blitCalls;
 uint64_t colorDraws, shadowDraws, presentDraws;
 unsigned drawTarget;
 std::unordered_map<unsigned, unsigned> attachments;
+#endif
 id<MTLDevice> actualDevice;
+#ifdef EDUKE32_METAL_QA
 void (*realBindFramebuffer)(unsigned,unsigned);
 void (*realFramebufferTexture)(unsigned,unsigned,unsigned,unsigned,int);
 void (*realFramebufferRenderbuffer)(unsigned,unsigned,unsigned,unsigned);
@@ -95,10 +98,12 @@ void clear(unsigned mask) { ++clearCalls; realClear(mask); }
 void blit(int x,int y,int x1,int y1,int u,int v,int u1,int v1,unsigned mask,unsigned filter) {
     ++blitCalls; realBlit(x,y,x1,y1,u,v,u1,v1,mask,filter);
 }
+#endif
 void *driver(const char *name) {
     void *raw = dlsym(glesLib, name);
     if (!raw) raw = egl.proc(name);
     if (!raw) return nullptr;
+#ifdef EDUKE32_METAL_QA
     if (!strcmp(name,"glBindFramebuffer")) { realBindFramebuffer = reinterpret_cast<decltype(realBindFramebuffer)>(raw); return reinterpret_cast<void *>(bindFramebuffer); }
     if (!strcmp(name,"glFramebufferTexture2D")) { realFramebufferTexture = reinterpret_cast<decltype(realFramebufferTexture)>(raw); return reinterpret_cast<void *>(framebufferTexture); }
     if (!strcmp(name,"glFramebufferRenderbuffer")) { realFramebufferRenderbuffer = reinterpret_cast<decltype(realFramebufferRenderbuffer)>(raw); return reinterpret_cast<void *>(framebufferRenderbuffer); }
@@ -108,6 +113,7 @@ void *driver(const char *name) {
     if (!strcmp(name,"glBlitFramebufferANGLE") || !strcmp(name,"glBlitFramebuffer")) {
         realBlit = reinterpret_cast<decltype(realBlit)>(raw); return reinterpret_cast<void *>(blit);
     }
+#endif
     return raw;
 }
 void drawable(int *w,int *h) { SDL_Metal_GetDrawableSize(window,w,h); }
@@ -151,15 +157,19 @@ SDL_Window *makeWindow(const char *title,int x,int y,int w,int h,Uint32 flags) {
     return SDL_CreateWindow(title,x,y,w,h,flags);
 }
 int setAttribute(SDL_GLattr,int) { return 0; }
+#ifdef EDUKE32_METAL_QA
 void diagnosticMessage(unsigned, unsigned type, unsigned, unsigned, int, const char *message, const void *) {
     static unsigned count;
     if (type == 0x824c && count++ < 36)
         fprintf(stderr, "ANGLE GLES validation: %s\n", message);
 }
+#endif
 SDL_GLContext makeContext(SDL_Window *target) {
     setupLibraries();
     window = target;
+#ifdef EDUKE32_METAL_QA
     collectEvidence = getenv("EDUKE32_METAL_LOG") || getenv("EDUKE32_METAL_OUTPUT");
+#endif
     const bool direct = g_metalBackend == MetalBackendMode::Direct;
     view = SDL_Metal_CreateView(window);
     if (!view) fail("SDL_Metal_CreateView");
@@ -178,7 +188,9 @@ SDL_GLContext makeContext(SDL_Window *target) {
     context = egl.createContext(display,chosen,nullptr,contextAttributes);
     const EGLInt pbuffer[] = {0x3057,1,0x3056,1,end};
     pbufferSurface = egl.createPbufferSurface(display,chosen,pbuffer);
-    if (metalRendererBenchmark() && !direct)
+#ifdef EDUKE32_METAL_QA
+    const bool benchmarkSurface = metalRendererBenchmark() && !direct;
+    if (benchmarkSurface)
     {
         int width, height;
         drawable(&width, &height);
@@ -187,6 +199,7 @@ SDL_GLContext makeContext(SDL_Window *target) {
         fprintf(stderr, "EDuke32 QA EGL pbuffer %dx%d\n", width, height);
     }
     else
+#endif
         surface = egl.createWindowSurface(display,chosen,SDL_Metal_GetLayer(view),nullptr);
     if (!context || !surface || !pbufferSurface || !egl.makeCurrent(display, surface, surface, context))
         fail("eglMakeCurrent (window)");
@@ -197,6 +210,7 @@ SDL_GLContext makeContext(SDL_Window *target) {
     const char *driverExtensions = rawString(0x1f03);
     depthClamp = driverExtensions && strstr(driverExtensions, "GL_EXT_depth_clamp");
     fprintf(stderr,"EDuke32 Metal GLES depth clamp extension=%d\n", depthClamp);
+#ifdef EDUKE32_METAL_QA
     if (getenv("ION_FULL_METAL_GL_DEBUG") && driverExtensions && strstr(driverExtensions, "GL_KHR_debug")) {
         using Callback = decltype(&diagnosticMessage);
         auto setCallback = reinterpret_cast<void (*)(Callback,const void *)>(driver("glDebugMessageCallbackKHR"));
@@ -207,6 +221,7 @@ SDL_GLContext makeContext(SDL_Window *target) {
             rawEnable(0x8242); // GL_DEBUG_OUTPUT_SYNCHRONOUS
         }
     }
+#endif
     if (!renderer || !strstr(renderer,"Metal")) fail("ANGLE context is not Metal");
     auto queryDisplay = reinterpret_cast<EGLBoolean (*)(EGLHandle,EGLInt,intptr_t *)>(egl.proc("eglQueryDisplayAttribEXT"));
     auto queryDevice = reinterpret_cast<EGLBoolean (*)(EGLHandle,EGLInt,intptr_t *)>(egl.proc("eglQueryDeviceAttribEXT"));
@@ -216,7 +231,12 @@ SDL_GLContext makeContext(SDL_Window *target) {
         actualDevice = (__bridge id<MTLDevice>)(reinterpret_cast<void *>(metalDevice));
     fprintf(stderr,"EDuke32 Metal device via EGL: %s\n",actualDevice ? actualDevice.name.UTF8String : "not exposed");
     fprintf(stderr,"EDuke32 Metal compatibility surface: %s, GLES driver %s / %s\n",
-            direct || metalRendererBenchmark() ? "offscreen pbuffer" : "CAMetalLayer",renderer,rawString(0x1f02));
+#ifdef EDUKE32_METAL_QA
+            direct || benchmarkSurface ? "offscreen pbuffer" : "CAMetalLayer",
+#else
+            direct ? "offscreen pbuffer" : "CAMetalLayer",
+#endif
+            renderer,rawString(0x1f02));
 
     auto initialize = lookup<void (*)()>(compatLib,"initialize_gl4es");
     auto setDriver = lookup<void (*)(void *(*)(const char *))>(compatLib,"set_getprocaddress");
@@ -266,7 +286,8 @@ int setInterval(int value) {
     swapInterval=value; return 0;
 }
 int getInterval() { return swapInterval; }
-void swap(SDL_Window *target) {
+void swap([[maybe_unused]] SDL_Window *target) {
+#ifdef EDUKE32_METAL_QA
     if (metalRendererBenchmark())
     {
         // The GL paths have already converted the palette or blitted the UHD target.
@@ -279,7 +300,9 @@ void swap(SDL_Window *target) {
         RTLD_DEFAULT,"ion_full_metal_after_present");
     if (before) before(target);
     const auto start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+#endif
     if (!egl.swap(display,surface)) fail("eglSwapBuffers");
+#ifdef EDUKE32_METAL_QA
     const auto finish = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
     static bool tracing = false;
     MTLCaptureManager *manager = [MTLCaptureManager sharedCaptureManager];
@@ -306,6 +329,7 @@ void swap(SDL_Window *target) {
                 frame,drawCalls,colorDraws,shadowDraws,presentDraws,clearCalls,blitCalls,getCGL && getCGL()!=nullptr);
     }
     drawCalls=clearCalls=blitCalls=colorDraws=shadowDraws=presentDraws=0;
+#endif
 }
 }
 int metalSDLLoadLibrary(const char *path) {
@@ -406,8 +430,12 @@ void metalMakeDirectCurrent()
 
 void metalActivateWindow(SDL_Window *target)
 {
-    if (!metalBackendActive() || !target || std::getenv("EDUKE32_QA_BACKGROUND"))
+    if (!metalBackendActive() || !target)
         return;
+#ifdef EDUKE32_METAL_QA
+    if (std::getenv("EDUKE32_QA_BACKGROUND"))
+        return;
+#endif
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     [NSApp activate];
     SDL_SysWMinfo info;

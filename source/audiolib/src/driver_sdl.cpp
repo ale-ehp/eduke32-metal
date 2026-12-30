@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-08, 2026-12-24.
+// Modified for the EDuke32 Metal beta on 2026-12-08, 2026-12-24, 2026-12-30.
 
 /*
  Copyright (C) 2009 Jonathon Fowler <jf@jonof.id.au>
@@ -123,8 +123,9 @@ static std::atomic<bool> queueFeeding;
 static constexpr UInt32 queueFrames = 512;
 static SDL_AudioDeviceID silentDevice;
 static std::mutex playbackLock;
-static bool tracePlayback;
 static int playbackChannels;
+#ifdef EDUKE32_METAL_QA
+static bool tracePlayback;
 static std::atomic<uint64_t> callbacks, frames, nonzeroSamples;
 static std::atomic<unsigned> peakSample;
 
@@ -146,6 +147,7 @@ static void traceOutput(int16_t const *pcm, UInt32 frameCount)
     if (peak > peakSample.load(std::memory_order_relaxed))
         peakSample.store(peak, std::memory_order_relaxed);
 }
+#endif
 
 static OSStatus enqueuePlayback(AudioQueueRef queue, AudioQueueBufferRef buffer)
 {
@@ -155,14 +157,18 @@ static OSStatus enqueuePlayback(AudioQueueRef queue, AudioQueueBufferRef buffer)
     std::unique_lock<std::mutex> lock(playbackLock, std::try_to_lock);
     if (lock.owns_lock())
         fillData(nullptr, static_cast<Uint8 *>(buffer->mAudioData), bytes);
+#ifdef EDUKE32_METAL_QA
     traceOutput(static_cast<int16_t *>(buffer->mAudioData), queueFrames);
+#endif
     return AudioQueueEnqueueBuffer(queue, buffer, 0, nullptr);
 }
 
 static void queueOutput(void *, AudioQueueRef queue, AudioQueueBufferRef buffer)
 {
+#ifdef EDUKE32_METAL_QA
     if (tracePlayback)
         callbacks.fetch_add(1, std::memory_order_relaxed);
+#endif
     if (queueFeeding.load(std::memory_order_acquire))
         enqueuePlayback(queue, buffer);
 }
@@ -211,12 +217,16 @@ static OSStatus renderOutput(AudioObjectID, AudioTimeStamp const *, AudioBufferL
                         pcm[frame * playbackChannels + (playbackChannels == 1 ? 0 : channel)] * (1.f / 32768.f);
         }
 
+#ifdef EDUKE32_METAL_QA
         traceOutput(pcm, count);
+#endif
         offset += count;
     }
 
+#ifdef EDUKE32_METAL_QA
     if (tracePlayback)
         callbacks.fetch_add(1, std::memory_order_relaxed);
+#endif
     return noErr;
 }
 
@@ -311,9 +321,11 @@ static int openPlayback(int *mixrate, int channels)
     *mixrate = rate;
     playbackDevice = device;
     playbackChannels = channels;
+#ifdef EDUKE32_METAL_QA
     tracePlayback = Bgetenv("EDUKE32_AUDIO_TRACE") != nullptr;
     callbacks = frames = nonzeroSamples = 0;
     peakSample = 0;
+#endif
     Initialised = 1;
 
     char label[256] = {};
@@ -381,7 +393,11 @@ int SDLDrv_PCM_Init(int *mixrate, int *numchannels, void * initdata)
 #ifdef EDUKE32_COREAUDIO_PLAYBACK
     if (Initialised)
         SDLDrv_PCM_Shutdown();
-    if (Bgetenv("EDUKE32_AUDIO_DISABLED") || Bgetenv("EDUKE32_METAL_QA_HIDDEN"))
+#ifdef EDUKE32_METAL_QA
+    if (Bgetenv("EDUKE32_METAL_QA_HIDDEN"))
+        return openSilentPlayback(*mixrate, *numchannels);
+#endif
+    if (Bgetenv("EDUKE32_AUDIO_DISABLED"))
         return openSilentPlayback(*mixrate, *numchannels);
     return openPlayback(mixrate, *numchannels);
 #else
@@ -629,11 +645,13 @@ void SDLDrv_PCM_StopPlayback(void)
         }
         else
             AudioDeviceStop(playbackDevice, playbackProc);
+#ifdef EDUKE32_METAL_QA
         if (tracePlayback)
             LOG_F(INFO, "CoreAudio output trace: channels=%d callbacks=%llu frames=%llu nonzero_samples=%llu peak=%u",
                   playbackChannels, static_cast<unsigned long long>(callbacks.load()),
                   static_cast<unsigned long long>(frames.load()), static_cast<unsigned long long>(nonzeroSamples.load()),
                   peakSample.load());
+#endif
     }
 #elif (SDL_MAJOR_VERSION >= 2)
     SDL_PauseAudioDevice(audio_dev, 1);

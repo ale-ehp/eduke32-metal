@@ -1,4 +1,4 @@
-# Modified for the EDuke32 Metal beta on 2026-12-06.
+# Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-30.
 
 
 obj/
@@ -97,6 +97,8 @@ project.xcworkspace/
 /metal-verification/
 /metal-deps/gl4es-src/lib/
 /captures/
+/eduke32-qa
+/voidsw-qa
 /eduke32-baseline-uhd
 /eduke32-resource-uhd
 /eduke32-batch-uhd

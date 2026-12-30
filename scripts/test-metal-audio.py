@@ -42,7 +42,7 @@ def instrument(name, text, sw):
 def main():
     with tempfile.TemporaryDirectory(prefix="metal-audio-") as tmp:
         probe = build_probe(Path(tmp) / "audio", False,
-                            {"sdlayer": Path("source/build/src/sdlayer.cpp")}, instrument)
+                            {"sdlayer": Path("source/build/src/sdlayer.cpp")}, instrument, qa=False)
         env = dict(os.environ, SDL_AUDIODRIVER="dummy", SDL_MAC_BACKGROUND_APP="1")
         proc = subprocess.run([probe], cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
         log = proc.stdout + proc.stderr

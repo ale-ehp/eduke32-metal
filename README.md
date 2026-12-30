@@ -68,7 +68,7 @@ Start directly in **Polymer (ANGLE Metal)**. In *The Washington Institute*, walk
 
 #### Voxel and sprite comparison
 
-Each view alternates between **voxels** and **sprites** every four seconds.
+Each view switches between **VOXEL** (`usevoxels = 1`) and **SPRITE** (`usevoxels = 0`) every three seconds.
 
 <p align="center">
   <picture>

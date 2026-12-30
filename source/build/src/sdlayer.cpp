@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24, 2026-12-30.
+
 // SDL interface layer for the Build Engine
 // Use SDL 1.2 or 2.0 from http://www.libsdl.org
 
@@ -14,6 +16,23 @@
 #include "renderlayer.h"
 #include "sdl_inc.h"
 #include "softsurface.h"
+
+#ifdef EDUKE32_METAL_BACKEND
+#include "metal_backend.h"
+#include "polymost_metal.h"
+#define SDL_CreateWindow metalSDLCreateWindow
+#define SDL_GL_LoadLibrary metalSDLLoadLibrary
+#define SDL_GL_UnloadLibrary metalSDLUnloadLibrary
+#define SDL_GL_SetAttribute metalSDLSetAttribute
+#define SDL_GL_CreateContext metalSDLCreateContext
+#define SDL_GL_DeleteContext metalSDLDeleteContext
+#define SDL_GL_GetProcAddress metalSDLGetProcAddress
+#define SDL_GL_GetDrawableSize metalSDLGetDrawableSize
+#define SDL_GL_SetSwapInterval metalSDLSetSwapInterval
+#define SDL_GL_GetSwapInterval metalSDLGetSwapInterval
+#define SDL_GL_SwapWindow metalSDLSwapWindow
+#endif
+
 
 #if SDL_MAJOR_VERSION >= 2
 # include "imgui.h"
@@ -1321,7 +1340,7 @@ void mouseLockToWindow(char a)
         g_mouseLockedToWindow = g_mouseGrabbed;
     }
 
-    int newstate = (osd && ((osd->flags & OSD_CAPTURE) || (g_ImGuiCapturedDevices & DEV_MOUSE))) ? SDL_ENABLE : SDL_DISABLE;
+    int newstate = ((osd && ((osd->flags & OSD_CAPTURE) || (g_ImGuiCapturedDevices & DEV_MOUSE)))) ? SDL_ENABLE : SDL_DISABLE;
 
     SDL_ShowCursor(newstate);
 
@@ -1511,8 +1530,148 @@ char const *videoGetDisplayName(int display)
 #endif
 }
 
+#if defined(__APPLE__) && defined(RENDERTYPESDL) && defined(USE_OPENGL) && defined(POLYMER)
+static GLuint uhdFramebuffer;
+static GLuint uhdAttachments[2];
+static PFNGLBLITFRAMEBUFFERPROC uhdBlit;
+
+static bool uhdRequested()
+{
+#ifdef EDUKE32_METAL_BACKEND
+    if (metalBackendActive())
+        return g_metalBackend == MetalBackendMode::Full && g_metalUhd;
+#endif
+    return false;
+}
+
+static bool classicUhdRequested()
+{
+#ifdef EDUKE32_METAL_BACKEND
+    if (metalBackendActive())
+        return uhdRequested();
+#endif
+    return fullscreen && uhdRequested();
+}
+
+uint32_t videoUhdFramebuffer()
+{
+    return uhdFramebuffer;
+}
+
+static void destroyUhdTarget()
+{
+    if (!uhdFramebuffer)
+        return;
+
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+    glDeleteFramebuffersEXT(1, &uhdFramebuffer);
+    glDeleteRenderbuffersEXT(2, uhdAttachments);
+    uhdFramebuffer = 0;
+}
+
+bool videoConfigureUhdTarget(bool enable)
+{
+    if (!enable || !uhdRequested())
+    {
+        destroyUhdTarget();
+        return true;
+    }
+
+    uhdBlit = reinterpret_cast<PFNGLBLITFRAMEBUFFERPROC>(SDL_GL_GetProcAddress("glBlitFramebufferEXT"));
+    if (!uhdBlit)
+        uhdBlit = glBlitFramebuffer;
+    if (!glGenFramebuffersEXT || !uhdBlit)
+    {
+        LOG_F(ERROR, "Polymer UHD requires OpenGL framebuffer objects and blit support.");
+        return false;
+    }
+
+    if (!uhdFramebuffer)
+    {
+        glGenFramebuffersEXT(1, &uhdFramebuffer);
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, uhdFramebuffer);
+        glGenRenderbuffersEXT(2, uhdAttachments);
+
+        glBindRenderbufferEXT(GL_RENDERBUFFER_EXT, uhdAttachments[0]);
+        glRenderbufferStorageEXT(GL_RENDERBUFFER_EXT, GL_RGBA8, videoUhdWidth, videoUhdHeight);
+        glFramebufferRenderbufferEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_RENDERBUFFER_EXT, uhdAttachments[0]);
+
+        glBindRenderbufferEXT(GL_RENDERBUFFER_EXT, uhdAttachments[1]);
+        glRenderbufferStorageEXT(GL_RENDERBUFFER_EXT, GL_DEPTH24_STENCIL8, videoUhdWidth, videoUhdHeight);
+        glFramebufferRenderbufferEXT(GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_RENDERBUFFER_EXT, uhdAttachments[1]);
+        glFramebufferRenderbufferEXT(GL_FRAMEBUFFER_EXT, GL_STENCIL_ATTACHMENT_EXT, GL_RENDERBUFFER_EXT, uhdAttachments[1]);
+        glBindRenderbufferEXT(GL_RENDERBUFFER_EXT, 0);
+
+        const GLenum status = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT);
+        if (status != GL_FRAMEBUFFER_COMPLETE_EXT)
+        {
+            LOG_F(ERROR, "Polymer UHD target incomplete (0x%x).", status);
+            destroyUhdTarget();
+            return false;
+        }
+    }
+
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, uhdFramebuffer);
+    glViewport(0, 0, videoUhdWidth, videoUhdHeight);
+    return true;
+}
+
+static SDL_Rect uhdPresentationRect(int width, int height)
+{
+    const int scale = min(width / 16, height / 9);
+    return { (width - scale * 16) / 2, (height - scale * 9) / 2, scale * 16, scale * 9 };
+}
+
+static void presentUhdTarget()
+{
+    int drawableWidth, drawableHeight;
+    SDL_GL_GetDrawableSize(sdl_window, &drawableWidth, &drawableHeight);
+    const SDL_Rect rect = uhdPresentationRect(drawableWidth, drawableHeight);
+    static int loggedWidth, loggedHeight;
+    static int loggedBpp;
+    const bool logMode = loggedWidth != drawableWidth || loggedHeight != drawableHeight || loggedBpp != bpp;
+    GLint drawBeforeBlit = 0;
+    if (logMode)
+    {
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawBeforeBlit);
+        for (GLenum previousError = glGetError(); previousError != GL_NO_ERROR; previousError = glGetError())
+            LOG_F(WARNING, "GL error already pending before UHD presentation: 0x%x.", previousError);
+    }
+
+    glBindFramebufferEXT(GL_READ_FRAMEBUFFER, uhdFramebuffer);
+    glBindFramebufferEXT(GL_DRAW_FRAMEBUFFER, 0);
+    glPushAttrib(GL_COLOR_BUFFER_BIT | GL_SCISSOR_BIT);
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+#ifdef EDUKE32_METAL_BACKEND
+    if (g_metalProfile)
+        metalBlitUhd(uhdFramebuffer, videoUhdWidth, videoUhdHeight, rect.x, rect.y, rect.w, rect.h);
+    else
+#endif
+        uhdBlit(0, 0, videoUhdWidth, videoUhdHeight, rect.x, rect.y, rect.x + rect.w, rect.y + rect.h,
+                GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glPopAttrib();
+
+    if (logMode)
+    {
+        LOG_F(INFO, "EDuke32 UHD framebuffer %u (%d×%d), draw target before blit %d, drawable %d×%d, presentation %d×%d at (%d,%d), blit scope GL status 0x%x.",
+              uhdFramebuffer, videoUhdWidth, videoUhdHeight, drawBeforeBlit,
+              drawableWidth, drawableHeight, rect.w, rect.h, rect.x, rect.y, glGetError());
+        loggedBpp = bpp;
+        loggedWidth = drawableWidth;
+        loggedHeight = drawableHeight;
+    }
+}
+#endif
+
 static void destroy_window_resources()
 {
+#ifdef EDUKE32_METAL_BACKEND
+    if (metalBackendActive())
+        polymostMetalSetWindow(nullptr);
+#endif
 /* We should NOT destroy the window surface. This is done automatically
    when SDL_DestroyWindow or SDL_SetVideoMode is called.             */
 
@@ -1530,6 +1689,10 @@ static void destroy_window_resources()
         ImGui::DestroyContext();
         g_ImGui_IO = NULL;
     }
+
+#if defined(__APPLE__) && defined(RENDERTYPESDL) && defined(USE_OPENGL) && defined(POLYMER)
+    destroyUhdTarget();
+#endif
 
     if (sdl_context)
         SDL_GL_DeleteContext(sdl_context);
@@ -1735,7 +1898,14 @@ int setvideomode_sdlcommonpost(int32_t x, int32_t y, int32_t c, int32_t fs, int3
     int const matchedResolution = (desktopmode.w == x && desktopmode.h == y);
     int const borderless = (r_borderless == 1 || (r_borderless == 2 && matchedResolution)) ? SDL_WINDOW_BORDERLESS : 0;
 
-    if (fs)
+    bool useDesktopSurface = false;
+#if defined(__APPLE__) && defined(RENDERTYPESDL) && defined(USE_OPENGL) && defined(POLYMER)
+    useDesktopSurface = fs && c > 8 && glrendmode == REND_POLYMER && uhdRequested();
+#ifdef EDUKE32_METAL_BACKEND
+    useDesktopSurface |= fs && metalBackendActive();
+#endif
+#endif
+    if (fs && !useDesktopSurface)
     {
         SDL_DisplayMode dispmode = { 0, x, y, maxrefreshfreq, nullptr }, newmode;
 
@@ -1768,7 +1938,7 @@ int setvideomode_sdlcommonpost(int32_t x, int32_t y, int32_t c, int32_t fs, int3
 
     if (fs)
     {
-        if (SDL_SetWindowFullscreen(sdl_window, SDL_WINDOW_FULLSCREEN))
+        if (SDL_SetWindowFullscreen(sdl_window, useDesktopSurface ? SDL_WINDOW_FULLSCREEN_DESKTOP : SDL_WINDOW_FULLSCREEN))
         {
             LOG_F(ERROR, "Unable to set window fullscreen: %s.", SDL_GetError());
             return -1;
@@ -1902,6 +2072,10 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
         SDL_GL_SetSwapInterval(sdlayer_getswapinterval(vsync_renderlayer));
         vsync_renderlayer = sdlayer_checkvsync(vsync_renderlayer);
 
+#ifdef EDUKE32_METAL_BACKEND
+        if (metalBackendActive())
+            polymostMetalSetWindow(sdl_window);
+#endif
         engineSetupImGui();
     }
     else
@@ -1919,7 +2093,12 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
             SDL2_VIDEO_ERR("SDL_GetWindowSurface");
     }
 
-    setvideomode_sdlcommonpost(x, y, c, fs, regrab);
+    if (setvideomode_sdlcommonpost(x, y, c, fs, regrab))
+        return -1;
+#ifdef EDUKE32_METAL_BACKEND
+    if (metalBackendActive())
+        metalActivateWindow(sdl_window);
+#endif
 
 #if MICROPROFILE_ENABLED != 0
     if (!nogl)
@@ -2052,7 +2231,25 @@ void videoShowFrame(int32_t w)
 
     // if we're minimized or about to resize, just throw away the frame
     if (sdl_resize.x || sdl_minimized)
+    {
+#ifdef EDUKE32_METAL_BACKEND
+        if (polymostMetalEnabled())
+            polymostMetalEndRoom(false);
+#endif
         return;
+    }
+
+#ifdef EDUKE32_METAL_BACKEND
+    if (polymostMetalEnabled())
+    {
+        metalMakeDirectCurrent();
+        polymostMetalBeginRoom(xdim, ydim);
+        if (palfadedelta)
+            fullscreen_tint_gl(palfadergb.r, palfadergb.g, palfadergb.b, palfadedelta);
+        polymostMetalEndRoom();
+        return;
+    }
+#endif
 
 #ifdef __ANDROID__
     if (mobile_halted) return;
@@ -2072,6 +2269,19 @@ void videoShowFrame(int32_t w)
         }
         else
         {
+#if defined(__APPLE__) && defined(RENDERTYPESDL) && defined(USE_OPENGL) && defined(POLYMER)
+            if (classicUhdRequested())
+            {
+                int width, height;
+                SDL_GL_GetDrawableSize(sdl_window, &width, &height);
+                const SDL_Rect rect = uhdPresentationRect(width, height);
+                glDisable(GL_SCISSOR_TEST);
+                glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+                glClearColor(0, 0, 0, 1);
+                glClear(GL_COLOR_BUFFER_BIT);
+                glViewport(rect.x, rect.y, rect.w, rect.h);
+            }
+#endif
             glsurface_blitBuffer();
         }
 #if SDL_MAJOR_VERSION >= 2
@@ -2111,7 +2321,15 @@ void videoShowFrame(int32_t w)
         {
             MICROPROFILE_SCOPEI("Engine", "SDL_GL_SwapWindow", MP_GREEN3);
 #if SDL_MAJOR_VERSION >= 2
+#if defined(__APPLE__) && defined(RENDERTYPESDL) && defined(USE_OPENGL) && defined(POLYMER)
+            if (uhdFramebuffer)
+                presentUhdTarget();
+#endif
             SDL_GL_SwapWindow(sdl_window);
+#if defined(__APPLE__) && defined(RENDERTYPESDL) && defined(USE_OPENGL) && defined(POLYMER)
+            if (uhdFramebuffer)
+                glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, uhdFramebuffer);
+#endif
 #else
             SDL_GL_SwapBuffers();
 #endif
@@ -2335,6 +2553,42 @@ void handleevents_updatemousestate(uint8_t state)
 //   returns !0 if there was an important event worth checking (like quitting)
 //
 
+#ifndef GEKKO
+static void handleevents_updateMousePosition(int mouseX, int mouseY)
+{
+    g_mouseAbs.x = mouseX;
+    g_mouseAbs.y = mouseY;
+#if defined(__APPLE__) && defined(RENDERTYPESDL) && defined(USE_OPENGL) && defined(POLYMER)
+    if (uhdFramebuffer
+#ifdef EDUKE32_METAL_BACKEND
+        || (polymostMetalEnabled() && g_metalUhd)
+        || (bpp == 8 && metalBackendActive() && classicUhdRequested())
+#endif
+    )
+    {
+        int windowWidth, windowHeight, drawableWidth, drawableHeight;
+        SDL_GetWindowSize(sdl_window, &windowWidth, &windowHeight);
+        SDL_GL_GetDrawableSize(sdl_window, &drawableWidth, &drawableHeight);
+        const SDL_Rect rect = uhdPresentationRect(drawableWidth, drawableHeight);
+        if (windowWidth > 0 && windowHeight > 0 && rect.w > 0 && rect.h > 0)
+        {
+            // Metal uses a top-left origin. GL measures its viewport from the bottom.
+            int top = drawableHeight - rect.y - rect.h;
+#ifdef EDUKE32_METAL_BACKEND
+            if (polymostMetalEnabled())
+                top = rect.y;
+#endif
+            const int x = scale(mouseX, drawableWidth, windowWidth) - rect.x;
+            const int y = scale(mouseY, drawableHeight, windowHeight) - top;
+            // Menu input normalizes these coordinates against xres/yres,
+            // while the render target can have a different size.
+            g_mouseAbs.x = scale(x, xres, rect.w);
+            g_mouseAbs.y = scale(y, yres, rect.h);
+        }
+    }
+#endif
+}
+
 int32_t handleevents_sdlcommon(SDL_Event *ev)
 {
     switch (ev->type)
@@ -2342,8 +2596,8 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
 #if !defined EDUKE32_IOS
         case SDL_MOUSEMOTION:
 #ifndef GEKKO
-            g_mouseAbs.x = ev->motion.x;
-            g_mouseAbs.y = ev->motion.y;
+            handleevents_updateMousePosition(ev->motion.x, ev->motion.y);
+#endif
             fallthrough__;
 #endif
         case SDL_JOYBALLMOTION:
@@ -2368,6 +2622,9 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
 
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
+#ifndef GEKKO
+            handleevents_updateMousePosition(ev->button.x, ev->button.y);
+#endif
         {
             int32_t j;
 

@@ -1,8 +1,10 @@
+// Modified for the EDuke32 Metal beta on 2026-12-06.
+
 /*
  * glsurface.cpp
  *  A 32-bit rendering surface that can quickly blit 8-bit paletted buffers implemented in OpenGL.
  *
- * Copyright © 2018, Alex Dawson. All rights reserved.
+ * Copyright Â© 2018, Alex Dawson. All rights reserved.
  */
 
 #include "glsurface.h"
@@ -71,7 +73,7 @@ bool glsurface_initialize(vec2_t bufferResolution)
 
     buffer = Xmalloc(bufferSize);
     
-    if (!glIsBuffer(quadVertsID))
+    if (!quadVertsID || !glIsBuffer(quadVertsID))
         glGenBuffers(1, &quadVertsID);
 
     buildgl_bindBuffer(GL_ARRAY_BUFFER, quadVertsID);
@@ -252,10 +254,19 @@ void glsurface_blitBuffer()
     if (!buffer)
         return;
 
+    buildgl_setDisabled(GL_BLEND);
+    buildgl_setDisabled(GL_ALPHA_TEST);
+    buildgl_setDisabled(GL_DEPTH_TEST);
+    buildgl_useShaderProgram(shaderProgramID);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    buildgl_activeTexture(GL_TEXTURE1);
+    buildgl_bindTexture(GL_TEXTURE_2D, paletteTexID);
+
     if (colorCorrectionLoc != -1)
         glUniform4f(colorCorrectionLoc, g_glColorCorrection.x, g_glColorCorrection.y, g_glColorCorrection.z, g_glColorCorrection.w);
 
     buildgl_activeTexture(GL_TEXTURE0);
+    buildgl_bindTexture(GL_TEXTURE_2D, bufferTexID);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, bufferRes.x, bufferRes.y, GL_RED, GL_UNSIGNED_BYTE, (void*) buffer);
 
     glDrawArrays(GL_TRIANGLE_STRIP,

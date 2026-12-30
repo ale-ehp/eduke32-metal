@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-06.
+
 // dear imgui: Renderer Backend for modern OpenGL with shaders / programmatic pipeline
 // - Desktop GL: 2.x 3.x 4.x
 // - Embedded GL: ES 2.0 (WebGL 1.0), ES 3.0 (WebGL 2.0)
@@ -121,6 +123,13 @@
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 
+#ifdef __APPLE__
+#include "SDL.h"
+#ifdef EDUKE32_METAL_BACKEND
+#include "metal_backend.h"
+#endif
+#include <cstdlib>
+#endif
 #include "imgui.h"
 #ifndef IMGUI_DISABLE
 #include "imgui_impl_opengl3.h"
@@ -294,7 +303,15 @@ bool ImGui_ImplOpenGL3_InitLoader()
     // Lazily initialize our loader if not already done
     // (to facilitate handling multiple DLL boundaries and multiple context shutdowns we call this from all main entry points)
 #ifdef IMGUI_IMPL_OPENGL_LOADER_IMGL3W
+#ifdef __APPLE__
+#ifdef EDUKE32_METAL_BACKEND
+    if (glGetIntegerv == nullptr && (metalBackendActive() ? imgl3wInit2([](const char *name) { return reinterpret_cast<GL3WglProc>(metalSDLGetProcAddress(name)); }) : imgl3wInit()) != 0)
+#else
     if (glGetIntegerv == nullptr && imgl3wInit() != 0)
+#endif
+#else
+    if (glGetIntegerv == nullptr && imgl3wInit() != 0)
+#endif
     {
         fprintf(stderr, "Failed to initialize OpenGL loader!\n");
         return false;

@@ -1,5 +1,14 @@
 # Compatibility and testing
 
+To try the published app, start with the [Mac checks](UPSTREAM-PROPOSAL.md#try-it-on-a-mac). To repeat a rendering result, choose the test that measures it.
+
+| Question | What I hold fixed | What I compare |
+| --- | --- | --- |
+| Does batching change a frame? | Camera, simulation tick, filter and native renderer | [Individual and batched draws](#native-metal-draw-counts), including RGB and alpha |
+| Can a sector disappear for one frame? | Camera angle, height and map state | [Three adjacent positions](#polymer-portal-control), including the exact crossing |
+| Do the voxels receive light? | Camera and voxel geometry | [One light’s contribution](#controlled-light-on-voxel-models), separately from [sprite replacement](#polymer-voxel-check) |
+| How fast are the two Polymost paths? | Executable, route, target size and frame settings | [Completed offscreen frames](#native-polymost-and-angle) over six pairs of runs on 0.1.21 |
+
 ## 0.1.22 Beta
 
 I ran these checks on 30 December 2026 on an Apple M4 Pro with 12 CPU cores, 16 GPU cores and 24 GiB of unified memory, running macOS 27.2.1. I used Xcode 27.2 and a macOS 14 deployment target. [A second Mac](https://github.com/ale-ehp/eduke32-metal/issues/7) would provide an independent hardware check.
@@ -93,7 +102,9 @@ Both profiles report renderer 3. Native Polymost reads [indexed ART](https://git
 
 ### Native Metal draw counts
 
-I ran this comparison after release, using the [0.1.21 renderer](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm) and the [current test script](../scripts/qa-metal-returns.py). The new `--batches` option is in `main`. I built the tagged engines separately and repeated the measurements with the same probe at the time. For a current checkout, build with `--qa` before running a camera probe. The counters and all 12 pairs of frame hashes agreed.
+I recorded these numbers with the [0.1.21 renderer](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm) after that release. The [0.1.22 source](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.22-beta/scripts/qa-metal-returns.py) and [current script](../scripts/qa-metal-returns.py) both include `--batches`.
+
+I made two comparisons on the same Mac. In 0.1.22 QA, drawing each polygon separately and batching adjacent draws produced the same 4K image in all 12 cases. I then compared the 0.1.22 log with the [0.1.21 CSV](measurements/polymost-0.1.21.csv). All 12 frame hashes and the counts for triangles, textures, palettes and draws matched across builds.
 
 On my M4 Pro (12 CPU cores, 16 GPU cores, 24 GiB, macOS 27.2.1, Xcode 27.2), the probe reported unified memory, Tier 2 argument buffers and memoryless depth. I used Duke Nukem 3D Shareware 1.3D (`983ad923`) and Ion Fury with Aftershock (`e175fb41`). Both identifiers are GRP CRC32 values.
 
@@ -143,14 +154,14 @@ python3 -B scripts/qa-metal-returns.py /path/to/data --portal-only
 
 ### Polymer voxel check
 
-The [Ion Fury comparison](UPSTREAM-PROPOSAL.md#reproduce-the-comparison) starts directly in Polymer, with a fresh profile for each filter. Only the local `fury/` directory is required. The probe samples RGB every fourth pixel along each axis in the medkit region of *The Washington Institute*, away from the HUD. The final comparison includes every pixel and the alpha channel.
+The [Ion Fury comparison](UPSTREAM-PROPOSAL.md#reproduce-the-comparison) starts directly in Polymer through GL4ES and ANGLE Metal, with a fresh profile for each filter. Only the local `fury/` directory is required. The probe samples RGB every fourth pixel along each axis in the medkit region of *The Washington Institute*, away from the HUD. The final comparison includes every pixel and the alpha channel.
 
 | `r_texfilter` | Meshes built | RGB samples changed with replacements off | First and last frame, replacements on |
 | --- | ---: | ---: | --- |
 | 0 | 260 | 20,990 of 42,640 | All 33,177,600 bytes identical |
 | 5 | 260 | 22,377 of 42,640 | All 33,177,600 bytes identical |
 
-These counts describe the local test installation. Other data revisions may differ. The check rejects a missing mesh batch, any mesh load failure, camera drift, fewer than 500 changed samples or a single byte of drift in the return frame. The two filters are checked independently.
+The [desktop OpenGL control](UPSTREAM-PROPOSAL.md#desktop-gl-control) changed 20,991 samples at filter 0, one more than the Metal run. Each comparison uses its own sprite image as the reference. I check for exact restoration within each path. The test rejects a missing mesh batch, any mesh load failure, camera drift, fewer than 500 changed samples or a single byte of drift in the return frame. Counts can vary with the installed game data.
 
 ### Controlled light on voxel models
 
@@ -220,7 +231,7 @@ All 407 runs returned to the starting image byte for byte. The number of runs wi
 
 ### Exact return frames
 
-After `./build-metal.sh --qa` and `./scripts/fetch-angle.sh` (or packaging the app), use `python3 -B scripts/qa-metal-returns.py /path/to/data`. The 14 cases cover repeatable rendering, the [Shadow Warrior status-bar border](https://github.com/ale-ehp/eduke32-metal/issues/31) and [Polymer voxels](https://github.com/ale-ehp/eduke32-metal/issues/39). Use the following local data directories.
+Build the [QA engines](BUILD.md#build-the-qa-engines) first. Then run `python3 -B scripts/qa-metal-returns.py /path/to/data`. The 14 cases cover repeatable rendering, the [Shadow Warrior status-bar border](https://github.com/ale-ehp/eduke32-metal/issues/31) and [Polymer voxels](https://github.com/ale-ehp/eduke32-metal/issues/39). Use the following local data directories.
 
 | Directory | Files | Profiles |
 | --- | --- | --- |

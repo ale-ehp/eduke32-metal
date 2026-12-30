@@ -1,12 +1,14 @@
 # Rendering on Apple silicon
 
-In [EDuke32 Metal 0.1.21 Beta](https://github.com/ale-ehp/eduke32-metal/tree/v0.1.21-beta), the CPU produces a different input for each renderer. Classic fills a framebuffer with palette indices. Native Polymost builds a stream of clip-space triangles. Polymer submits surfaces and light passes through OpenGL. The source links use the release tag, based on EDuke32 r10673-0baaeaab4. I added the [measurement scripts](TESTING.md#native-metal-draw-counts) after release.
+By the time Polymost submits a polygon, EDuke32 has already clipped and ordered the walls. I replaced the draw call there and kept the visibility code. Polymer builds shader programs from material and light flags at runtime. I kept its GL state and shader code together and used GL4ES and ANGLE to reach Metal.
+
+The source links below point to [0.1.21](https://github.com/ale-ehp/eduke32-metal/tree/v0.1.21-beta), the build I used to [time both Polymost paths](TESTING.md#native-polymost-and-angle). For 0.1.22 I repeated the [fixed camera comparisons](TESTING.md#native-metal-draw-counts) with the [QA engines](BUILD.md#build-the-qa-engines).
 
 [Classic columns](#classic-translucent-columns) · [Polymost visibility](#polymost-visibility) · [Draw batching](#batching-without-reordering) · [ART filtering](#indexed-art-and-texture-filtering) · [GPU memory](#apple-gpu-memory-and-synchronization) · [GL4ES and ANGLE](#polymer-on-the-compatibility-path) · [Renderer diagnostics](#identifying-the-active-renderer) · [Portals](#projecting-a-sector-opening) · [Voxels](#ion-fury-voxel-meshes-and-light-passes)
 
 ## Where the frame starts
 
-[`G_DrawRooms`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/duke3d/src/game.cpp#L1189-L1216) passes the eye position, sector number, Q16 angle and horizon to [`renderDrawRoomsQ16`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/engine.cpp#L9619-L9667). A full turn is 2,048 BUILD angle units. The game animates the visible sprites before `renderDrawMasks`. [`G_DisplayRest` and `videoNextPage`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/duke3d/src/game.cpp#L6618-L6637) follow the world draw.
+In `G_DrawRooms` the game [passes the camera pose](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/duke3d/src/game.cpp#L1205-L1216) to [`renderDrawRoomsQ16`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/engine.cpp#L9479-L9486). This includes the eye position, sector number, Q16 angle and horizon. A full turn is 2,048 BUILD angle units. The engine [selects the renderer](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/engine.cpp#L9619-L9667). The game animates visible sprites before `renderDrawMasks`. [`G_DisplayRest` and `videoNextPage`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/duke3d/src/game.cpp#L6618-L6637) follow the world draw.
 
 | Mode | Work on the arm64 CPU | Path to the screen |
 | --- | --- | --- |
@@ -35,7 +37,7 @@ A BUILD sector has a floor, a ceiling and loops of directed walls. `wall[i].poin
 
 1. [`polymost_scansector`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L6739-L6893) visits sectors, collects sprites and projects front-facing wall segments. It marks visited sectors in `gotsector`. Consecutive scans form a *bunch* until their wall endpoints stop connecting or their projected x intervals overlap.
 2. [`polymost_bunchfront`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L6714-L6737) compares bunches where their x intervals overlap. [The selection loop](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L7278-L7342) rechecks candidates when the frontmost one changes. Sorting by the distance to each wall’s midpoint would lose that ordering for long, oblique walls.
-3. [`polymost_domost`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L4073-L4170) maintains the upper and lower boundaries of the remaining visible strips. [`polymost_drawalls`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L6688-L6711) can discover more sectors through a visible opening.
+3. [`polymost_domost`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L4073-L4170) maintains the upper and lower boundaries of the remaining visible strips. At the end of `polymost_drawalls`, [a visible opening can trigger another sector scan](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L6706-L6712).
 
 That work belongs to EDuke32. I intercept the resulting [polygon fan](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost.cpp#L3595-L3637) together with its matrices, viewport, tile and render state. Polymost depends on submission order. Opaque room geometry writes depth using `Always`. Masked walls and sprites can then test against it with `LessEqual`.
 
@@ -59,7 +61,7 @@ Each vertex occupies **32 bytes**. The first `float4` holds clip coordinates. Th
 
 I [scan the draw list once](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L968-L1056). The next vertex range must be contiguous. Its viewport, depth test, depth writes, depth clamp, comparison mode, culling, mirror phase, color writes, blending and active blend factors must agree. Changing any of those starts a new draw. A tile change alone only changes the material index. This costs `O(D)` for grouping `D` records and preserves the order of translucent surfaces.
 
-[The fallback](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L803-L837) binds individual textures and material values if the tables exceed their limits or the argument and material buffers are unavailable. Setting `EDUKE32_METAL_UNBATCHED=1` disables batching at [pipeline initialization](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L566-L583).
+[The fallback](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L803-L837) binds individual textures and material values if the tables exceed their limits or the argument and material buffers are unavailable. To force individual draws for comparison, I set `EDUKE32_METAL_UNBATCHED=1` before [pipeline initialization](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymost_metal.mm#L566-L583). In 0.1.22 [only the QA build reads this variable](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.22-beta/source/build/src/polymost_metal.mm#L616-L620).
 
 In the [Aftershock A view](TESTING.md#native-metal-draw-counts), 2,301 records became 510 scene draws. Both paths still submitted 302,075 triangles. That is `302,075 × 3 × 32 = 28,999,200` bytes of vertex data per frame. Batching added `2,301 × 64 = 147,264` bytes of material records. The savings are in draw calls and state binding. The renderer still copies the expanded vertices and shades the same scene.
 
@@ -105,6 +107,8 @@ At [one-to-one UHD with pacing](https://github.com/ale-ehp/eduke32-metal/blob/v0
 
 ## Polymer on the compatibility path
 
+ANGLE accepts OpenGL ES commands. Polymer still uses a desktop GL matrix stack, client arrays and GLSL sources assembled at runtime. GL4ES supplies those entry points and adapts the shader source. Keeping that interface let me test the voxel draw [on desktop OpenGL](UPSTREAM-PROPOSAL.md#desktop-gl-control) independently of both translation layers.
+
 In [`makeContext`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/metal_backend.mm#L159-L229) I set `EGL_PLATFORM_ANGLE_TYPE_ANGLE` to `EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE` in the call to `eglGetPlatformDisplayEXT`, request an OpenGL ES 3 context and check that `GL_RENDERER` contains `Metal`. I then give GL4ES a function that resolves OpenGL ES entry points in ANGLE. [The loader](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/metal_backend.mm#L119-L145) opens `libEGL.dylib` and `libGLESv2.dylib` from ANGLE and `libGL.dylib` from GL4ES.
 
 ### From a voxel draw to Metal
@@ -117,7 +121,7 @@ In [`makeContext`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/so
 
 All three hardware modes initialize ANGLE. In a window, [switching to native Polymost](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/metal_backend.mm#L375-L405) drains outstanding Metal work and binds the compatibility context to a 1 × 1 EGL pbuffer. The native renderer takes over the `CAMetalLayer`. Switching back binds EGL to the window again. The initial compatibility draw is never presented.
 
-For the offscreen test, I ran Duke Nukem 3D Shareware E1L1 on an M4 Pro with 0.1.21 Beta. All three logs identified the same ANGLE Metal device. Both Polymost paths also reported the same EDuke32 renderer number. To distinguish them, [the QA runner](../scripts/qa-metal.py#L282-L289) checks which render target the engine created.
+For the offscreen test, I ran Duke Nukem 3D Shareware E1L1 on an M4 Pro with 0.1.21 Beta. All three logs identified the same ANGLE Metal device. Both Polymost paths also reported renderer 3. I use the [render target markers](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.22-beta/scripts/qa-metal.py#L310-L322) to tell the paths apart. The runner rejects a Polymost log that contains both markers.
 
 | `--compare-renderer` | `renderer` in `renderer.csv` | Marker in `boot.log` |
 | --- | ---: | --- |

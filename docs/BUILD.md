@@ -1,8 +1,10 @@
 # Build and package from source
 
-This beta is based on EDuke32 r10673-0baaeaab4. The release source archive includes the beta's changes and the pinned dependency sources needed to build it. [Upstream EDuke32 repository](https://voidpoint.io/terminx/eduke32)
+Start with the [matching Mac source archive](RELEASES.md#mac-builds) or a checkout of `main`. I build EDuke32 and VoidSW from [EDuke32 r10673](https://voidpoint.io/terminx/eduke32) with separate startup settings. The [nine review commits](UPSTREAM-PROPOSAL.md#review-series) leave out the scripts and dependencies used here.
 
-On an Apple silicon Mac, install Xcode or the Command Line Tools, CMake, pkg-config, GNU make, and Python 3. Packaging downloads ANGLE from the Electron release over HTTPS. I tested the local build with Xcode 27.2. Use a source checkout path without spaces for GNU make. You can move the finished app to a path with spaces.
+On an Apple silicon Mac, install Xcode or the Command Line Tools, CMake, pkg-config, GNU make and Python 3. I tested with Xcode 27.2. Use a source path without spaces for GNU make. The finished app can live in a path with spaces.
+
+The build compiles SDL, FLAC, libogg, libvpx and GL4ES locally. Packaging needs network access on the first run. It [checks the Electron archive](../scripts/fetch-angle.sh) against a pinned SHA-256 and extracts the two ANGLE libraries. The [dependency table](#dependency-revisions) records the source revisions and the binary I used.
 
 ## Build the engines and app
 
@@ -11,6 +13,8 @@ shasum -c vendor/source-sha256.txt
 ./build-metal.sh
 ./package-metal-beta.sh
 ```
+
+This produces `eduke32`, `voidsw` and `dist/EDuke32 Metal Beta.app`. For a test with no game data, [check the binaries and package](#check-the-build-without-game-data). For camera captures or timings, [build the QA engines](#build-the-qa-engines) as a separate step.
 
 ### What the compiler builds
 
@@ -97,7 +101,7 @@ The launcher test checks archive discovery from a linked folder using temporary 
 
 The audio probe links temporary code against the existing engine objects. It requests an unsupported PCM format twice, checks that the failed mixer has no available voices, retries with the silent driver and checks shutdown. The probe never opens the physical output.
 
-The ZIP check extracts into a temporary directory, validates the signatures, arm64 slices, deployment targets, library paths, version strings, notices and offline repair files. The optional `--runtime` runs the launcher’s dependency check on a Mac with Metal and a fresh support directory. CI omits this hardware-dependent step. The app is ad hoc signed by default.
+The ZIP check extracts into a temporary directory and validates the signatures, arm64 slices, deployment targets, library paths, version strings, notices and offline repair files. On `main` I also compare every filename in the offline notice index with the extracted files, including case. The optional `--runtime` runs the launcher's dependency check on a Mac with Metal and a fresh support directory. CI omits this hardware-dependent step. The app is ad hoc signed by default.
 
 The engine log, app manifest and runtime report use [one version file](../package/metal-version.sh). A release also needs updated download links, offline guide and archive notices. Build with `./build-metal.sh` before packaging so both engines identify the same release.
 

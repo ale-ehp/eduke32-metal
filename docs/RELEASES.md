@@ -1,8 +1,12 @@
 # Downloads and source patches
 
+For a Mac test, use **0.1.22 Beta**. To review a change in an existing EDuke32 checkout, start with the [engine patches](#engine-patches). I publish the app and patches separately because they have different build requirements.
+
 ## Mac builds
 
-Download the app ZIP to play on Apple silicon with macOS 14 or later. Each ZIP includes the runtime libraries and an offline guide. Supply your own game files. [First launch](QUICKSTART.md) · [Build from source](BUILD.md)
+The app ZIP includes the runtime libraries and an offline guide. It requires Apple silicon, macOS 14 or later and your own game files. The matching source archive includes the tools I used to package that version. [First launch](QUICKSTART.md) · [Build from source](BUILD.md)
+
+The published 0.1.22 app reports build **23** and runtime ID `6a950f875e35`. Hold **Option** at launch and open **Dependencies…** to check both. I moved the camera and timing controls to [separate QA executables](BUILD.md#build-the-qa-engines) in this version. The [Polymost timings](TESTING.md#native-polymost-and-angle) use the 0.1.21 executable.
 
 | Beta and release notes | Mac app | Matching source | Checksums |
 | --- | --- | --- | --- |
@@ -29,4 +33,6 @@ I prepared [Metal review 1](https://github.com/ale-ehp/eduke32-metal/releases/ta
 
 [Patch checksums](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/SHA256SUMS) · [Application instructions and tests](UPSTREAM-PROPOSAL.md#apply-the-patches)
 
-Each standalone patch starts at r10673. The bridge patch leaves map diagnostics unchanged. Apply the mailbox to a clean base for all nine commits, including both fixes and the separate Ion Fury diagnostic handling. The port’s version numbers and review numbers are independent of Voidpoint’s revision numbers.
+Apply one standalone patch to a clean r10673 checkout, or start from that same revision and apply the mailbox once. It already contains both fixes. The bridge patch preserves the original map diagnostics. [Commit 6](https://github.com/ale-ehp/eduke32-metal/commit/51100b1538222872a8e811ab0e7c5d0708c0154a) also changes the log level for seven known Ion Fury markers.
+
+The Mac release and the patch release each have their own `SHA256SUMS`. Keep the patches and their checksum list in a separate directory from the Mac archives.

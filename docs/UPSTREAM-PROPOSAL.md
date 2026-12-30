@@ -1,6 +1,8 @@
 # Changes from EDuke32 r10673
 
-I based this port on [Voidpoint’s `0baaeaab4`](https://voidpoint.io/terminx/eduke32/-/commit/0baaeaab4d4169e6842a45002298b4458aff49a0). For review I split the engine and launcher changes into [nine commits](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...e5e2e4eaed210f65b833e61c56a102640447dfea) with that exact Git commit as the parent of the first patch. The distribution history stays on `main`.
+I traced two problems on the Mac back to EDuke32 r10673. Starting directly in Polymer leaves Ion Fury’s medkits flat. A rotating bridge with a missing pivot can later operate on an unrelated sprite. I separated those changes so each can be tested without building the Mac port.
+
+Both standalone patches start at [Voidpoint’s r10673, `0baaeaab4`](https://voidpoint.io/terminx/eduke32/-/commit/0baaeaab4d4169e6842a45002298b4458aff49a0). That exact commit is also the parent of the first patch in the [nine-commit series](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...e5e2e4eaed210f65b833e61c56a102640447dfea). The distribution history stays on `main`.
 
 [Mac app, source and checksums](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.22-beta) · [Try it on a Mac](#try-it-on-a-mac) · [Patch downloads](https://github.com/ale-ehp/eduke32-metal/releases/tag/metal-review-1) · [Frame walkthrough](RENDERING.md)
 
@@ -11,13 +13,17 @@ I based this port on [Voidpoint’s `0baaeaab4`](https://voidpoint.io/terminx/ed
 | [Polymer voxels](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...2018c3a8086b1fb5bbbad94158b08b72a9ee2e80) · [patch](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/EDuke32-r10673-Polymer-voxels.patch) | Six files in `source/build` and VoidSW’s `jsector.cpp`. Reuse EDuke32’s mesher, preserve texture orientation and bind face normals for Polymer’s light passes. | [Start on desktop GL](#desktop-gl-control) and disable replacements. The frame should return to the original sprite image. |
 | [Rotating bridges](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...5bcc48b5c54b2670b84e1c1517d6191d78668f93) · [patch](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/EDuke32-r10673-Bridge-controllers.patch) | Two game files. Wait for the pivot before registering a bridge controller. Check the sprite type, status and sector before toggling it. | [Exercise a recycled slot](TESTING.md#rotating-bridge-controllers) and a valid controller. |
 
-Both patches use upstream APIs. I compiled EDuke32 and VoidSW with `METAL_BACKEND=0` for each patch on macOS. The dated “Modified for the EDuke32 Metal beta” lines record provenance. Neither patch links Metal.
+I compiled EDuke32 and VoidSW with `METAL_BACKEND=0` for each patch. For voxels I compared rendered frames on Apple OpenGL 2.1. For the bridge I tested the game logic in memory, without loading a map or opening a window. The dated comments record which upstream files I changed.
+
+The bridge failure spans two functions. `A_Spawn` wrote the controller index to `sector.hitag` before finding its pivot. The game could discard that controller and reuse its slot. By the time `G_OperateSectors` ran, a check for a live sprite could pass for the wrong actor. I tested both ends by [putting each original file back separately](TESTING.md#rotating-bridge-controllers).
 
 The [standalone bridge fix](https://github.com/ale-ehp/eduke32-metal/tree/review/bridge-logic-r10673) keeps the original map diagnostics. In [commit 6 of the series](https://github.com/ale-ehp/eduke32-metal/commit/51100b1538222872a8e811ab0e7c5d0708c0154a) I also changed the log level for seven unpaired Ion Fury rotators. The map fingerprint, sprite index, position and tag must all match. Edited maps still report the error. I also checked [saves and demo playback from 0.1.20](TESTING.md#saves-and-demos-from-0120).
 
 ## Review series
 
-The [`review/metal-r10673` branch](https://github.com/ale-ehp/eduke32-metal/tree/review/metal-r10673) includes both independent changes. It excludes the engine benchmark, scripted camera, vendored libraries, packaging scripts and game data. The launcher clears the legacy `ION_LOAD_BENCHMARK_SAVE` variable before `execv`. The review engines never read it. It contains the Finder launcher sources so the boundary with the engine is visible. The [distribution source](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.22-beta/EDuke32-Metal-0.1.22-beta-source.tar.gz) supplies the pinned dependencies, manifest generator, packaging and opt-in QA build.
+The [`review/metal-r10673` branch](https://github.com/ale-ehp/eduke32-metal/tree/review/metal-r10673) includes both changes. I put the Finder launcher last so the engine changes can be reviewed separately. The launcher clears the legacy `ION_LOAD_BENCHMARK_SAVE` variable before `execv`. The review engines never read it.
+
+To build the Mac app or reproduce the camera tests, use the [0.1.22 distribution source](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.22-beta/EDuke32-Metal-0.1.22-beta-source.tar.gz). It includes the dependency sources, manifest generator, packaging scripts and [optional QA engines](BUILD.md#build-the-qa-engines). The review branch omits those tools and the engine benchmark. Supply game data separately.
 
 | Commit | Scope | What to inspect |
 | --- | --- | --- |
@@ -91,7 +97,7 @@ For a repeatable comparison, see the [4K camera checks](TESTING.md#exact-return-
 The game supplies the voxel data. In r10673, Classic can draw it in software and Polymost uses [`vox2poly`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/voxmodel.cpp#L428-L528). I reused that mesher. The integration changes three parts of the path.
 
 1. **Startup and lifetime.** [`videoProcessVoxels`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/engine.cpp#L11997-L12045) allocates buffers for loaded models and consumes pending registrations once. [Video setup](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/engine.cpp#L12171-L12184) now calls it for both hardware modes. [`voxvbofree`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/voxmodel.cpp#L416-L426) releases the normal buffer with the vertex and index buffers.
-2. **Replacement and texture orientation.** [`polymer_drawsprite`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L1688-L1717) respects explicit models, slabs and automatic tile replacements. [`voxbindtexture`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/voxmodel.cpp#L1044-L1067) tracks the indexed atlas orientation because the GL Polymost shader swaps texture coordinates. Changing modes can require a new upload. An unusable voxel replacement falls through to the sprite path.
+2. **Replacement and texture orientation.** [`polymer_drawsprite`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L1663-L1717) respects explicit models, slabs and automatic tile replacements. [`voxbindtexture`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/voxmodel.cpp#L1044-L1067) tracks the indexed atlas orientation because the GL Polymost shader swaps texture coordinates. Changing modes can require a new upload. An unusable voxel replacement falls through to the sprite path.
 3. **Light selection.** [`polymer_drawvoxel`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L5174-L5289) applies the pivot, scale, offsets and flips before selecting lights. A separate normal buffer adds 48 bytes per quad on the first lit draw. [Geometry, light bounds and winding](RENDERING.md#ion-fury-voxel-meshes-and-light-passes)
 
 ### Desktop GL control
@@ -102,10 +108,11 @@ Both desktop GL builds logged a warning during ImGui version queries and a textu
 
 ### Reproduce the comparison
 
-Place your local `fury.grp` and `fury.grpinfo` together in `/path/to/data/fury/`. In a [QA checkout](BUILD.md#build-the-qa-engines) of the distribution source with ANGLE installed, run the medkit test with Ion Fury alone.
+These commands exercise the Mac build through GL4ES and ANGLE Metal. Place your local `fury.grp` and matching `fury.grpinfo` together in `/path/to/data/fury/`. From the root of the [distribution source](BUILD.md#build-the-qa-engines), run the medkit check with just the `fury/` data directory.
 
 ```sh
 ./build-metal.sh --qa
+./scripts/fetch-angle.sh
 python3 -B scripts/qa-metal-returns.py /path/to/data --voxels-only
 ```
 

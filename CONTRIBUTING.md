@@ -9,6 +9,10 @@ Use the [issue tracker](https://github.com/ale-ehp/eduke32-metal/issues) for pro
 3. Start with a [temporary support directory](docs/UPSTREAM-PROPOSAL.md#try-it-on-a-mac) if you want to rule out saved settings. Describe the shortest route to the problem and how often it happens.
 4. For a visual defect, compare the same view in another renderer when practical. Mention whether a fresh launch, an in-game switch or both reproduce it.
 
+For example, the [missing street in Ion Fury](docs/TESTING.md#polymer-portal-control) appeared normal one map unit to either side of the fault. A recording that stops on the bad frame, or the map coordinates and direction of travel, would let me test that exact crossing.
+
+For a Polymost report, include the mode selected in Setup. Both native Metal and ANGLE report renderer 3. I use the [render target in the log](docs/RENDERING.md#identifying-the-active-renderer) to distinguish them in an offscreen run.
+
 Keep game archives, saves, commercial assets and personal paths out of reports and commits. Review log excerpts before posting them.
 
 ## How I work

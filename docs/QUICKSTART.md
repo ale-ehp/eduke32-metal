@@ -1,14 +1,22 @@
 # EDuke32 Metal Beta 0.1.22 quick start
 
-EDuke32 Metal is an independent community port of the EDuke32 engine for Apple silicon, with Metal rendering. It requires macOS 14 or later and your own game files. The Finder picker registers supported base games. The bundled engine can also load maps and mods compatible with this version of EDuke32. Graphics compatibility depends on the renderer and the assets used.
+You need an Apple silicon Mac with macOS 14 or later and your own game files. The app includes EDuke32 for Duke Nukem 3D and Ion Fury, and VoidSW for Shadow Warrior.
 
-1. Download the [0.1.22 macOS app ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.22-beta/EDuke32-Metal-0.1.22-beta-macOS-app.zip).
-2. Double-click the ZIP in Finder and open **EDuke32 Metal Beta.app**. The offline HTML guide is next to it. Supply the game's installation folder or its archive. Select `DUKE3D.GRP` for Duke Nukem 3D, including shareware, the archive from your installation for Ion Fury or Aftershock (for example, `fury.grp`), or `SW.GRP` for Shadow Warrior. Leave any supplied `.grpinfo` next to the game archive. If a folder contains several recognized games, the picker asks which one to launch.
-3. To switch games, choose **Choose Game…** in **Setup**. If Setup is hidden, quit the game, hold **Option (⌥)** while reopening the app, and choose **Choose Game…**. You can also run `open -n -a "/path/to/EDuke32 Metal Beta.app" --args --choose-game`.
-4. To change the renderer or display format, open **Options → Display Setup → Video Mode** in the game and apply your choices. **16:9 4K UHD** renders at 3840×2160 and scales the image to fit while preserving its proportions. **21:9 Native** uses the entire drawable. On a 3440×1440 surface, the 16:9 mode uses the central 2560×1440 pixels.
-5. Press **U** during play to cycle through Classic, native Polymost, and Polymer. An existing custom binding takes precedence. You can also select **Polymost ANGLE (Mods)** in the video menu.
+1. Download the [0.1.22 Mac app ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.22-beta/EDuke32-Metal-0.1.22-beta-macOS-app.zip) and its [checksum](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.22-beta/EDuke32-Metal-0.1.22-beta-macOS-app.zip.sha256). To verify the ZIP, run `shasum -c EDuke32-Metal-0.1.22-beta-macOS-app.zip.sha256` in Terminal from the download directory.
+2. Double-click the ZIP in Finder and open **EDuke32 Metal Beta.app**. The app is ad hoc signed and has no Apple notarization. See [Gatekeeper](#gatekeeper) if macOS blocks it. The offline guide is next to the app.
+3. Choose your game folder or one of the files below. The picker asks which game to run if it recognizes several in a folder.
 
-To verify the 0.1.22 download, save the matching `.zip.sha256` file next to the ZIP and run `shasum -c EDuke32-Metal-0.1.22-beta-macOS-app.zip.sha256` in Terminal from that folder. The same release page provides the matching source archive. [Release downloads](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.22-beta)
+| Game | Select | First test |
+| --- | --- | --- |
+| Duke Nukem 3D, including shareware | `DUKE3D.GRP` | Start E1L1 in native Polymost. |
+| Ion Fury or Aftershock | `fury.grp` with the matching `.grpinfo` beside it | Launch directly in Polymer and [toggle voxels](#ion-fury-and-aftershock-voxels). |
+| Shadow Warrior | `SW.GRP` | Choose a renderer in [VoidSW’s Screen Menu](#shadow-warrior). |
+
+To switch games, choose **Choose Game…** in **Setup**. If Setup is hidden, quit the game, hold **Option (⌥)** while reopening the app and choose **Choose Game…**. You can also run `open -n -a "/path/to/EDuke32 Metal Beta.app" --args --choose-game`.
+
+## Choosing an EDuke32 renderer
+
+Select a mode in **Setup**, or change it in **Options → Display Setup → Video Mode** during play. With the default key bindings, **U** cycles through Classic, native Polymost and Polymer. Select **Polymost ANGLE (Mods)** from the menu. The [Ion Fury test tour](TESTING.md#playable-ion-fury-tour) assigns **U** to report the current mode.
 
 | Setup choice | Rendering |
 | --- | --- |
@@ -21,13 +29,13 @@ To verify the 0.1.22 download, save the matching `.zip.sha256` file next to the 
 
 **Polymer (ANGLE Metal)** can draw voxel models supplied by the game. Select Polymer in Setup and enter a level. Under **Options → Display Setup → Voxels**, switch the setting off to see the original sprites, then on to restore their 3D replacements. You can also use `r_voxels 0` and `r_voxels 1` in the console. The menu entry appears when the game provides voxel definitions.
 
-Try a medkit in *The Washington Institute*. Move around it and compare its silhouette and lighting with the sprite. A fresh launch directly into Polymer now prepares the meshes. No switch to Polymost is needed. [Technical test](TESTING.md#exact-return-frames)
+Try a medkit in *The Washington Institute*. Walk around it and compare the edges of the box with the flat sprite. I use a fresh Polymer launch for this check because switching to Polymost first could hide a mesh loading problem. [Replacement test](TESTING.md#polymer-voxel-check) · [Separate point light test](TESTING.md#controlled-light-on-voxel-models)
 
 ## Shadow Warrior
 
 Choose the original `SW.GRP` or the folder containing it. The 0.1.22 launcher follows symbolic links to the archive and its folder.
 
-The Shadow Warrior profile runs the bundled VoidSW executable. In **Options → Screen Menu**, choose 8-bit **Colour** for Classic or 32-bit for Polymost. To use Polymer, select 32-bit **Colour**, enable **Polymer**, then choose **Apply Settings**. The VoidSW console accepts `setrendermode 0`, `setrendermode 3`, or `setrendermode 4` for Classic, Polymost, and Polymer, respectively.
+VoidSW uses GL4ES and ANGLE Metal for both hardware renderers. In **Options → Screen Menu**, choose 8-bit **Colour** for Classic. For Polymost, choose 32-bit **Colour** with **Polymer** off. For Polymer, choose 32-bit **Colour** and turn **Polymer** on. Choose **Apply Settings**. The VoidSW console accepts `setrendermode 0`, `setrendermode 3` or `setrendermode 4` for Classic, Polymost and Polymer, respectively.
 
 ## Profiles
 
@@ -66,7 +74,7 @@ The **Game** row shows the active profile. **Choose Game…** lists registered g
 
 **Fullscreen** uses the logical resolution of the macOS desktop, such as 1470×956. Retina/HiDPI is disabled in this version. To select a different window size, clear **Fullscreen** in Setup and choose the size in **Video mode**.
 
-**16:9 4K UHD** in the game's video menu renders internally at 3840×2160 and scales the scene for display. Since 0.1.19 Beta, this also works in a window across all four EDuke32 renderers. See **Fullscreen resolution** in **1 - EDuke32 Metal Beta Guide.html** for the same instructions offline.
+**16:9 4K UHD** in the game's video menu renders internally at 3840×2160 and scales the scene for display. On a 3440×1440 surface the image occupies the central 2560×1440 pixels. **21:9 Native** uses the entire drawable. Since 0.1.19 Beta, UHD also works in a window across all four EDuke32 modes. See **Fullscreen resolution** in **1 - EDuke32 Metal Beta Guide.html** for the same instructions offline.
 
 ## Audio output
 
@@ -80,4 +88,4 @@ The beta is ad hoc signed. If Gatekeeper blocks it after transfer, try opening i
 
 ## Build from source
 
-Download the source archive from the release and follow the [build and packaging instructions](BUILD.md). Supply game data, saves, and personal profiles separately.
+Download the matching source archive from the [0.1.22 release](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.22-beta) and follow the [build and packaging instructions](BUILD.md). Supply game data, saves and personal profiles separately.

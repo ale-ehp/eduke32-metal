@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-30.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 2016 EDuke32 developers and contributors
@@ -32,6 +34,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "in_android.h"
 #include "input.h"
 #include "osdcmds.h"
+#include "osdfuncs.h"
+#include "metal_backend.h"
 #include "savegame.h"
 #include "xxhash.h"
 #include "music.h"
@@ -620,6 +624,23 @@ static MenuRangeInt32_t MEO_VIDEOSETUP_FRAMELIMIT = MAKE_MENURANGE( &newmaxfps, 
 static MenuEntry_t ME_VIDEOSETUP_FRAMELIMIT = MAKE_MENUENTRY( "FPS limit:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_VIDEOSETUP_FRAMELIMIT, RangeInt32 );
 #endif
 
+#ifdef EDUKE32_METAL_BACKEND
+static int32_t newMetalUhd;
+static char const *MEOSN_VIDEOSETUP_METAL_RENDERER[] = { "Classic 8-bit", "Polymost MSL", "Polymer ANGLE", "Polymost ANGLE (Mods)" };
+static int32_t MEOSV_VIDEOSETUP_METAL_RENDERER[] = { REND_CLASSIC, REND_POLYMOST, REND_POLYMER, MetalProfilePolymostAngle };
+static MenuOptionSet_t MEOS_VIDEOSETUP_METAL_RENDERER =
+    MAKE_MENUOPTIONSET(MEOSN_VIDEOSETUP_METAL_RENDERER, MEOSV_VIDEOSETUP_METAL_RENDERER, 0x3);
+static MenuOption_t MEO_VIDEOSETUP_METAL_RENDERER =
+    MAKE_MENUOPTION(&MF_Redfont, &MEOS_VIDEOSETUP_METAL_RENDERER, &newrendermode);
+static MenuEntry_t ME_VIDEOSETUP_METAL_RENDERER =
+    MAKE_MENUENTRY("Renderer:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_VIDEOSETUP_METAL_RENDERER, Option);
+static char const *MEOSN_VIDEOSETUP_METAL_FORMAT[] = { "21:9 Native", "16:9 4K UHD" };
+static MenuOptionSet_t MEOS_VIDEOSETUP_METAL_FORMAT = MAKE_MENUOPTIONSET(MEOSN_VIDEOSETUP_METAL_FORMAT, nullptr, 0x3);
+static MenuOption_t MEO_VIDEOSETUP_METAL_FORMAT = MAKE_MENUOPTION(&MF_Redfont, &MEOS_VIDEOSETUP_METAL_FORMAT, &newMetalUhd);
+static MenuEntry_t ME_VIDEOSETUP_METAL_FORMAT =
+    MAKE_MENUENTRY("Format:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_VIDEOSETUP_METAL_FORMAT, Option);
+#endif
+
 static MenuEntry_t ME_VIDEOSETUP_APPLY = MAKE_MENUENTRY( "Apply Changes", &MF_Redfont, &MEF_BigOptions_Apply, &MEO_NULL, Link );
 
 
@@ -810,6 +831,10 @@ static MenuEntry_t *MEL_CHEATS[ARRAY_SIZE(ME_CheatCodes)+1] = {
 };
 
 static MenuEntry_t *MEL_VIDEOSETUP[] = {
+#ifdef EDUKE32_METAL_BACKEND
+    &ME_VIDEOSETUP_METAL_RENDERER,
+    &ME_VIDEOSETUP_METAL_FORMAT,
+#endif
     &ME_VIDEOSETUP_RESOLUTION,
 #ifdef USE_OPENGL
     &ME_VIDEOSETUP_RENDERER_ALL,
@@ -2493,13 +2518,27 @@ static void Menu_PopulateVideoSetup()
     }
 
     int const rendermode = videoGetRenderMode();
+    bool const profile = metalBackendActive()
+#ifdef EDUKE32_METAL_BACKEND
+        && g_metalProfile
+#endif
+        ;
+    bool formatUnchanged = true;
+    int currentSelection = rendermode;
+#ifdef EDUKE32_METAL_BACKEND
+    MenuEntry_HideOnCondition(&ME_VIDEOSETUP_METAL_RENDERER, !profile);
+    MenuEntry_HideOnCondition(&ME_VIDEOSETUP_METAL_FORMAT, !profile);
+    formatUnchanged = !profile || newMetalUhd == g_metalUhd;
+    if (profile && rendermode == REND_POLYMOST && g_metalBackend == MetalBackendMode::Full)
+        currentSelection = MetalProfilePolymostAngle;
+#endif
 
     MenuEntry_DisableOnCondition(&ME_VIDEOSETUP_APPLY,
         (xres == resolution[nr].xdim && yres == resolution[nr].ydim &&
-            rendermode == newrendermode && fullscreen == newfullscreen
+            currentSelection == newrendermode && formatUnchanged && fullscreen == newfullscreen
             && vsync == newvsync && r_borderless == newborderless && r_maxfps == newmaxfps && r_displayindex == newdisplayindex
             )
-        || (newrendermode != REND_CLASSIC && resolution[nr].bppmax <= 8));
+        || (!profile && newrendermode != REND_CLASSIC && resolution[nr].bppmax <= 8));
     MenuEntry_DisableOnCondition(&ME_VIDEOSETUP_BORDERLESS, newfullscreen);
 
 #ifdef USE_OPENGL
@@ -2508,11 +2547,11 @@ static void Menu_PopulateVideoSetup()
     auto const forbidPolymer = (g_gameType & GAMEFLAG_NOPOLYMER) && rendermode != REND_POLYMER;
     auto const forbidNeither = !(g_gameType & (GAMEFLAG_NOCLASSIC|GAMEFLAG_NOPOLYMER));
     auto const forbidBoth = forbidClassic && forbidPolymer;
-    MenuEntry_HideOnCondition(&ME_VIDEOSETUP_RENDERER_ALL, forbidClassic || forbidPolymer);
-    MenuEntry_HideOnCondition(&ME_VIDEOSETUP_RENDERER_NOCLASSIC, !forbidClassic || forbidNeither || forbidBoth);
-    MenuEntry_HideOnCondition(&ME_VIDEOSETUP_RENDERER_NOPOLYMER, !forbidPolymer || forbidNeither || forbidBoth);
+    MenuEntry_HideOnCondition(&ME_VIDEOSETUP_RENDERER_ALL, profile || forbidClassic || forbidPolymer);
+    MenuEntry_HideOnCondition(&ME_VIDEOSETUP_RENDERER_NOCLASSIC, profile || !forbidClassic || forbidNeither || forbidBoth);
+    MenuEntry_HideOnCondition(&ME_VIDEOSETUP_RENDERER_NOPOLYMER, profile || !forbidPolymer || forbidNeither || forbidBoth);
 #else
-    MenuEntry_HideOnCondition(&ME_VIDEOSETUP_RENDERER_ALL, forbidClassic);
+    MenuEntry_HideOnCondition(&ME_VIDEOSETUP_RENDERER_ALL, profile || forbidClassic);
 #endif
 #endif
 }
@@ -3991,6 +4030,28 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
         r_displayindex = newdisplayindex;
         r_borderless = newborderless;
 
+#ifdef EDUKE32_METAL_BACKEND
+        if (metalBackendActive() && g_metalProfile)
+        {
+            if (n.flags)
+            {
+                SDL_DisplayMode desktop;
+                if (SDL_GetDesktopDisplayMode(r_displayindex, &desktop) == 0)
+                {
+                    n.xdim = desktop.w;
+                    n.ydim = desktop.h;
+                }
+            }
+
+            const bool direct = newrendermode != MetalProfilePolymostAngle;
+            const int renderer = direct ? newrendermode : REND_POLYMOST;
+            if (G_ApplyMetalVideo(renderer, direct, newMetalUhd != 0, n.flags != 0, n.xdim, n.ydim))
+                vsync = videoSetVsync(newvsync);
+            else
+                G_AddUserQuote("Video settings could not be applied");
+        }
+        else
+#endif
         if (videoSetGameMode(n.flags, n.xdim, n.ydim, n.bppmax, upscalefactor) < 0)
         {
             r_borderless = pborderless;
@@ -4499,6 +4560,71 @@ static int32_t Menu_EntryOptionSource(MenuEntry_t *entry, int32_t currentValue)
     return currentValue;
 }
 
+static savebrief_t pendingMenuLoad;
+static bool pendingResetPlayer;
+
+static void Menu_DeclineResetPlayer()
+{
+    if (sprite[g_player[myconnectindex].ps->i].extra <= 0)
+    {
+        if (G_EnterLevel(MODE_GAME)) G_BackToMenu();
+        return;
+    }
+
+    Menu_Change(MENU_CLOSE);
+}
+
+bool M_CompletePendingSaveLoad()
+{
+    if (pendingResetPlayer)
+    {
+        pendingResetPlayer = false;
+        KB_FlushKeyboardQueue();
+        KB_ClearKeysDown();
+        FX_StopAllSounds();
+
+        if (g_quickload && g_quickload->isValid())
+        {
+            if (G_LoadPlayerMaybeMulti(*g_quickload) == 0)
+            {
+                Menu_Change(MENU_CLOSE);
+                return true;
+            }
+
+            g_quickload->reset();
+        }
+        Menu_DeclineResetPlayer();
+        return false;
+    }
+
+    if (!pendingMenuLoad.isValid())
+        return false;
+
+    // Loading can present its own frames. Run it after the outer menu frame
+    // has been presented and before the next game frame starts drawing.
+    savebrief_t save = pendingMenuLoad;
+    pendingMenuLoad.reset();
+
+    if (strcmp(save.path, g_lastusersave.path) != 0)
+    {
+        g_freshload = save;
+        g_lastusersave.reset();
+        g_lastautosave.reset();
+        g_quickload = &g_freshload;
+    }
+    else
+    {
+        g_quickload = &g_lastusersave;
+    }
+
+    KB_FlushKeyboardQueue();
+    KB_ClearKeysDown();
+
+    bool const loaded = G_LoadPlayerMaybeMulti(save) == 0;
+    Menu_Change(loaded ? MENU_CLOSE : MENU_PREVIOUS);
+    return loaded;
+}
+
 static void Menu_Verify(int32_t input)
 {
     switch (g_currentMenu)
@@ -4521,58 +4647,15 @@ static void Menu_Verify(int32_t input)
 #endif
 
     case MENU_RESETPLAYER:
-        switch (input)
-        {
-        default:
-            KB_FlushKeyboardQueue();
-            KB_ClearKeysDown();
-            FX_StopAllSounds();
-
-            if (G_LoadPlayerMaybeMulti(*g_quickload) == 0)
-                break;
-
-            // error state, consider as a no instead of yes
-            g_quickload->reset();
-
-            fallthrough__;
-        case 0:
-            if (sprite[g_player[myconnectindex].ps->i].extra <= 0)
-            {
-                if (G_EnterLevel(MODE_GAME)) G_BackToMenu();
-                return;
-            }
-
-            Menu_Change(MENU_CLOSE);
-            break;
-        }
+        if (input)
+            pendingResetPlayer = true;
+        else
+            Menu_DeclineResetPlayer();
         break;
 
     case MENU_LOADVERIFY:
         if (input)
-        {
-            menusave_t & msv = g_menusaves[M_LOAD.currentEntry];
-            savebrief_t & sv = msv.brief;
-
-            if (strcmp(sv.path, g_lastusersave.path) != 0)
-            {
-                g_freshload = sv;
-                g_lastusersave.reset();
-                g_lastautosave.reset();
-                g_quickload = &g_freshload;
-            }
-            else
-            {
-                g_quickload = &g_lastusersave;
-            }
-
-            KB_FlushKeyboardQueue();
-            KB_ClearKeysDown();
-
-            if (G_LoadPlayerMaybeMulti(sv))
-                Menu_Change(MENU_PREVIOUS);
-            else
-                Menu_Change(MENU_CLOSE);
-        }
+            pendingMenuLoad = g_menusaves[M_LOAD.currentEntry].brief;
         break;
 
     case MENU_SAVEVERIFY:
@@ -5229,6 +5312,11 @@ static void Menu_AboutToStartDisplaying(Menu_t * m)
     case MENU_VIDEOSETUP:
         newresolution = -1;
         newrendermode = videoGetRenderMode();
+#ifdef EDUKE32_METAL_BACKEND
+        newMetalUhd = g_metalUhd;
+        if (g_metalProfile && newrendermode == REND_POLYMOST && g_metalBackend == MetalBackendMode::Full)
+            newrendermode = MetalProfilePolymostAngle;
+#endif
         newfullscreen = fullscreen;
         newvsync = vsync;
         newborderless = r_borderless;
@@ -7698,7 +7786,8 @@ static void Menu_RunInput(Menu_t *cm)
 
                 Menu_Verify(1);
 
-                Menu_AnimateChange(verify->linkID, verify->animation);
+                if (!pendingMenuLoad.isValid() && !pendingResetPlayer)
+                    Menu_AnimateChange(verify->linkID, verify->animation);
 
                 S_PlaySound(PISTOL_BODYHIT);
             }
@@ -8299,6 +8388,7 @@ void M_DisplayMenus(void)
             ud.returnvar[3] = M_NEWGAMECUSTOMSUB.currentEntry;
     }
     VM_OnEventWithReturn(EVENT_DISPLAYMENUREST, g_player[screenpeek].ps->i, screenpeek, g_currentMenu);
+
 
 #if !defined EDUKE32_TOUCH_DEVICES
     if (tilesiz[CROSSHAIR].x > 0 && mousestatus)

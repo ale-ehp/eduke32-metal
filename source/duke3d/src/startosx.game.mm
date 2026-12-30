@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-08.
+
 
 #import <Cocoa/Cocoa.h>
 
@@ -10,6 +12,11 @@
 #include "baselayer.h"
 #include "grpscan.h"
 #include "osxbits.h"
+
+#include "metal_backend.h"
+#ifdef EDUKE32_METAL_BACKEND
+# include <unistd.h>
+#endif
 
 #import "GrpFile.game.h"
 #import "GameListSource.game.h"
@@ -102,11 +109,6 @@ static inline NSPopUpButton * makeComboBox(void)
     return comboBox;
 }
 
-/* setAppleMenu disappeared from the headers in 10.4 */
-@interface NSApplication(NSAppleMenu)
-- (void)setAppleMenu:(NSMenu *)menu;
-@end
-
 static inline NSString * GetApplicationName(void)
 {
     NSString *appName = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleDisplayName"];
@@ -170,8 +172,6 @@ static inline void CreateApplicationMenus(void)
     [nsapp setMainMenu:mainMenu];
     [mainMenu release];  /* we're done with it, let NSApp own it. */
 
-    /* Tell the application object that this is now the application menu */
-    [nsapp setAppleMenu:rootMenu];
     [rootMenu release];
 }
 
@@ -180,11 +180,15 @@ static int retval = -1;
 static struct {
     grpfile_t const * grp;
     ud_setup_t shared;
+#ifdef EDUKE32_METAL_BACKEND
+    int32_t renderer;
+#endif
 } settings;
 
 @interface StartupWindow : NSWindow <NSWindowDelegate>
 {
     NSMutableArray *modeslist3d;
+    BOOL desktopVideoModes;
     GameListSource *gamelistsrc;
 
     NSButton *alwaysShowButton;
@@ -195,9 +199,17 @@ static struct {
     NSTabViewItem *tabViewItemMessageLog;
     NSPopUpButton *videoMode3DPUButton;
     NSScrollView *gameList;
+    NSTextField *labelGame;
+#ifdef EDUKE32_METAL_BACKEND
+    NSPopUpButton *rendererButton;
+    int windowModeWidth, windowModeHeight;
+#endif
 
     NSButton *cancelButton;
     NSButton *startButton;
+#ifdef EDUKE32_METAL_BACKEND
+    NSButton *chooseGameButton;
+#endif
 }
 
 - (StartupWindow *)init;
@@ -209,6 +221,9 @@ static struct {
 
 - (void)cancel:(id)sender;
 - (void)start:(id)sender;
+#ifdef EDUKE32_METAL_BACKEND
+- (void)chooseGame:(id)sender;
+#endif
 
 - (void)setupRunMode;
 - (void)setupMessagesMode;
@@ -222,7 +237,7 @@ static struct {
 - (StartupWindow *)init
 {
     NSUInteger const style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
-    NSRect const windowFrame = NSMakeRect(0, 0, 480, 280);
+    NSRect const windowFrame = NSMakeRect(0, 0, 620, 350);
     self = [super initWithContentRect:windowFrame styleMask:style backing:NSBackingStoreBuffered defer:NO];
 
     if (self)
@@ -238,19 +253,21 @@ static struct {
 
 
         // image on the left
-        NSRect const imageFrame = NSMakeRect(0, 0, 100, 280);
+        NSRect const imageFrame = NSMakeRect(0, 0, 100, windowFrame.size.height);
         NSImageView * imageView = [[NSImageView alloc] initWithFrame:imageFrame];
-        [imageView setImageScaling:NSImageScaleNone];
+        [imageView setImageScaling:NSImageScaleProportionallyDown];
         [imageView setImage:[NSImage imageNamed:@"game"]];
         [[self contentView] addSubview:imageView];
         [imageView setAutoresizingMask:NSViewMaxXMargin | NSViewHeightSizable];
 
 
         // buttons
-        CGFloat const buttonWidth = 80;
+        CGFloat const buttonWidth = 84;
         CGFloat const buttonHeight = 32;
+        CGFloat const bottomInset = 10;
+        CGFloat const edgeInset = 12;
 
-        NSRect const startButtonFrame = NSMakeRect(windowFrame.size.width - buttonWidth, 0, buttonWidth, buttonHeight);
+        NSRect const startButtonFrame = NSMakeRect(windowFrame.size.width - buttonWidth - edgeInset, bottomInset, buttonWidth, buttonHeight);
         startButton = [[NSButton alloc] initWithFrame:startButtonFrame];
         [[self contentView] addSubview:startButton];
         [startButton setTitle:@"Start"];
@@ -260,18 +277,21 @@ static struct {
         [startButton setKeyEquivalent:@"\r"];
         [startButton setAutoresizingMask:NSViewMinXMargin | NSViewMaxYMargin];
 
-        NSRect const cancelButtonFrame = NSMakeRect(startButtonFrame.origin.x - buttonWidth, 0, buttonWidth, buttonHeight);
+        NSRect const cancelButtonFrame = NSMakeRect(startButtonFrame.origin.x - buttonWidth - 8, bottomInset, buttonWidth, buttonHeight);
         cancelButton = [[NSButton alloc] initWithFrame:cancelButtonFrame];
         [[self contentView] addSubview:cancelButton];
         [cancelButton setTitle:@"Cancel"];
         [cancelButton setTarget:self];
         [cancelButton setAction:@selector(cancel:)];
+        [cancelButton setKeyEquivalent:@"\033"];
         [cancelButton setBezelStyle:NSBezelStyleRounded];
         [cancelButton setAutoresizingMask:NSViewMinXMargin | NSViewMaxYMargin];
 
 
         // tab frame
-        NSRect const tabViewFrame = NSMakeRect(imageFrame.size.width, buttonHeight, windowFrame.size.width - imageFrame.size.width, windowFrame.size.height - buttonHeight - 5);
+        CGFloat const tabBottom = NSTopEdge(startButtonFrame) + 10;
+        NSRect const tabViewFrame = NSMakeRect(imageFrame.size.width, tabBottom,
+            windowFrame.size.width - imageFrame.size.width - edgeInset, windowFrame.size.height - tabBottom - edgeInset);
         tabView = [[NSTabView alloc] initWithFrame:tabViewFrame];
         [[self contentView] addSubview:tabView];
         setFontToSmall(tabView);
@@ -291,9 +311,9 @@ static struct {
         alwaysShowButton = makeCheckbox(@"Always show this window at startup");
         [[tabViewItemSetup view] addSubview:alwaysShowButton];
         NSSize const alwaysShowButtonSize = [alwaysShowButton frame].size;
-        NSRect const alwaysShowButtonFrame = NSSizeAddXY(alwaysShowButtonSize, tabViewItemSetupFrame.size.width - alwaysShowButtonSize.width, 0);
+        NSRect const alwaysShowButtonFrame = NSSizeAddXY(alwaysShowButtonSize, edgeInset, 8);
         [alwaysShowButton setFrame:alwaysShowButtonFrame];
-        [alwaysShowButton setAutoresizingMask:NSViewMinXMargin | NSViewMaxYMargin];
+        [alwaysShowButton setAutoresizingMask:NSViewMaxXMargin | NSViewMaxYMargin];
 
 
         // video mode selectors and labels
@@ -311,29 +331,53 @@ static struct {
         videoMode3DPUButton = makeComboBox();
         [[tabViewItemSetup view] addSubview:videoMode3DPUButton];
         NSSize const videoMode3DPUButtonSize = [videoMode3DPUButton frame].size;
-        CGFloat const videoMode3DButtonX = labelVideoModeSize.width; // NSRightEdge(labelVideoModeFrame);
-        NSRect const videoMode3DPUButtonFrame = NSMakeRect(videoMode3DButtonX, tabViewItemSetupFrame.size.height - videoMode3DPUButtonSize.height, tabViewItemSetupFrame.size.width - videoMode3DButtonX - fullscreenButtonSize.width, videoMode3DPUButtonSize.height);
+        CGFloat const videoMode3DButtonX = edgeInset + labelVideoModeSize.width + 12;
+        NSRect const videoMode3DPUButtonFrame = NSMakeRect(videoMode3DButtonX, tabViewItemSetupFrame.size.height - videoMode3DPUButtonSize.height - 10, tabViewItemSetupFrame.size.width - videoMode3DButtonX - fullscreenButtonSize.width - edgeInset - 14, videoMode3DPUButtonSize.height);
         [videoMode3DPUButton setFrame:videoMode3DPUButtonFrame];
         [videoMode3DPUButton setAutoresizingMask:NSViewWidthSizable | NSViewMinYMargin];
 
-        NSRect const labelVideoModeFrame = NSSizeAddXY(labelVideoModeSize, 0, videoMode3DPUButtonFrame.origin.y + rintf((videoMode3DPUButtonSize.height - labelVideoModeSize.height) * 0.5f) + 1);
+        NSRect const labelVideoModeFrame = NSSizeAddXY(labelVideoModeSize, edgeInset, videoMode3DPUButtonFrame.origin.y + rintf((videoMode3DPUButtonSize.height - labelVideoModeSize.height) * 0.5f) + 1);
         [labelVideoMode setFrame:labelVideoModeFrame];
 
-        NSRect const fullscreenButtonFrame = NSSizeAddXY(fullscreenButtonSize, tabViewItemSetupFrame.size.width - fullscreenButtonSize.width, videoMode3DPUButtonFrame.origin.y + rintf((videoMode3DPUButtonSize.height - fullscreenButtonSize.height) * 0.5f) + 1);
+        NSRect const fullscreenButtonFrame = NSSizeAddXY(fullscreenButtonSize, tabViewItemSetupFrame.size.width - fullscreenButtonSize.width - edgeInset, videoMode3DPUButtonFrame.origin.y + rintf((videoMode3DPUButtonSize.height - fullscreenButtonSize.height) * 0.5f) + 1);
         [fullscreenButton setFrame:fullscreenButtonFrame];
 
 
         // game selector and label
-        NSTextField * labelGame = makeLabel(@"Game:");
+        labelGame = makeLabel(@"Game:");
         [[tabViewItemSetup view] addSubview:labelGame];
         NSSize const labelGameSize = [labelGame frame].size;
-        NSRect const labelGameFrame = NSSizeAddXY(labelGameSize, 0, videoMode3DPUButtonFrame.origin.y - labelGameSize.height);
+        NSRect const labelGameFrame = NSSizeAddXY(labelGameSize, edgeInset, videoMode3DPUButtonFrame.origin.y - (32 + labelGameSize.height) / 2);
         [labelGame setFrame:labelGameFrame];
         [labelGame setAutoresizingMask:NSViewMaxXMargin | NSViewMinYMargin];
 
-        CGFloat const gameListVerticalPadding = 3;
+#ifdef EDUKE32_METAL_BACKEND
+        CGFloat gameHeaderBottom = labelGameFrame.origin.y - 5;
+        if (Bgetenv("EDUKE32_METAL_BETA_LAUNCHER"))
+        {
+            chooseGameButton = [[NSButton alloc] init];
+            [chooseGameButton setTitle:@"Choose Game…"];
+            [chooseGameButton setBezelStyle:NSBezelStyleRounded];
+            setControlToSmall([chooseGameButton cell]);
+            [chooseGameButton setTarget:self];
+            [chooseGameButton setAction:@selector(chooseGame:)];
+            [chooseGameButton sizeToFit];
+            NSRect frame = [chooseGameButton frame];
+            frame.origin.x = videoMode3DButtonX;
+            frame.origin.y = labelGameFrame.origin.y + (labelGameFrame.size.height - frame.size.height) * .5;
+            [chooseGameButton setFrame:frame];
+            gameHeaderBottom = frame.origin.y;
+            [chooseGameButton setAutoresizingMask:NSViewMaxXMargin | NSViewMinYMargin];
+            [[tabViewItemSetup view] addSubview:chooseGameButton];
+        }
+#else
+        CGFloat const gameHeaderBottom = labelGameFrame.origin.y - 5;
+#endif
+
+        CGFloat const gameListVerticalPadding = 10;
         CGFloat const gameListY = NSTopEdge(alwaysShowButtonFrame) + gameListVerticalPadding;
-        NSRect const gameListFrame = NSMakeRect(0, gameListY, tabViewItemSetupFrame.size.width, labelGameFrame.origin.y - gameListY - gameListVerticalPadding);
+        NSRect const gameListFrame = NSMakeRect(edgeInset, gameListY, tabViewItemSetupFrame.size.width - 2 * edgeInset,
+            gameHeaderBottom - gameListY - gameListVerticalPadding);
         gameList = [[NSScrollView alloc] initWithFrame:gameListFrame];
         [[tabViewItemSetup view] addSubview:gameList];
         [gameList setBorderType:NSBezelBorder];
@@ -348,14 +392,24 @@ static struct {
 
         NSTableColumn * nameColumn = [[NSTableColumn alloc] initWithIdentifier:@"0"];
         [gameListTable addTableColumn:nameColumn];
-        NSTableColumn * fileColumn = [[NSTableColumn alloc] initWithIdentifier:@"1"];
-        [gameListTable addTableColumn:fileColumn];
         [nameColumn setEditable:NO];
         [[nameColumn headerCell] setStringValue:@"Name"];
-        [nameColumn setWidth:gameListContentSize.width * (2.f/3.f)];
-        [fileColumn setEditable:NO];
-        [[fileColumn headerCell] setStringValue:@"File"];
+        if (Bgetenv("EDUKE32_METAL_BETA_FIXED_GAME"))
+        {
+            [nameColumn setWidth:gameListContentSize.width];
+        }
+        else
+        {
+            NSTableColumn * fileColumn = [[NSTableColumn alloc] initWithIdentifier:@"1"];
+            [gameListTable addTableColumn:fileColumn];
+            [nameColumn setWidth:gameListContentSize.width * (2.f/3.f)];
+            [fileColumn setEditable:NO];
+            [[fileColumn headerCell] setStringValue:@"File"];
+            [fileColumn release];
+        }
+        [nameColumn release];
         [gameListTable sizeLastColumnToFit];
+        [gameListTable setColumnAutoresizingStyle:NSTableViewLastColumnOnlyAutoresizingStyle];
         [gameListTable setAutoresizingMask:NSViewWidthSizable];
 
 
@@ -421,27 +475,114 @@ static struct {
     [super dealloc];
 }
 
+#ifdef EDUKE32_METAL_BACKEND
+- (void)showRendererPicker
+{
+    if (!rendererButton)
+    {
+        NSRect const video = [videoMode3DPUButton frame];
+        CGFloat const rendererRow = video.size.height + 10;
+        CGFloat const y = video.origin.y - rendererRow;
+        NSView *const setup = [tabViewItemSetup view];
+
+        rendererButton = makeComboBox();
+        [rendererButton setFrame:NSMakeRect(video.origin.x, y, video.size.width, video.size.height)];
+        [rendererButton setAutoresizingMask:NSViewWidthSizable | NSViewMinYMargin];
+        [rendererButton setTarget:self];
+        [rendererButton setAction:@selector(rendererClicked:)];
+        [setup addSubview:rendererButton];
+
+        struct { NSString *title; NSInteger renderer; } const options[] = {
+            { @"Classic (8-bit)", REND_CLASSIC },
+            { @"Polymost (Native Metal / MSL)", REND_POLYMOST },
+            { @"Polymer (ANGLE Metal)", REND_POLYMER },
+            { @"Polymost ANGLE (Mods)", MetalProfilePolymostAngle },
+        };
+        for (auto const &option : options)
+        {
+            [rendererButton addItemWithTitle:option.title];
+            [[rendererButton lastItem] setTag:option.renderer];
+        }
+
+        NSTextField *const label = makeLabel(@"Renderer:");
+        NSRect labelFrame = [label frame];
+        labelFrame.origin.x = [labelGame frame].origin.x;
+        labelFrame.origin.y = y + rintf((video.size.height - labelFrame.size.height) * 0.5f) + 1;
+        [label setFrame:labelFrame];
+        [label setAutoresizingMask:NSViewMaxXMargin | NSViewMinYMargin];
+        [setup addSubview:label];
+        [rendererButton setAccessibilityLabel:@"Renderer"];
+
+        NSRect gameLabel = [labelGame frame];
+        gameLabel.origin.y -= rendererRow;
+        [labelGame setFrame:gameLabel];
+        if (chooseGameButton)
+        {
+            NSRect frame = [chooseGameButton frame];
+            frame.origin.y -= rendererRow;
+            [chooseGameButton setFrame:frame];
+        }
+        NSRect list = [gameList frame];
+        list.size.height -= rendererRow;
+        [gameList setFrame:list];
+    }
+
+    if (![rendererButton selectItemWithTag:settings.renderer])
+        [rendererButton selectItemWithTag:REND_POLYMOST];
+}
+
+- (void)rendererClicked:(id)sender
+{
+    UNREFERENCED_PARAMETER(sender);
+    [self populateVideoModes:NO];
+}
+#endif
+
 - (void)populateVideoModes:(BOOL)firstTime
 {
     int i, mode3d, fullscreen = ([fullscreenButton state] == NSControlStateValueOn);
     int idx3d = -1;
     int xdim = 0, ydim = 0, bpp = 0;
+#ifdef EDUKE32_METAL_BACKEND
+    bool const metalProfile = g_metalProfile;
+#else
+    bool constexpr metalProfile = false;
+#endif
 
     if (firstTime) {
         xdim = settings.shared.xdim;
         ydim = settings.shared.ydim;
         bpp  = settings.shared.bpp;
-    } else {
-        mode3d = [[modeslist3d objectAtIndex:[videoMode3DPUButton indexOfSelectedItem]] intValue];
-        if (mode3d >= 0) {
+    } else if ([videoMode3DPUButton indexOfSelectedItem] >= 0) {
+#ifdef EDUKE32_METAL_BACKEND
+        if (desktopVideoModes)
+        {
+            xdim = windowModeWidth;
+            ydim = windowModeHeight;
+            bpp = settings.shared.bpp;
+        }
+        else
+#endif
+        {
+            mode3d = [[modeslist3d objectAtIndex:[videoMode3DPUButton indexOfSelectedItem]] intValue];
             xdim = validmode[mode3d].xdim;
             ydim = validmode[mode3d].ydim;
             bpp = validmode[mode3d].bpp;
+#ifdef EDUKE32_METAL_BACKEND
+            if (metalProfile && !validmode[mode3d].fs)
+            {
+                windowModeWidth = xdim;
+                windowModeHeight = ydim;
+            }
+#endif
         }
-
     }
+#ifdef EDUKE32_METAL_BACKEND
+    if (g_metalProfile)
+        bpp = [[rendererButton selectedItem] tag] == REND_CLASSIC ? 8 : 32;
+#endif
     mode3d = videoCheckMode(&xdim, &ydim, bpp, fullscreen, 1);
-    if (mode3d < 0) {
+    if (mode3d < 0 && !metalProfile) {
         int i, cd[] = { 32, 24, 16, 15, 8, 0 };
         for (i=0; cd[i]; ) { if (cd[i] >= bpp) i++; else break; }
         for ( ; cd[i]; i++) {
@@ -456,16 +597,36 @@ static struct {
 
     modeslist3d = [[NSMutableArray alloc] init];
 
+#ifdef EDUKE32_METAL_BACKEND
+    SDL_DisplayMode desktop;
+    desktopVideoModes = fullscreen && g_metalProfile &&
+                        SDL_GetDesktopDisplayMode(r_displayindex, &desktop) == 0;
+    if (desktopVideoModes)
+    {
+        xdim = desktop.w;
+        ydim = desktop.h;
+        [videoMode3DPUButton addItemWithTitle:[NSString stringWithFormat:@"Desktop (%d × %d)", xdim, ydim]];
+        [videoMode3DPUButton setEnabled:NO];
+        [startButton setEnabled:YES];
+        return;
+    }
+#endif
+
     for (i = 0; i < validmodecnt; i++) {
-        if (fullscreen == validmode[i].fs) {
-            if (i == mode3d) idx3d = [modeslist3d count];
-            [modeslist3d addObject:[NSNumber numberWithInt:i]];
-            [videoMode3DPUButton addItemWithTitle:[NSString stringWithFormat:@"%d %C %d %d-bpp",
-                                                   validmode[i].xdim, 0xd7, validmode[i].ydim, validmode[i].bpp]];
-        }
+        if (fullscreen != validmode[i].fs || (metalProfile && bpp != validmode[i].bpp))
+            continue;
+
+        if (i == mode3d) idx3d = [modeslist3d count];
+        [modeslist3d addObject:[NSNumber numberWithInt:i]];
+        NSString *modeTitle = [NSString stringWithFormat:@"%d × %d", validmode[i].xdim, validmode[i].ydim];
+        if (!metalProfile)
+            modeTitle = [modeTitle stringByAppendingFormat:@" %d-bpp", validmode[i].bpp];
+        [videoMode3DPUButton addItemWithTitle:modeTitle];
     }
 
     if (idx3d >= 0) [videoMode3DPUButton selectItemAtIndex:idx3d];
+    [videoMode3DPUButton setEnabled:[modeslist3d count] > 0];
+    [startButton setEnabled:[modeslist3d count] > 0];
 }
 
 - (void)fullscreenClicked:(id)sender
@@ -474,6 +635,50 @@ static struct {
 
     [self populateVideoModes:NO];
 }
+
+#ifdef EDUKE32_METAL_BACKEND
+- (void)chooseGame:(id)sender
+{
+    UNREFERENCED_PARAMETER(sender);
+    char const *launcher = Bgetenv("EDUKE32_METAL_BETA_LAUNCHER");
+    NSString *path = launcher ? [[NSFileManager defaultManager] stringWithFileSystemRepresentation:launcher length:strlen(launcher)] : nil;
+    if (path)
+    {
+        // Keep this window and its uncommitted settings alive while choosing.
+        NSTask *chooser = [[NSTask alloc] init];
+        NSPipe *reply = [NSPipe pipe];
+        [chooser setExecutableURL:[NSURL fileURLWithPath:path]];
+        [chooser setArguments:@[@"--choose-game-from-setup"]];
+        [chooser setStandardOutput:reply];
+        if ([chooser launchAndReturnError:nullptr])
+        {
+            NSData *selection = [[reply fileHandleForReading] readDataToEndOfFile];
+            [chooser waitUntilExit];
+            int const status = [chooser terminationStatus];
+            [chooser release];
+            [nsapp activate];
+            [self makeKeyAndOrderFront:nil];
+            if (status == 0)
+            {
+                if (![selection length])
+                    return;
+                NSString *archive = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:
+                    (char const *)[selection bytes] length:[selection length]];
+                if (archive)
+                    execl(launcher, launcher, "--setup", "--game-data", [archive fileSystemRepresentation], (char *)nullptr);
+            }
+        }
+        else
+            [chooser release];
+    }
+
+    NSAlert *alert = [[NSAlert alloc] init];
+    [alert setMessageText:@"Unable to open the game data chooser"];
+    [alert setInformativeText:@"Close the Setup window, then hold Option while reopening EDuke32 Metal Beta and choose Choose Game."];
+    [alert runModal];
+    [alert release];
+}
+#endif
 
 - (void)cancel:(id)sender
 {
@@ -486,13 +691,30 @@ static struct {
 {
     UNREFERENCED_PARAMETER(sender);
 
-    int mode = [[modeslist3d objectAtIndex:[videoMode3DPUButton indexOfSelectedItem]] intValue];
-    if (mode >= 0) {
+    NSInteger const selected = [videoMode3DPUButton indexOfSelectedItem];
+    if (selected < 0)
+        return;
+
+#ifdef EDUKE32_METAL_BACKEND
+    if (desktopVideoModes)
+    {
+        settings.shared.bpp = [[rendererButton selectedItem] tag] == REND_CLASSIC ? 8 : 32;
+        settings.shared.fullscreen = 1;
+    }
+    else
+#endif
+    {
+        int const mode = [[modeslist3d objectAtIndex:selected] intValue];
         settings.shared.xdim = validmode[mode].xdim;
         settings.shared.ydim = validmode[mode].ydim;
         settings.shared.bpp = validmode[mode].bpp;
         settings.shared.fullscreen = validmode[mode].fs;
     }
+
+#ifdef EDUKE32_METAL_BACKEND
+    if (g_metalProfile)
+        settings.renderer = (int32_t)[[rendererButton selectedItem] tag];
+#endif
 
     int row = [[gameList documentView] selectedRow];
     if (row >= 0) {
@@ -510,7 +732,14 @@ static struct {
 
     [fullscreenButton setState: (settings.shared.fullscreen ? NSControlStateValueOn : NSControlStateValueOff)];
     [alwaysShowButton setState: (settings.shared.forcesetup ? NSControlStateValueOn : NSControlStateValueOff)];
-    [self populateVideoModes:YES];
+#ifdef EDUKE32_METAL_BACKEND
+    if (g_metalProfile)
+    {
+        windowModeWidth = settings.shared.xdim;
+        windowModeHeight = settings.shared.ydim;
+        [self showRendererPicker];
+    }
+#endif
 
     // enable all the controls on the Configuration page
     NSEnumerator *enumerator = [[[tabViewItemSetup view] subviews] objectEnumerator];
@@ -521,7 +750,9 @@ static struct {
             [control setEnabled:true];
     }
 
-    gamelistsrc = [[GameListSource alloc] init];
+    grpfile_t const * fixedGroup = Bgetenv("EDUKE32_METAL_BETA_FIXED_GAME") ? settings.grp : nullptr;
+    [gamelistsrc release];
+    gamelistsrc = [[GameListSource alloc] initForGroup:fixedGroup];
     [[gameList documentView] setDataSource:gamelistsrc];
     [[gameList documentView] deselectAll:nil];
 
@@ -540,7 +771,7 @@ static struct {
     }
 
     [cancelButton setEnabled:true];
-    [startButton setEnabled:true];
+    [self populateVideoModes:YES];
 
     [tabView selectTabViewItem:tabViewItemSetup];
     [NSCursor unhide]; // Why should I need to do this?
@@ -605,7 +836,6 @@ int startwin_open(void)
     [startwin setupMessagesMode];
 
     [startwin center];
-    [startwin makeKeyAndOrderFront:nil];
 
     CreateApplicationMenus();
 
@@ -631,8 +861,7 @@ int startwin_puts(const char *s)
     if (startwin == nil) return 1;
 
     ns = [NSString stringWithUTF8String:s];
-    [startwin putsMessage:ns];
-    [ns release];
+    if (ns) [startwin putsMessage:ns];
 
     return 0;
 }
@@ -645,8 +874,7 @@ int startwin_settitle(const char *s)
     if (startwin == nil) return 1;
 
     ns = [NSString stringWithUTF8String:s];
-    [startwin setTitle:ns];
-    [ns release];
+    if (ns) [startwin setTitle:ns];
 
     return 0;
 }
@@ -679,8 +907,16 @@ int startwin_run(void)
 
     settings.shared = ud.setup;
     settings.grp = g_selectedGrp;
+    retval = -1;
+
+#ifdef EDUKE32_METAL_BACKEND
+    settings.renderer = g_metalProfileRenderer;
+#endif
 
     [startwin setupRunMode];
+    [nsapp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    [startwin makeKeyAndOrderFront:nil];
+    [nsapp activate];
 
     do
     {
@@ -696,6 +932,10 @@ int startwin_run(void)
     if (retval) {
         ud.setup = settings.shared;
         g_selectedGrp = settings.grp;
+#ifdef EDUKE32_METAL_BACKEND
+        if (g_metalProfile)
+            g_metalProfileRenderer = settings.renderer;
+#endif
     }
 
     return retval;

@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-24, 2026-12-29.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 2016 EDuke32 developers and contributors
@@ -95,6 +97,7 @@ void S_SoundStartup(void)
 #ifndef NDEBUG
     freeSlotPendingCnt = 0;
 #endif
+    g_dukeTalk = false;
     nullsound.voices = &nullvoice;
 
     if (!g_sounds)
@@ -111,6 +114,8 @@ void S_SoundStartup(void)
 
         auto &snd = g_sounds[i];
 
+        if (snd->voices != &nullvoice)
+            DO_FREE_AND_NULL(snd->voices);
         snd->playing = 0;
         snd->voices = &nullvoice;
 
@@ -271,6 +276,19 @@ static int S_PlayMusic(const char *fn)
     buildvfs_kfd fp = S_OpenAudio(fn, 0, 1);
     if (/*EDUKE32_PREDICT_FALSE*/(fp == buildvfs_kfd_invalid))
     {
+        // Platoon uses NOMIDI.mid for silent slots. A real track or an
+        // optional replacement found by S_OpenAudio still takes precedence.
+        if (!Bstrcasecmp(fn + (fn[0] == '/'), "NOMIDI.mid"))
+        {
+            char const *script = G_ConFile();
+            char const *slash = Bstrrchr(script, '/');
+            if (!Bstrcasecmp(slash ? slash + 1 : script, "PLATOON.GAM"))
+            {
+                S_StopMusic();
+                return 0;
+            }
+        }
+
         LOG_F(ERROR, "Unable to play %s: file not found.",fn);
         return 2;
     }
@@ -718,8 +736,14 @@ static int S_GetSlot(int soundNum)
 
     slot = bestslot;
     FX_StopSound(snd->voices[slot].handle, false);
+    bitmap_clear(&snd->playing, slot);
 
 done:
+    // Reserve a slot only after the mixer accepts the priority. An unavailable
+    // device or a full mixer must not leave the effect marked as playing.
+    if (!FX_VoiceAvailable(snd->priority))
+        return MAXSOUNDINSTANCES;
+
     bitmap_set(&snd->playing, slot);
     return slot;
 }
@@ -915,8 +939,7 @@ int S_PlaySound3D(int num, int spriteNum, const vec3_t& pos)
 
     int const sndSlot = S_GetSlot(sndNum);
 
-    // the only way this should return MAXSOUNDINSTANCES is if all slots are in use by voices that haven't actually started playing yet
-    if (sndSlot == MAXSOUNDINSTANCES || !FX_VoiceAvailable(snd->priority))
+    if (sndSlot == MAXSOUNDINSTANCES)
     {
 error:
         snd->lock--;
@@ -924,9 +947,6 @@ error:
     }
 
     S_FillVoiceInfo(&snd->voices[sndSlot], spriteNum, -1, sndist >> 6);
-
-    if (snd->flags & SF_TALK)
-        g_dukeTalk = true;
 
     fix16_t const volume = fix16_from_float(((snd->flags & SF_TALK) || ((snd->flags & SF_SPEECH) && ud.config.VoiceVolume > ud.config.FXVolume)) ? fix16_to_float(snd->volume) * ((float)ud.config.VoiceVolume / 255.f) : fix16_to_float(snd->volume) * ((float)ud.config.FXVolume / 255.f));
     int const voice = FX_Play3D(snd->ptr, snd->len, repeatp ? FX_LOOP : FX_ONESHOT, pitch, sndang >> 4, sndist >> 6, snd->priority,
@@ -938,6 +958,9 @@ error:
         bitmap_clear(&snd->playing, sndSlot);
         goto error;
     }
+
+    if (snd->flags & SF_TALK)
+        g_dukeTalk = true;
 
     snd->voices[sndSlot].handle = voice;
 
@@ -975,15 +998,12 @@ int S_PlaySound(int num)
 
     sndnum = S_GetSlot(num);
 
-    if (sndnum == MAXSOUNDINSTANCES || !FX_VoiceAvailable(snd->priority))
+    if (sndnum == MAXSOUNDINSTANCES)
     {
 error:
         snd->lock--;
         return -1;
     }
-
-    if (snd->flags & SF_TALK)
-        g_dukeTalk = true;
 
     fix16_t const volume = fix16_from_float(((snd->flags & SF_TALK) || ((snd->flags & SF_SPEECH) && ud.config.VoiceVolume > ud.config.FXVolume)) ? fix16_to_float(snd->volume) * ((float)ud.config.VoiceVolume / 255.f) : fix16_to_float(snd->volume) * ((float)ud.config.FXVolume / 255.f));
     int const voice = (snd->flags & SF_LOOP) ? FX_Play(snd->ptr, snd->len, 0, -1, pitch, LOUDESTVOLUME, LOUDESTVOLUME,
@@ -997,6 +1017,9 @@ error:
         bitmap_clear(&snd->playing, sndnum);
         goto error;
     }
+
+    if (snd->flags & SF_TALK)
+        g_dukeTalk = true;
 
     snd->voices[sndnum].handle = voice;
 

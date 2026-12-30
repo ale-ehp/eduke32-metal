@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-06.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 2016 EDuke32 developers and contributors
@@ -21,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 //-------------------------------------------------------------------------
 
 #include "duke3d.h"
+#include "metal_backend.h"
 #include "scriplib.h"
 #include "osdcmds.h"
 #include "renderlayer.h"
@@ -785,6 +788,13 @@ int CONFIG_ReadSetup(void)
     SCRIPT_GetNumber(ud.config.scripthandle, "Screen Setup", "ScreenHeight", &ud.setup.ydim);
     SCRIPT_GetNumber(ud.config.scripthandle, "Screen Setup", "ScreenMode", &ud.setup.fullscreen);
     SCRIPT_GetNumber(ud.config.scripthandle, "Screen Setup", "ScreenWidth", &ud.setup.xdim);
+#ifdef EDUKE32_METAL_BACKEND
+    if (g_metalProfile)
+    {
+        SCRIPT_GetNumber(ud.config.scripthandle, "Screen Setup", "MetalRenderer", &g_metalProfileRenderer);
+        SCRIPT_GetNumber(ud.config.scripthandle, "Screen Setup", "MetalUHD", &g_metalProfileUhd);
+    }
+#endif
     vec2_t windowPos;
     if (!SCRIPT_GetNumber(ud.config.scripthandle, "Screen Setup", "WindowPosX", &windowPos.x)
         && !SCRIPT_GetNumber(ud.config.scripthandle, "Screen Setup", "WindowPosY", &windowPos.y))
@@ -931,6 +941,14 @@ void CONFIG_WriteSetup(uint32_t flags)
     SCRIPT_PutNumber(ud.config.scripthandle, "Screen Setup", "ScreenHeight", ud.setup.ydim, FALSE, FALSE);
     SCRIPT_PutNumber(ud.config.scripthandle, "Screen Setup", "ScreenMode", ud.setup.fullscreen, FALSE, FALSE);
     SCRIPT_PutNumber(ud.config.scripthandle, "Screen Setup", "ScreenWidth", ud.setup.xdim, FALSE, FALSE);
+
+#ifdef EDUKE32_METAL_BACKEND
+    if (g_metalProfile)
+    {
+        SCRIPT_PutNumber(ud.config.scripthandle, "Screen Setup", "MetalRenderer", g_metalProfileRenderer, FALSE, FALSE);
+        SCRIPT_PutNumber(ud.config.scripthandle, "Screen Setup", "MetalUHD", g_metalProfileUhd, FALSE, FALSE);
+    }
+#endif
 
     if (g_grpNamePtr && !g_addonNum)
         SCRIPT_PutString(ud.config.scripthandle, "Setup", "SelectedGRP", g_grpNamePtr);

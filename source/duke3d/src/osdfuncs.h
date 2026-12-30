@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-06.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 2010 EDuke32 developers and contributors
@@ -22,6 +24,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "compat.h"
 
+void G_ProcessRendererCycle();
+#ifdef EDUKE32_METAL_BACKEND
+bool G_ApplyMetalVideo(int renderer, bool direct, bool uhd, bool full, int width, int height);
+#endif
 void dukeConsolePrintChar(int x, int y, char ch, int shade, int pal);
 void dukeConsolePrintString(int x, int y, const char *ch, int len, int shade, int pal);
 void dukeConsolePrintCursor(int x, int y, int type, int32_t lastkeypress);

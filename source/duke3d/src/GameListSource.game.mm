@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-08.
+
 /*
  *  GameListSource.game.m
  *  duke3d
@@ -15,14 +17,18 @@
 #import "GameListSource.game.h"
 
 @implementation GameListSource
-- (id)init
+- (id)initForGroup:(grpfile_t const *)group
 {
     self = [super init];
     if (self) {
         list = [[NSMutableArray alloc] init];
 
         for (grpfile_t const *p = foundgrps; p; p=p->next) {
-            [list addObject:[[GrpFile alloc] initWithGrpfile:p]];
+            if (group && p != group)
+                continue;
+            GrpFile *entry = [[GrpFile alloc] initWithGrpfile:p];
+            [list addObject:entry];
+            [entry release];
         }
     }
 
@@ -65,7 +71,7 @@
     }
 }
 
-- (int)numberOfRowsInTableView:(NSTableView *)aTableView
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)aTableView
 {
     UNREFERENCED_PARAMETER(aTableView);
 

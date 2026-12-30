@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-08.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 2010 EDuke32 developers and contributors
@@ -521,6 +523,8 @@ RECHECK:
         G_DrawBackground();
         M_DisplayMenus();
         videoNextPage();
+        if (M_CompletePendingSaveLoad())
+            return 0;
         fadepal(0,0,0, 252,0,-28);
         ud.reccnt = 0;
     }
@@ -948,6 +952,7 @@ nextdemo_nomenu:
             }
 
             videoNextPage();
+            M_CompletePendingSaveLoad();
         }
 
         // NOTE: We must prevent handleevents() and Net_GetPackets() from

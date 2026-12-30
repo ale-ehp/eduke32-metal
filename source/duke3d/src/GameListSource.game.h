@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-08.
+
 /*
  *  GameListSource.game.h
  *  duke3d
@@ -10,16 +12,16 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 
-@interface GameListSource : NSObject <NSComboBoxDataSource>
+@interface GameListSource : NSObject <NSTableViewDataSource>
 {
     NSMutableArray *list;
 }
-- (id)init;
+- (id)initForGroup:(grpfile_t const *)group;
 - (void)dealloc;
 - (GrpFile*)grpAtIndex:(int)index;
 - (int)findIndexForGrpname:(NSString*)grpname;
 - (id)tableView:(NSTableView *)aTableView
 objectValueForTableColumn:(NSTableColumn *)aTableColumn
 	    row:(NSInteger)rowIndex;
-- (int)numberOfRowsInTableView:(NSTableView *)aTableView;
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)aTableView;
 @end

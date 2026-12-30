@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-06.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 2016 EDuke32 developers and contributors
@@ -21,6 +23,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 //-------------------------------------------------------------------------
 
 #include "duke3d.h"
+#ifdef EDUKE32_METAL_BACKEND
+#include "metal_backend.h"
+#endif
+
 #include "demo.h"
 #include "screens.h"
 #include "renderlayer.h"
@@ -38,10 +44,18 @@ int32_t g_fakeMultiMode = 0;
 
 void G_ShowParameterHelp(void)
 {
+
+
     static char const s[] = "Usage: " APPBASENAME " [files] [options]\n"
         "Example: " APPBASENAME " -usecwd -cfg myconfig.cfg -map nukeland.map\n\n"
         "Files can be of type [grp|zip|map|con|def]\n"
         "\n"
+#ifdef EDUKE32_METAL_BACKEND
+        "-metal               Select the ANGLE Metal renderer.\n"
+        "-metal-profile       Use Metal and restore the Video menu renderer and format.\n"
+        "-metal-uhd           Select Metal and a fullscreen 3840x2160 16:9 target.\n"
+        "-metal-direct        Select experimental direct MSL rendering for indexed Polymost.\n"
+#endif
         "-cfg [file.cfg]\t\tUse an alternate configuration file\n"
 #ifdef HAVE_CLIPSHAPE_FEATURE
         "-clipmap [file.map]\tLoad an additional clipping map for use with clipshape\n"
@@ -215,6 +229,25 @@ void G_CheckCommandLine(int32_t argc, char const * const * argv)
                     G_ShowParameterHelp();
                     Bexit(EXIT_SUCCESS);
                 }
+#ifdef EDUKE32_METAL_BACKEND
+                if (!Bstrcasecmp(c+1, "metal-profile"))
+                {
+                    g_metalProfile = true;
+                    g_metalBackend = MetalBackendMode::Direct;
+                    ++i;
+                    continue;
+                }
+                if (!Bstrcasecmp(c+1, "metal") || !Bstrcasecmp(c+1, "metal-direct") || !Bstrcasecmp(c+1, "metal-uhd"))
+                {
+                    if (!Bstrcasecmp(c+1, "metal-direct"))
+                        g_metalBackend = MetalBackendMode::Direct;
+                    else if (g_metalBackend == MetalBackendMode::Off)
+                        g_metalBackend = MetalBackendMode::Full;
+                    g_metalUhd |= !Bstrcasecmp(c+1, "metal-uhd");
+                    ++i;
+                    continue;
+                }
+#endif
                 if (!Bstrcasecmp(c+1, "addon"))
                 {
                     if (argc > i+1)

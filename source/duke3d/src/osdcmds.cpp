@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-06.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 2010 EDuke32 developers and contributors
@@ -26,6 +28,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "cmdline.h"
 #include "demo.h"  // g_firstDemoFile[]
 #include "duke3d.h"
+#ifdef EDUKE32_METAL_BACKEND
+#include "metal_backend.h"
+#endif
 #include "menus.h"
 //#include "minicoro.h"
 #include "osdfuncs.h"
@@ -446,6 +451,137 @@ static int osdcmd_music(osdcmdptr_t parm)
     }
 
     return OSDCMD_SHOWHELP;
+}
+
+static bool rendererCyclePending;
+
+static int osdcmd_renderer_cycle(osdcmdptr_t parm)
+{
+    if (parm->numparms)
+        return OSDCMD_SHOWHELP;
+    rendererCyclePending = true;
+    return OSDCMD_OK;
+}
+
+#ifdef USE_OPENGL
+static void G_ShowRenderer()
+{
+    const char *description = "Classic 8-bit software";
+    if (videoGetRenderMode() == REND_POLYMOST)
+    {
+        description = "Polymost";
+#ifdef EDUKE32_METAL_BACKEND
+        if (metalBackendActive())
+            description = g_metalBackend == MetalBackendMode::Direct ? "Polymost MSL Metal" : "Polymost ANGLE Metal";
+#endif
+    }
+    else if (videoGetRenderMode() == REND_POLYMER)
+    {
+        description = "Polymer";
+#ifdef EDUKE32_METAL_BACKEND
+        if (metalBackendActive())
+            description = "Polymer ANGLE Metal";
+#endif
+    }
+    char message[128];
+    Bsnprintf(message, sizeof(message), "Renderer: %s", description);
+    G_AddUserQuote(message);
+    LOG_F(INFO, "%s (%d bpp, render=%dx%d, window=%dx%d, fullscreen=%d).",
+          message, bpp, xdim, ydim, xres, yres, bool(fullscreen));
+}
+
+#ifdef EDUKE32_METAL_BACKEND
+bool G_ApplyMetalVideo(int next, bool direct, bool uhd, bool full, int width, int height)
+{
+    const int current = videoGetRenderMode(), oldBpp = bpp, oldGlMode = glrendmode;
+    const int oldWidth = xres, oldHeight = yres;
+    const bool oldFull = fullscreen != 0, oldUhd = g_metalUhd;
+    const bool oldDirect = g_metalBackend == MetalBackendMode::Direct;
+
+    if (!metalSelectRendererSurface(next == REND_POLYMOST && direct))
+        return false;
+#ifdef POLYMER
+    if (current == REND_POLYMER)
+        videoSetRenderMode(REND_POLYMOST);
+#endif
+    g_metalUhd = uhd;
+    glrendmode = next == REND_POLYMER ? REND_POLYMER : REND_POLYMOST;
+    videoResetMode();
+    const bool ok = videoSetGameMode(full, width, height, next == REND_CLASSIC ? 8 : 32, ud.detail) == 0
+                    && videoGetRenderMode() == next;
+    if (!ok)
+    {
+        LOG_F(WARNING, "Renderer change failed to select renderer %d, restoring %d.", next, current);
+        glrendmode = oldGlMode;
+        g_metalUhd = oldUhd;
+        if (!metalSelectRendererSurface(oldDirect))
+            G_GameExit("Unable to restore the previous Metal surface.");
+        videoResetMode();
+        if (videoSetGameMode(oldFull, oldWidth, oldHeight, oldBpp, ud.detail) < 0 || videoGetRenderMode() != current)
+            G_GameExit("Unable to restore the previous renderer.");
+    }
+    else if (g_metalProfile)
+    {
+        g_metalProfileRenderer = next == REND_POLYMOST && !direct ? MetalProfilePolymostAngle : next;
+        g_metalProfileUhd = uhd;
+        ud.setup.fullscreen = fullscreen;
+        ud.setup.xdim = xres;
+        ud.setup.ydim = yres;
+        ud.setup.bpp = bpp;
+    }
+    onvideomodechange(bpp > 8);
+    g_restorePalette = -1;
+    G_UpdateScreenArea();
+    G_ShowRenderer();
+    return ok;
+}
+#endif
+#endif
+
+void G_ProcessRendererCycle()
+{
+    if (!rendererCyclePending)
+        return;
+    rendererCyclePending = false;
+    if (!(g_player[myconnectindex].ps->gm & MODE_GAME) || (g_player[myconnectindex].ps->gm & MODE_MENU))
+        return;
+
+#ifdef USE_OPENGL
+    const auto current = videoGetRenderMode();
+    int next = current == REND_CLASSIC ? REND_POLYMOST : REND_CLASSIC;
+#ifdef POLYMER
+    if (current == REND_POLYMOST)
+        next = REND_POLYMER;
+#endif
+#ifdef EDUKE32_METAL_BACKEND
+    if (metalBackendActive())
+    {
+        static const bool restoreDirect = g_metalBackend == MetalBackendMode::Direct;
+        if (!G_ApplyMetalVideo(next, g_metalProfile || restoreDirect, g_metalUhd, fullscreen, xres, yres))
+            G_AddUserQuote("Renderer change failed");
+        return;
+    }
+#endif
+#ifdef POLYMER
+    if (current == REND_POLYMER)
+        videoSetRenderMode(REND_POLYMOST);
+#endif
+    const int oldBpp = bpp, oldGlMode = glrendmode;
+    if (next != REND_CLASSIC)
+        glrendmode = next;
+    videoResetMode();
+    if (videoSetGameMode(fullscreen, xres, yres, next == REND_CLASSIC ? 8 : 32, ud.detail) < 0 ||
+        videoGetRenderMode() != next)
+    {
+        glrendmode = oldGlMode;
+        videoResetMode();
+        if (videoSetGameMode(fullscreen, xres, yres, oldBpp, ud.detail) < 0)
+            G_GameExit("Unable to restore the previous renderer.");
+    }
+    onvideomodechange(bpp > 8);
+    G_UpdateScreenArea();
+    G_ShowRenderer();
+#endif
 }
 
 int osdcmd_restartvid(osdcmdptr_t UNUSED(parm))
@@ -1841,6 +1977,8 @@ int32_t registerosdcommands(void)
         OSD_RegisterFunction("restartmap", "restartmap: restarts the current map", osdcmd_restartmap);
 
     OSD_RegisterFunction("restartsound","restartsound: reinitializes the sound system",osdcmd_restartsound);
+    OSD_RegisterFunction("renderer_cycle", "renderer_cycle: Cycle Classic, Polymost, and Polymer during play.",
+                         osdcmd_renderer_cycle);
     OSD_RegisterFunction("restartvid","restartvid: reinitializes the video mode",osdcmd_restartvid);
     OSD_RegisterFunction("addlogvar","addlogvar <gamevar>: prints the value of a gamevar", osdcmd_addlogvar);
     OSD_RegisterFunction("setvar","setvar <gamevar> <value>: sets the value of a gamevar", osdcmd_setvar);

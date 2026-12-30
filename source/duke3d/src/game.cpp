@@ -31,8 +31,14 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "communityapi.h"
 #include "compat.h"
 #include "crc32.h"
+
 #include "demo.h"
 #include "duke3d.h"
+#ifdef EDUKE32_METAL_BACKEND
+#include "metal_backend.h"
+#include "polymost_metal.h"
+#endif
+
 #include "input.h"
 #include "menus.h"
 #include "microprofile.h"
@@ -825,6 +831,11 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
     G_DoConveyorInterp(smoothRatio);
     G_InterpolateLights(smoothRatio);
 
+#ifdef EDUKE32_METAL_BACKEND
+    const auto metalSaveStart = g_screenCapture && polymostMetalEnabled() ? polymostMetalSaveStart()
+                                                                         : PolymostMetalSaveCheckpoint{};
+#endif
+
     if (g_screenCapture)
     {
         walock[TILE_SAVESHOT] = CACHE1D_PERMANENT;
@@ -1126,6 +1137,11 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 #endif
 
             G_HandleMirror(CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z), CAMERA(q16ang), CAMERA(q16horiz), smoothRatio);
+#ifdef POLYMER
+            // Polymer draws mirrors internally, so the script reset cannot be done by G_HandleMirror.
+            if (videoGetRenderMode() == REND_POLYMER)
+                VM_OnEvent(EVENT_RESETGOTPICS, -1, -1);
+#endif
             G_ClearGotMirror();
 #ifdef LEGACY_ROR
             G_SE40(smoothRatio);
@@ -1167,7 +1183,26 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 #ifdef USE_OPENGL
             else
             {
-                G_ReadGLFrame();
+#ifdef EDUKE32_METAL_BACKEND
+                if (polymostMetalEnabled())
+                {
+                    constexpr int width = 320, height = 200;
+                    auto *indices = reinterpret_cast<unsigned char *>(waloff[TILE_SAVESHOT]);
+                    std::vector<unsigned char> bgra(width * height * 4);
+                    if (polymostMetalReadSaveThumbnail(metalSaveStart, bgra.data()))
+                    {
+                        for (int i = 0; i < width * height; ++i)
+                            indices[i] = paletteGetClosestColor(bgra[4*i+2], bgra[4*i+1], bgra[4*i]);
+                    }
+                    else
+                    {
+                        Bmemset(indices, 0, width * height);
+                        LOG_F(WARNING, "Unable to capture the Metal save thumbnail.");
+                    }
+                }
+                else
+#endif
+                    G_ReadGLFrame();
                 tileInvalidate(TILE_SAVESHOT, 0, 255);
             }
 #endif
@@ -6271,9 +6306,6 @@ static void G_Startup(void)
     G_PostCreateGameState();
     if (g_netServer || ud.multimode > 1) G_CheckGametype();
 
-    if (g_noSound) ud.config.SoundToggle = 0;
-    if (g_noMusic) ud.config.MusicToggle = 0;
-
     if (CommandName)
     {
         //        Bstrncpy(szPlayerName, CommandName, 9);
@@ -6541,6 +6573,7 @@ void drawframe_do(void)
 
     G_DrawRooms(screenpeek, smoothratio);
 
+
     if (videoGetRenderMode() >= REND_POLYMOST)
         G_DrawBackground();
 
@@ -6552,9 +6585,11 @@ void drawframe_do(void)
     g_frameCounter++;
 
     videoNextPage();
+    M_CompletePendingSaveLoad();
     S_Update();
     g_lastFrameEndTime2 = timerGetNanoTicks();
     g_lastFrameDuration2 = g_lastFrameEndTime2 - g_lastFrameStartTime;
+
 }
 
 //static void drawframe_entry(mco_coro *co)
@@ -6775,7 +6810,7 @@ int app_main(int argc, char const* const* argv)
     G_ScanGroups();
 
 #ifdef STARTUP_SETUP_WINDOW
-    if (g_commandSetup || (!Bgetenv("SteamTenfoot") && (readSetup < 0 || (!g_noSetup && (ud.configversion != BYTEVERSION_EDUKE32 || ud.setup.forcesetup)))))
+    if (g_commandSetup || (!Bgetenv("SteamTenfoot") && !g_noSetup && (readSetup < 0 || ud.configversion != BYTEVERSION_EDUKE32 || ud.setup.forcesetup)))
     {
         if (quitevent || !startwin_run())
         {
@@ -6958,6 +6993,19 @@ int app_main(int argc, char const* const* argv)
 
     OSD_Exec("autoexec.cfg");
 
+    // The second CONFIG_ReadSetup restores defaults, and the settings
+    // scripts can enable audio again. Apply -ns and -nm after both.
+    if (g_noSound) ud.config.SoundToggle = 0;
+    if (g_noMusic) ud.config.MusicToggle = 0;
+
+#ifdef EDUKE32_METAL_BACKEND
+    if (metalBackendActive() &&
+        (!CONTROL_KeyIsBound(sc_U) || !Bstrcasecmp(CONTROL_KeyBinds[sc_U].cmdstr, "ion_renderer_classic") ||
+         !Bstrcasecmp(CONTROL_KeyBinds[sc_U].cmdstr, "ion_renderer_polymost")))
+        CONTROL_BindKey(sc_U, "renderer_cycle", 0, "U");
+#endif
+
+
     CONFIG_SetDefaultKeys(keydefaults, true);
 
     system_getcvars();
@@ -6966,6 +7014,38 @@ int app_main(int argc, char const* const* argv)
 
     if (g_networkMode != NET_DEDICATED_SERVER && validmodecnt > 0)
     {
+#ifdef EDUKE32_METAL_BACKEND
+        if (metalBackendActive())
+        {
+            if (g_metalProfile)
+            {
+                if (g_metalProfileRenderer != REND_CLASSIC && g_metalProfileRenderer != REND_POLYMER &&
+                    g_metalProfileRenderer != MetalProfilePolymostAngle)
+                    g_metalProfileRenderer = REND_POLYMOST;
+                g_metalBackend = g_metalProfileRenderer == REND_POLYMOST ? MetalBackendMode::Direct : MetalBackendMode::Full;
+                g_metalUhd = g_metalProfileUhd != 0;
+                LOG_F(INFO, "Restored Metal video profile: renderer=%d, format=%s.", g_metalProfileRenderer,
+                      g_metalUhd ? "16:9 4K UHD" : "21:9 Native");
+                ud.setup.bpp = g_metalProfileRenderer == REND_CLASSIC ? 8 : 32;
+                glrendmode = g_metalProfileRenderer == REND_POLYMER ? REND_POLYMER : REND_POLYMOST;
+                if (ud.setup.fullscreen)
+                {
+                    SDL_DisplayMode desktop;
+                    if (SDL_GetDesktopDisplayMode(r_displayindex, &desktop) == 0)
+                    {
+                        ud.setup.xdim = desktop.w;
+                        ud.setup.ydim = desktop.h;
+                    }
+                }
+            }
+            else
+            {
+                ud.setup.bpp = 32;
+                if (g_metalBackend == MetalBackendMode::Direct || glrendmode < REND_POLYMOST)
+                    glrendmode = REND_POLYMOST;
+            }
+        }
+#endif
         if (videoSetGameMode(ud.setup.fullscreen, ud.setup.xdim, ud.setup.ydim, ud.setup.bpp, ud.detail) < 0)
         {
             LOG_F(ERROR, "Failure setting video mode %dx%dx%d %s! Trying next mode...", ud.setup.xdim, ud.setup.ydim,
@@ -7144,11 +7224,15 @@ MAIN_LOOP_RESTART:
             quitevent = 0;
         }
 
+
+        G_ProcessRendererCycle();
+
         //if (g_restartFrameRoutine)
         //{
         //    dukeCreateFrameRoutine();
         //    g_restartFrameRoutine = 0;
         //}
+
 
         double gameUpdateStartTime = timerGetFractionalTicks();
         auto framecnt = g_frameCounter;

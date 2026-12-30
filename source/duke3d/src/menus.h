@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-08.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 2016 EDuke32 developers and contributors
@@ -491,6 +493,7 @@ void Menu_Init(void);
 void Menu_Open(uint8_t playerID);
 void Menu_Close(uint8_t playerID);
 void M_DisplayMenus(void);
+bool M_CompletePendingSaveLoad();
 
 extern MenuFont_t MF_Redfont, MF_Bluefont, MF_Minifont;
 

@@ -68,46 +68,46 @@ Start directly in **Polymer (ANGLE Metal)**. In *The Washington Institute*, walk
 
 #### Voxel and sprite comparison
 
-Each view alternates between **voxels** and **sprites** every four seconds. Hover over an image for both frame rates.
+Each view alternates between **voxels** and **sprites** every four seconds.
 
 <p align="center">
   <picture>
     <source media="(max-width: 395px)" srcset="docs/images/ion-fury/medkit-159.webp">
     <source media="(max-width: 500px)" srcset="docs/images/ion-fury/medkit-208.webp">
     <source media="(max-width: 1100px)" srcset="docs/images/ion-fury/medkit-320.webp">
-    <img width="49%" src="docs/images/ion-fury/medkit-411.webp" alt="A white medical case and two upright magazines in a pink-lit room, alternating between voxels and sprites." title="Cultural Divide · Voxels 1,520 FPS · Sprites 1,554 FPS · 4K offscreen">
+    <img width="49%" src="docs/images/ion-fury/medkit-411.webp" alt="A white medical case and two upright magazines in a pink-lit room, alternating between voxels and sprites.">
   </picture>
   <picture>
     <source media="(max-width: 395px)" srcset="docs/images/ion-fury/hydrant-159.webp">
     <source media="(max-width: 500px)" srcset="docs/images/ion-fury/hydrant-208.webp">
     <source media="(max-width: 1100px)" srcset="docs/images/ion-fury/hydrant-320.webp">
-    <img width="49%" src="docs/images/ion-fury/hydrant-411.webp" alt="A green fire hydrant on a city street between two parked cars, alternating between voxels and sprites." title="The Washington Institute · Voxels 125 FPS · Sprites 127 FPS · 4K offscreen">
+    <img width="49%" src="docs/images/ion-fury/hydrant-411.webp" alt="A green fire hydrant on a city street between two parked cars, alternating between voxels and sprites.">
   </picture>
   <br>
   <picture>
     <source media="(max-width: 395px)" srcset="docs/images/ion-fury/arcade-159.webp">
     <source media="(max-width: 500px)" srcset="docs/images/ion-fury/arcade-208.webp">
     <source media="(max-width: 1100px)" srcset="docs/images/ion-fury/arcade-320.webp">
-    <img width="49%" src="docs/images/ion-fury/arcade-411.webp" alt="A red can in front of the neon sign at Flynn’s Arcade, alternating between voxels and sprites." title="The All-Seeing Eye · Voxels 573 FPS · Sprites 595 FPS · 4K offscreen">
+    <img width="49%" src="docs/images/ion-fury/arcade-411.webp" alt="A red can in front of the neon sign at Flynn’s Arcade, alternating between voxels and sprites.">
   </picture>
   <picture>
     <source media="(max-width: 395px)" srcset="docs/images/ion-fury/diner-159.webp">
     <source media="(max-width: 500px)" srcset="docs/images/ion-fury/diner-208.webp">
     <source media="(max-width: 1100px)" srcset="docs/images/ion-fury/diner-320.webp">
-    <img width="49%" src="docs/images/ion-fury/diner-411.webp" alt="A hamburger and an open carton of noodles on a diner counter, alternating between voxels and sprites." title="D.C. Meltdown · Voxels 366 FPS · Sprites 374 FPS · 4K offscreen">
+    <img width="49%" src="docs/images/ion-fury/diner-411.webp" alt="A hamburger and an open carton of noodles on a diner counter, alternating between voxels and sprites.">
   </picture>
   <br>
   <picture>
     <source media="(max-width: 395px)" srcset="docs/images/ion-fury/first-aid-159.webp">
     <source media="(max-width: 500px)" srcset="docs/images/ion-fury/first-aid-208.webp">
     <source media="(max-width: 1100px)" srcset="docs/images/ion-fury/first-aid-320.webp">
-    <img width="49%" src="docs/images/ion-fury/first-aid-411.webp" alt="Two olive green first aid bags against a concrete wall, alternating between voxels and sprites." title="The Washington Institute · Voxels 1,564 FPS · Sprites 1,601 FPS · 4K offscreen">
+    <img width="49%" src="docs/images/ion-fury/first-aid-411.webp" alt="Two olive green first aid bags against a concrete wall, alternating between voxels and sprites.">
   </picture>
   <picture>
     <source media="(max-width: 395px)" srcset="docs/images/ion-fury/armor-shard-159.webp">
     <source media="(max-width: 500px)" srcset="docs/images/ion-fury/armor-shard-208.webp">
     <source media="(max-width: 1100px)" srcset="docs/images/ion-fury/armor-shard-320.webp">
-    <img width="49%" src="docs/images/ion-fury/armor-shard-411.webp" alt="A blue-edged armor shard beside a large pink drink cup, alternating between voxels and sprites." title="The All-Seeing Eye · Voxels 1,503 FPS · Sprites 1,540 FPS · 4K offscreen">
+    <img width="49%" src="docs/images/ion-fury/armor-shard-411.webp" alt="A blue-edged armor shard beside a large pink drink cup, alternating between voxels and sprites.">
   </picture>
 </p>
 

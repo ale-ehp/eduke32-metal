@@ -30,7 +30,7 @@ jobs:
   apple-silicon:
     name: Build, test and verify the app
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       JOBS: '3'
       PYTHONDONTWRITEBYTECODE: '1'
@@ -48,6 +48,14 @@ jobs:
         run: ./build-metal.sh
       - name: Test audio failure and recovery without a device
         run: python3 scripts/test-metal-audio.py
+      - name: Test rotating bridge controllers without game data
+        run: python3 scripts/test-rotating-bridge.py
+      - name: Check that the QA build leaves both app engines unchanged
+        run: |
+          shasum -a 256 eduke32 voidsw > "$RUNNER_TEMP/engines.sha256"
+          ./build-metal.sh --qa
+          shasum -c "$RUNNER_TEMP/engines.sha256"
+          python3 scripts/engine_profiles.py --qa
       - name: Package and verify a fresh extraction
         run: |
           ./package-metal-beta.sh

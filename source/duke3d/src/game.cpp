@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-18, 2026-12-24, 2026-12-30.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 2016 EDuke32 developers and contributors
@@ -3265,13 +3267,6 @@ int A_Spawn(int spriteNum, int tileNum)
             case SE_30_TWO_WAY_TRAIN:  // No rotational subways
                 if (pSprite->lotag == SE_0_ROTATING_SECTOR)
                 {
-                    if (sector[sectNum].lotag == ST_30_ROTATE_RISE_BRIDGE)
-                    {
-                        sprite[newSprite].clipdist = (pSprite->pal) ? 1 : 0;
-                        T4(newSprite) = sector[sectNum].floorz;
-                        sector[sectNum].hitag = newSprite;
-                    }
-
                     for (spriteNum = MAXSPRITES-1; spriteNum>=0; spriteNum--)
                     {
                         if (sprite[spriteNum].statnum < MAXSTATUS)
@@ -3295,6 +3290,14 @@ int A_Spawn(int spriteNum, int tileNum)
                         goto SPAWN_END;
                     }
                     pSprite->owner = spriteNum;
+
+                    // Only register a bridge once its pivot has been found.
+                    if (sector[sectNum].lotag == ST_30_ROTATE_RISE_BRIDGE)
+                    {
+                        pSprite->clipdist = (pSprite->pal) ? 1 : 0;
+                        T4(newSprite) = sector[sectNum].floorz;
+                        sector[sectNum].hitag = newSprite;
+                    }
                 }
 
                 {

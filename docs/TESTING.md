@@ -9,6 +9,39 @@ To try the published app, start with the [Mac checks](UPSTREAM-PROPOSAL.md#try-i
 | Do the voxels receive light? | Camera and voxel geometry | [One light’s contribution](#controlled-light-on-voxel-models), separately from [sprite replacement](#polymer-voxel-check) |
 | How fast are the two Polymost paths? | Executable, route, target size and frame settings | [Completed offscreen frames](#native-polymost-and-angle) over six pairs of runs on 0.1.21 |
 
+## Checks on main
+
+### Sprite draw order
+
+I froze *Ion Fury: Aftershock* on `10_town_1.map` and changed only the camera angle between views. View A is the [frame on the project page](../README.md). I used 0.1.22 QA objects on an M4 Pro, native Polymost, `r_texfilter 0` and a 3840 × 2160 offscreen target.
+
+I compared each BGRA8 readback with individual draws in EDuke32’s order. Batching changes the draw count. The sorting runs keep individual draws and change the order. The images test these three views only.
+
+| View | Original draws | Ordered batches | Pixels changed by batching | Records moved by tile sort | Pixels changed by sorting |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A | 2,301 | 510 | 0 | 945 | 7,664 |
+| B | 2,135 | 395 | 0 | 1,053 | 60,177 |
+| C | 1,822 | 420 | 0 | 617 | 0 |
+
+C alone would have passed despite 617 records changing position. In A, the two runs with 2,301 draws differ. The run with only 510 draws matches the reference exactly.
+
+The [probe](../scripts/qa-sprite-order.py) visits [A → B → C → A](#native-metal-draw-counts) in four fresh processes with the simulation frozen. It checks camera position, draw inputs and exact return to A in each run.
+
+1. Draw each record in its original position.
+2. Batch adjacent records in the same order. Check that the draw count drops and compare complete BGRA8 buffers, including alpha.
+3. Issue individual draws again. Within each contiguous run of textured, color-writing sprites with blending enabled, use a stable sort by tile number. Blend factors, depth state, culling and viewport must match. Keep the vertex range and material together. Exclude mirrors, HUD and text.
+4. Repeat the sort with one more condition, material alpha below one. This moved only three records in B and none in A or C. All three images matched. The test isolates an ordering error in the broader set of draws with blending enabled.
+
+A record has moved if the starting vertex at its position in the list changes. A pixel counts once if any of its four bytes differs. The probe compares every pixel. It reports a failed control if the broader sort leaves all three views unchanged.
+
+Use a checkout of `main` with the [QA engines](BUILD.md#build-the-qa-engines), `fury/fury.grp` and `fury/fury.grpinfo` with Aftershock. The 0.1.22 source archive predates this probe. It builds temporary executables and leaves the app untouched.
+
+```sh
+python3 -B scripts/qa-sprite-order.py /path/to/data
+```
+
+The original frame hashes match the [0.1.21 data](measurements/polymost-0.1.21.csv). On another machine the probe compares local frames.
+
 ## 0.1.22 Beta
 
 I ran these checks on 30 December 2026 on an Apple M4 Pro with 12 CPU cores, 16 GPU cores and 24 GiB of unified memory, running macOS 27.2.1. I used Xcode 27.2 and a macOS 14 deployment target. [A second Mac](https://github.com/ale-ehp/eduke32-metal/issues/7) would provide an independent hardware check.

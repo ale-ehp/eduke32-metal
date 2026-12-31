@@ -44,7 +44,11 @@ The original frame hashes match the [0.1.21 data](measurements/polymost-0.1.21.c
 
 ## 0.1.22 Beta
 
-I ran these checks on 30 December 2026 on an Apple M4 Pro with 12 CPU cores, 16 GPU cores and 24 GiB of unified memory, running macOS 27.2.1. I used Xcode 27.2 and a macOS 14 deployment target. [A second Mac](https://github.com/ale-ehp/eduke32-metal/issues/7) would provide an independent hardware check.
+I ran the build and rendering checks on a [Mac mini (M4 Pro)](#mac-mini-m4-pro). On a [MacBook Air (M3)](#macbook-air-m3) I tested the published app in two Ion Fury scenes.
+
+### Mac mini M4 Pro
+
+The Mac mini has 12 CPU cores, 16 GPU cores and 24 GiB of unified memory. I ran these checks on 30 December 2026 on macOS 27.2.1 with Xcode 27.2 and a macOS 14 deployment target.
 
 | Check | Result |
 | --- | --- |
@@ -58,6 +62,18 @@ I ran these checks on 30 December 2026 on an Apple M4 Pro with 12 CPU cores, 16 
 | Build without Metal | EDuke32 and VoidSW linked with `METAL_BACKEND=0`. I also compiled both engines at each step of the [review series](UPSTREAM-PROPOSAL.md#review-series). |
 
 The camera tests and accelerated tours use the [separate QA engines](BUILD.md#build-the-qa-engines). These checks cover selected views and state transitions. My [full playthroughs](#manual-playthroughs) took place during development.
+
+### MacBook Air M3
+
+On 31 December 2026 I verified the [published ZIP](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.22-beta) against its SHA-256 checksum and ran build 23 on a MacBook Air with 16 GiB of memory and macOS 15.6.1. The Air ran on battery power with Screen Sharing active. I loaded a temporary CON script to control the camera in Ion Fury (`fury.grp` CRC32 `e175fb41`).
+
+**Window size.** In a regular window the engine reported 1920 × 1080, but Metal reported a 1920 × 832 drawable. I discarded that run. With `r_borderless 1` and UHD off, native Polymost reported a 1920 × 1080 drawable and viewport. In Polymer (ANGLE Metal) I checked the engine dimensions and the 1920 × 1080 screenshots. I did not measure the ANGLE drawable directly.
+
+**The All-Seeing Eye.** After five seconds of warmup, I rotated the camera through 360° in 20 seconds with VSync on and a 60 FPS cap. I sampled the [engine counter](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.22-beta/source/duke3d/src/screens.cpp#L881-L887) once per second. Native Polymost returned 60 FPS in 19 samples and 59 in one. Polymer returned 60 in all 20. One turn per renderer cannot establish frame pacing or sustained performance.
+
+**The Washington Institute.** I started directly in Polymer and kept the camera fixed on two medkits. Switching to sprites changed 129,608 of 432,000 pixels in an 800 × 540 region starting at (300, 360) from the top left. After I restored voxels, every RGB value in that region matched the first capture. The same region matched again after switching from Polymer to Classic, native Polymost and back to Polymer.
+
+**Capture issue.** The game was visible in native Polymost, but the in-game `screenshot` command saved black or nearly black PNGs in both scenes. The Polymer captures showed the scene.
 
 ### Rotating bridge controllers
 
@@ -499,7 +515,7 @@ The prototype stayed below the 240-frame/s target in this workload and remains e
 
 - Native Polymost uses original ART and voxel data. Use Polymost ANGLE for replacement textures and MD2/MD3 models. Indexed ART on the compatibility path still needs additional palette and transparency checks.
 - Fullscreen uses the desktop’s logical resolution. The optional 3840 × 2160 target scales to the drawable. Offscreen throughput cannot establish visible frame pacing.
-- The release checks above used one physical Mac. Independent Finder startup, audio device, controller and save/restore checks on other Macs are welcome. [Report an issue](https://github.com/ale-ehp/eduke32-metal/issues/new?template=bug.yml)
+- The [M3 checks](#macbook-air-m3) cover Ion Fury. [Issue #7](https://github.com/ale-ehp/eduke32-metal/issues/7) tracks the remaining Finder, Duke Nukem 3D, audio and input checks on a second Mac. [Report an issue](https://github.com/ale-ehp/eduke32-metal/issues/new?template=bug.yml)
 - The separate DOSBox results do not establish native support for those titles.
 
 ### Related issues

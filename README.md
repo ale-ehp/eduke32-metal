@@ -25,6 +25,8 @@ Sorting overlapping sprites by texture can change the image. On Apple silicon I 
 
 ## Run the app
 
+I tested the published 0.1.22 Beta on a [Mac mini (M4 Pro)](docs/TESTING.md#mac-mini-m4-pro) and a [MacBook Air (M3)](docs/TESTING.md#macbook-air-m3). On the Air I ran *Ion Fury* at 1920 × 1080 in native Polymost and Polymer.
+
 Unzip the app, open **EDuke32 Metal Beta.app** and select your game folder. Use **Polymost** for native Metal, **Polymer** for dynamic lights or **Polymost ANGLE (Mods)** for replacement textures and models. VoidSW uses ANGLE for both hardware modes.
 
 Supply your own game files. The app is ad hoc signed and has no Apple notarization. [First launch](docs/QUICKSTART.md) · [Changes from r10673](docs/UPSTREAM-PROPOSAL.md)
@@ -142,7 +144,7 @@ Polymost gives me clipped polygons. Polymer generates shaders from each material
 
 In a [direct Metal prototype](docs/TESTING.md#polymer-rendering-on-metal), I cut GPU time and still waited for a drawable. A clear and a composite alone reproduced that wait. I would revisit native Polymer if it matched the image and consistently shortened the longest intervals between presentations.
 
-My hardware tests cover [one M4 Pro](https://github.com/ale-ehp/eduke32-metal/issues/7). Offscreen rates cannot establish [visible frame pacing](https://github.com/ale-ehp/eduke32-metal/issues/13).
+Offscreen rates cannot establish [visible frame pacing](https://github.com/ale-ehp/eduke32-metal/issues/13).
 
 <a name="polymost-throughput-at-4k"></a>
 

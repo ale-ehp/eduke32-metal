@@ -129,6 +129,10 @@ int checkBarrel()
             return 54+enabled;
 
         spriteext[0].flags = 0;
+        JAnalyzeSprites(&item);
+        if (item.picnum != (enabled ? 7 : 765) || !!(item.clipdist & TSPR_FLAGS_SLAB) != !!enabled)
+            return 58+enabled;
+
         JAnalyzeSprites(&barrel);
         if (barrel.picnum != 7 || !(barrel.clipdist & TSPR_FLAGS_SLAB) ||
             (barrel.cstat & CSTAT_SPRITE_ALIGNMENT) != CSTAT_SPRITE_ALIGNMENT_FACING)

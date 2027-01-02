@@ -27,7 +27,55 @@ I applied three upstream commits in order. The [regression test](../scripts/test
 
 I also stop a Vorbis loop if a seek fails or returns no samples. I apply XMP interpolation at the next tracker frame so a setting changed during loading reaches the new voice. The [audio tests](../scripts/test-metal-audio.py) exercise failure, reuse and shutdown with SDL’s dummy device. They do not measure physical output latency.
 
-**Game checks.** I loaded two 0.1.22 QA autosaves from *Ion Fury* (`z3a4.map`, campaign and Arrange) in both Polymost and Polymer. The [map tours](#atomic-map-tour) also entered 41 *Duke Nukem 3D Atomic* maps and [44 *Ion Fury* and *Aftershock* levels](#playable-ion-fury-tour) in each renderer. These are entry and reload checks. I did not replay the campaigns on 0.1.23.
+**Game checks.** With each renderer I entered [41 Atomic maps](#atomic-map-tour) and [28 Ion Fury campaign maps plus 16 Aftershock maps](#playable-ion-fury-tour). The automated tour forces transitions. It checks level entry, wall origins and the selected mode. I tested Arrange separately. I did not replay the campaigns on 0.1.23.
+
+**Earlier saves.** I built the [0.1.22 QA engine](https://github.com/ale-ehp/eduke32-metal/tree/v0.1.22-beta) and made two autosaves on `z3a4.map`. In 0.1.23 QA I required a successful load and a completed five-second offscreen camera run in both native Polymost and Polymer. All four passed. I tested these two files only.
+
+<details>
+<summary>Save identifiers and reload command</summary>
+
+| 0.1.22 QA input | SHA-256 of my local save |
+| --- | --- |
+| `maps/z3a4.map` | `68762ae6db82d05884a2aca05f1391f0e1d8599e716132666e90c31c35ce1414` |
+| `maps/arrange/z3a4.map` | `7bb45cecaa56c135f981ca01866f4e3284d46db0814daec2f08c71cb2d69ff97` |
+
+Use your own save from each map and a fresh output directory for each run. Substitute `polymer` for the second renderer. The saves contain game state and stay local.
+
+```sh
+python3 -B scripts/qa-metal.py ./eduke32-qa /path/to/fury/fury.grp /path/to/results \
+    --save /path/to/save0000.esv --background --offscreen --compare-renderer polymost
+```
+
+</details>
+
+### Four regression tests
+
+I applied each [patch](RELEASES.md#four-fixes-in-0123) to a fresh checkout of [`b48c8fd1e`](https://github.com/ale-ehp/eduke32-metal/tree/b48c8fd1efa56d7afb8c96e72c4928c6a514d41e) on the M4 Pro and built both engines. To check that each test catches its own defect, I also ran just its test changes on that base. All four failed as expected.
+
+| Probe | Before | With the patch |
+| --- | --- | --- |
+| [`allplayers` on load](https://github.com/ale-ehp/eduke32-metal/commit/2b9ccc4bea6eb18cda14bf3d62cfcac7378ff417) | Restoring a single-player save sets `playerquitflag` on all allocated slots. A loop counted 16 players. | Bound the scan by `g_mostConcurrentPlayers`. The loop counts one and still finds a higher active slot after a gap. |
+| [`EVENT_INIT`](https://github.com/ale-ehp/eduke32-metal/commit/37aec72114279c5241371594256f79cc301d87bc) | The compiler dispatches the event before the local flag is set. I counted zero players in single-player and two with `-q3`. | Mark slot zero after allocation and before compilation. The counts are one and three. The second case simulates players locally. |
+| [Vorbis comment length](https://github.com/ale-ehp/eduke32-metal/commit/cb7c83e0ff94d26a3197721166fe4530c974c72d) | A NUL inside a comment hid the bytes after `LOOP_START=0`. A one-shot clip looped. | Check the byte count from libvorbis. A complete zero still starts a loop. The malformed tag is ignored. |
+| [Callbacks during a decoder wait](https://github.com/ale-ehp/eduke32-metal/commit/fc62e047cb9e9bd69e12deba0a191f463d01accd) | A stop released the PCM lock while waiting for a worker. The mixer retired two voices and delivered two unwanted callbacks. | Mark the affected voices before the wait. I get zero callbacks for a silent stop and two when requested. A reserved handle with no task or list entry keeps its callback. |
+
+I forced that mixer interleaving with a paused dummy device. Ordinary map transitions request callbacks. This test proves the stop behavior under that ordering and says nothing about its frequency in a game. The [build instructions](BUILD.md) cover the two tests that need no game data.
+
+**Ion Fury save check.** I added a [temporary CON module](../scripts/qa-allplayers.py) to count visits at startup, level entry, load and the first world update. For each map and renderer both builds read the same autosave. The count after loading fell from 16 to one in all six pairs on the M4 Pro. I found no `allplayers` token in the 96 CON files in my local archive. The module supplies the loop. I used a local installation with Aftershock and separate QA engines at 960 × 540. I did not test network play.
+
+```sh
+./build-metal.sh --qa
+for map in maps/z3a4.map maps/arrange/z3a4.map maps/dlc/10_town_1.map
+do
+    python3 -B scripts/qa-allplayers.py /path/to/fury --map "$map"
+done
+```
+
+Add `--before /path/to/b48c8fd1e/eduke32-qa` to repeat the comparison against the earlier build. This test uses disposable profiles. It never writes to the game directory.
+
+**Audio scope.** In the same local `fury.grp` (SHA-256 `33d8f414d2ca92044c033d0986d107131fcb94810ec201992b4485c804e80eeb`), I inspected the declared comment lengths and the seven loop tag spellings recognized by the mixer. I found no matching loop tags in 1,443 Vorbis headers. I used separate silent clips to exercise the parser. The map tour runs with audio disabled.
+
+**Known limits.** In isolated playback tests I could still lose the next track when a failed Ogg open left a stale handle. Rejected three-channel FLAC inputs could exhaust the voice pool. A malformed FLAC loop tag could be read as zero. My XMP fixture stopped above 49,170 Hz. I also reproduced a stalled XA read at a trailing data sector and a wait on an already retired skill voice in bounded test harnesses. These cases are outside the four patches.
 
 ### Sprite draw order
 
@@ -346,7 +394,7 @@ If you walk back into an earlier sector, you can play there for the rest of the 
 
 Tour jumps clear the previous map's wall origins and sector flags. Ion Fury then initializes the new map or restores its saved state on a return visit. Start a fresh tour to use this fix. Older tour saves can already contain coordinates from another map.
 
-Use `--engine ./eduke32-qa --check` with the same data directory for a hidden, silent test of the menu pause, an accelerated tour and a direct jump. On first entry to each of the 44 maps, the test compares every cached wall origin with the loaded wall coordinates before moving sectors activate. It also simulates the exit from Nukage Nightmare to D.C. Meltdown and checks that you can move there and in The Washington Institute. It verifies voxel mesh generation at startup and the requested renderer on every entry. Include `--renderer polymer` to test Polymer. With `--god` it checks the confirmation on all 44 maps. The test removes its own profiles and leaves the visible session alone.
+Use `--engine ./eduke32-qa --check` with the same data directory for a hidden, silent test of the menu pause, an accelerated tour and a direct jump. On first entry to each of the 44 maps, the test compares every cached wall origin with the loaded wall coordinates before moving sectors activate. It also simulates the exit from Nukage Nightmare to D.C. Meltdown and checks that you can move there and in The Washington Institute. It also checks the renderer reported at every entry. The separate backend check requires a direct Metal frame for native Polymost or Polymer initialization for Polymer. On my M4 Pro, the local data generated 260 voxel meshes at startup. The count covers the session. I use the [medkit test](#polymer-voxel-check) to check visible replacements. Include `--renderer polymer` to test Polymer. With `--god` it checks the confirmation on all 44 maps. The test removes its own profiles and leaves the visible session alone.
 
 ## 0.1.20 Beta
 

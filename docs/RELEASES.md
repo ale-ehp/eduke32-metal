@@ -1,17 +1,16 @@
 # Downloads and source patches
 
-For a Mac test, use **0.1.22 Beta**. To review a change in an existing EDuke32 checkout, start with the [engine patches](#engine-patches). I publish the app and patches separately because they have different build requirements.
+For Apple silicon, download **0.1.23 Beta**. For code review, choose the [four fixes against this port](#four-fixes-in-0123) or the [voxel and bridge patches against EDuke32 r10673](#engine-patches). Each group has a different base.
 
 ## Mac builds
 
-I am testing [0.1.23 with EDuke32 r10676](TESTING.md#eduke32-r10676) in the source tree. The links below point to published builds.
-
 The app ZIP includes the runtime libraries and an offline guide. It requires Apple silicon, macOS 14 or later and your own game files. The matching source archive includes the tools I used to package that version. [First launch](QUICKSTART.md) · [Build from source](BUILD.md)
 
-The published 0.1.22 app reports build **23** and runtime ID `6a950f875e35`. Hold **Option** at launch and open **Dependencies…** to check both. I moved the camera and timing controls to [separate QA executables](BUILD.md#build-the-qa-engines) in this version. The [Polymost timings](TESTING.md#native-polymost-and-angle) use the 0.1.21 executable.
+The [0.1.23 release notes](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.23-beta) identify build **24** and the runtime ID. Hold **Option** at launch and open **Dependencies…** to check both. I run the [camera tests](TESTING.md#eduke32-r10676) in [separate QA executables](BUILD.md#build-the-qa-engines). The [Polymost timings](TESTING.md#native-polymost-and-angle) use 0.1.21.
 
 | Beta and release notes | Mac app | Matching source | Checksums |
 | --- | --- | --- | --- |
+| [0.1.23](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.23-beta) | [ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/EDuke32-Metal-0.1.23-beta-macOS-app.zip) | [tar.gz](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/EDuke32-Metal-0.1.23-beta-source.tar.gz) | [SHA256SUMS](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/SHA256SUMS) |
 | [0.1.22](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.22-beta) | [ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.22-beta/EDuke32-Metal-0.1.22-beta-macOS-app.zip) | [tar.gz](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.22-beta/EDuke32-Metal-0.1.22-beta-source.tar.gz) | [SHA256SUMS](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.22-beta/SHA256SUMS) |
 | [0.1.21](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.21-beta) | [ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.21-beta/EDuke32-Metal-0.1.21-beta-macOS-app.zip) | [tar.gz](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.21-beta/EDuke32-Metal-0.1.21-beta-source.tar.gz) | [SHA256SUMS](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.21-beta/SHA256SUMS) |
 | [0.1.20](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.20-beta) | [ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.20-beta/EDuke32-Metal-0.1.20-beta-macOS-app.zip) | [tar.gz](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.20-beta/EDuke32-Metal-0.1.20-beta-source.tar.gz) | [SHA256SUMS](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.20-beta/SHA256SUMS) |
@@ -21,7 +20,30 @@ The published 0.1.22 app reports build **23** and runtime ID `6a950f875e35`. Hol
 | [0.1.16](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.16-beta) | [ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.16-beta/EDuke32-Metal-0.1.16-beta-macOS-app.zip) | [tar.gz](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.16-beta/EDuke32-Metal-0.1.16-beta-source.tar.gz) | [SHA256SUMS](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.16-beta/SHA256SUMS) |
 | [0.1.15](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.15-beta) | [ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.15-beta/EDuke32-Metal-0.1.15-beta-macOS-app.zip) | [tar.gz](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.15-beta/EDuke32-Metal-0.1.15-beta-source.tar.gz) | [SHA256SUMS](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.15-beta/SHA256SUMS) |
 
-To verify just the current app, download its [ZIP checksum](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.22-beta/EDuke32-Metal-0.1.22-beta-macOS-app.zip.sha256) into the same folder and run `shasum -c EDuke32-Metal-0.1.22-beta-macOS-app.zip.sha256`. For both downloads, save the release’s `SHA256SUMS` with the two archives and run `shasum -c SHA256SUMS`.
+To verify just the current app, download its [ZIP checksum](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/EDuke32-Metal-0.1.23-beta-macOS-app.zip.sha256) into the same folder and run `shasum -c EDuke32-Metal-0.1.23-beta-macOS-app.zip.sha256`. The [0.1.23 checksum list](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/SHA256SUMS) covers the app, source and all four patches. With those six files present, run `shasum -c SHA256SUMS`. For one file, use `shasum -a 256 filename` and compare the matching line.
+
+## Four fixes in 0.1.23
+
+The app and source archive already include all four changes. I exported one commit per patch and tested each on [`b48c8fd1e`](https://github.com/ale-ehp/eduke32-metal/tree/b48c8fd1efa56d7afb8c96e72c4928c6a514d41e), the **Metal port after integrating r10676 and the earlier audio changes**. Applying the four patches in forward and reverse order produced the [same source tree](https://github.com/ale-ehp/eduke32-metal/tree/fc62e047cb9e9bd69e12deba0a191f463d01accd). [Failure cases and controls](TESTING.md#four-regression-tests)
+
+| Change and diff | Download | Test after `./build-metal.sh` |
+| --- | --- | --- |
+| [Bound `allplayers` after a save load](https://github.com/ale-ehp/eduke32-metal/commit/2b9ccc4bea6eb18cda14bf3d62cfcac7378ff417) | [01-allplayers-load.patch](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/01-allplayers-load.patch) | [`test-upstream-10676.py`](../scripts/test-upstream-10676.py) |
+| [Include slot zero in `EVENT_INIT`](https://github.com/ale-ehp/eduke32-metal/commit/37aec72114279c5241371594256f79cc301d87bc) | [02-allplayers-init.patch](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/02-allplayers-init.patch) | [`test-upstream-10676.py`](../scripts/test-upstream-10676.py) |
+| [Check the declared Vorbis comment length](https://github.com/ale-ehp/eduke32-metal/commit/cb7c83e0ff94d26a3197721166fe4530c974c72d) | [03-vorbis-tag-length.patch](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/03-vorbis-tag-length.patch) | [`test-metal-audio.py`](../scripts/test-metal-audio.py) |
+| [Preserve callback suppression across decoder waits](https://github.com/ale-ehp/eduke32-metal/commit/fc62e047cb9e9bd69e12deba0a191f463d01accd) | [04-mixer-callbacks.patch](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/04-mixer-callbacks.patch) | [`test-metal-audio.py`](../scripts/test-metal-audio.py) |
+
+To review just the reload fix in a clone of this repository, put the patch in `Downloads` and create a separate working tree.
+
+```sh
+git worktree add --detach ../eduke32-reload b48c8fd1efa56d7afb8c96e72c4928c6a514d41e
+cd ../eduke32-reload
+git am "$HOME/Downloads/01-allplayers-load.patch"
+./build-metal.sh
+python3 -B scripts/test-upstream-10676.py
+```
+
+Use the same starting commit for any other patch. The [r10673 series](#engine-patches) below has its own instructions and checksum file.
 
 ## Engine patches
 
@@ -37,4 +59,4 @@ The [r10673 review guide](UPSTREAM-PROPOSAL.md) covers the two standalone patche
 
 Apply the mailbox once to a clean r10673 checkout for the full series. It includes the voxel patch as commit 1. Commit 6 contains the bridge fix and [one port-specific change to map diagnostics](UPSTREAM-PROPOSAL.md#why-the-bridge-patch-differs-from-commit-6).
 
-The Mac release and the patch release each have their own `SHA256SUMS`. Keep the patches and their checksum list in a separate directory from the Mac archives.
+Keep the `metal-review-1` downloads separate from the Mac release. Both use the filename `SHA256SUMS` for different sets of files.

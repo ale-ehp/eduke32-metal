@@ -26,7 +26,10 @@ jobs:
       - run: |
           for script in ./*.sh scripts/*.sh package/*.sh; do sh -n "$script"; done
           python3 -B scripts/check-project.py
+          python3 -B scripts/test-project.py
           python3 -B scripts/test-metal-qa.py
+          python3 -B scripts/test-metal-runpaths.py
+          python3 -B scripts/test-metal-package.py
   apple-silicon:
     name: Build, test and verify the app
     runs-on: macos-latest
@@ -42,10 +45,10 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           shasum -c vendor/source-sha256.txt
-      - name: Test launcher archive selection without game data
-        run: python3 scripts/test-launcher-archives.py
       - name: Build EDuke32 and VoidSW
         run: ./build-metal.sh
+      - name: Test launcher selection and engine group lookup without game data
+        run: python3 scripts/test-launcher-archives.py --engine-checks
       - name: Test audio failure and recovery without a device
         run: python3 scripts/test-metal-audio.py
       - name: Check r10676 texture lookup, decoder waits and CON iteration
@@ -58,14 +61,17 @@ jobs:
         run: python3 scripts/test-polymer-walls.py
       - name: Test rotating bridge controllers without game data
         run: python3 scripts/test-rotating-bridge.py
-      - name: Check that the QA build leaves both app engines unchanged
+      - name: Check that the QA build leaves both app engines and six libraries unchanged
         run: |
-          shasum -a 256 eduke32 voidsw > "$RUNNER_TEMP/engines.sha256"
+          ./scripts/fetch-angle.sh
+          shasum -a 256 eduke32 voidsw Frameworks/*.dylib metal-deps/angle/*.dylib \
+            metal-deps/gl4es/lib/libGL.dylib > "$RUNNER_TEMP/runtime.sha256"
           ./build-metal.sh --qa
-          shasum -c "$RUNNER_TEMP/engines.sha256"
+          shasum -c "$RUNNER_TEMP/runtime.sha256"
           python3 scripts/engine_profiles.py --qa
       - name: Package and verify a fresh extraction
         run: |
+          umask 077
           ./package-metal-beta.sh
           ./package-transfer.sh --public "dist/EDuke32 Metal Beta.app" dist/app.zip
           python3 scripts/check-metal-package.py dist/app.zip

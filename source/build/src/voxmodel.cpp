@@ -413,15 +413,20 @@ void voxvboalloc(voxmodel_t *vm)
     buildgl_bindBuffer(GL_ARRAY_BUFFER, prevVBO);
 }
 
+static void freevoxelbuffer(GLenum target, GLuint &id)
+{
+    if (!id)
+        return;
+    glDeleteBuffers(1, &id);
+    buildgl_forgetBinding(target, id);
+    id = 0;
+}
+
 void voxvbofree(voxmodel_t *vm)
 {
-    if (vm->vbo)
-        glDeleteBuffers(1, &vm->vbo);
-    if (vm->vboindex)
-        glDeleteBuffers(1, &vm->vboindex);
-    if (vm->vbonormals)
-        glDeleteBuffers(1, &vm->vbonormals);
-    vm->vbo = vm->vboindex = vm->vbonormals = 0;
+    freevoxelbuffer(GL_ARRAY_BUFFER, vm->vbo);
+    freevoxelbuffer(GL_ELEMENT_ARRAY_BUFFER, vm->vboindex);
+    freevoxelbuffer(GL_ARRAY_BUFFER, vm->vbonormals);
 }
 #endif
 

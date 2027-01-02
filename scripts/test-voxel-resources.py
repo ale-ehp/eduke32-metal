@@ -154,6 +154,38 @@ int checkVoxelResources()
     voxvbofree(&model);
     if (freed != 2 || model.vbo || model.vboindex || model.vbonormals)
         return 68;
+
+    // Reuse a deleted name for the next vertex buffer and the next index
+    // buffer. Both must be rebound before glBufferData can initialise them.
+    static GLuint buffers[2];
+    static int allocsVBO, filled;
+    glad_glGenBuffers = [](GLsizei n, GLuint *ids) {
+        if (n != 1) abort();
+        *ids = 42 + (allocsVBO++ % 2);
+    };
+    glad_glBindBuffer = [](GLenum target, GLuint id) {
+        buffers[target == GL_ELEMENT_ARRAY_BUFFER] = id;
+    };
+    glad_glDeleteBuffers = [](GLsizei n, GLuint const *ids) {
+        for (int i = 0; i < n; ++i)
+            for (auto &id : buffers)
+                if (id == ids[i]) id = 0;
+    };
+    glGetIntegerv = [](GLenum key, GLint *out) {
+        *out = buffers[key == GL_ELEMENT_ARRAY_BUFFER_BINDING];
+    };
+    glad_glBufferData = [](GLenum target, GLsizeiptr, void const *, GLenum) {
+        int const i = target == GL_ELEMENT_ARRAY_BUFFER;
+        if (buffers[i] == 42u + i) ++filled;
+    };
+    model.vbo = 42;
+    model.vboindex = 43;
+    buildgl_bindBuffer(GL_ARRAY_BUFFER, model.vbo);
+    buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, model.vboindex);
+    voxvbofree(&model);
+    voxvboalloc(&model);
+    if (filled != 2 || buffers[0] || buffers[1])
+        return 69;
     models = nullptr;
     nextmodelid = 0;
     return 0;

@@ -187,9 +187,7 @@ static void clearvoxeltexture(GLuint &id)
     // GL unbinds a deleted texture on every unit. Reflect that in Build's
     // state cache before the driver can return the same name again.
     glDeleteTextures(1, &id);
-    for (auto &state : gl.state)
-        if (state.items && (GLuint)inthash_find(&state, GL_TEXTURE_2D) == id)
-            inthash_add(&state, GL_TEXTURE_2D, 0, 1);
+    buildgl_forgetBinding(GL_TEXTURE_2D, id);
     id = 0;
 }
 

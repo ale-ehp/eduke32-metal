@@ -1,3 +1,4 @@
+// Modified for the EDuke32 Metal beta on 2027-01-02.
 
 #ifndef BGLBUILD_H_INCLUDED_
 #define BGLBUILD_H_INCLUDED_
@@ -77,6 +78,15 @@ extern GLuint samplerObjectIDs[NUM_SAMPLERS];
 # define buildgl_debugMessageControl glDebugMessageControlKHR
 # define buildgl_debugMessageInsert glDebugMessageInsertKHR
 #endif
+
+// A driver may reuse a deleted GL name immediately. Mark matching entries
+// unknown on every texture unit, as inthash_find does for an absent key.
+static inline void buildgl_forgetBinding(GLenum target, uint32_t id)
+{
+    for (auto &state : gl.state)
+        if (state.items && (uint32_t)inthash_find(&state, target) == id)
+            inthash_add(&state, target, -1, 1);
+}
 
 extern void buildgl_activeTexture(GLenum texture);
 extern void buildgl_bindBuffer(GLenum target, uint32_t bufferID);

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check links, release assets, measurements and upstream modification notices."""
 import csv
+import html
 import math
 import os
 from pathlib import Path
@@ -40,22 +41,50 @@ def check_links():
     print(f"PASS {count} local documentation links")
 
 
+def release_links(text):
+    """Read the Markdown links and HTML buttons used by the entry pages."""
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    text = re.sub(r"(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?^ {0,3}\1[ \t]*$", "", text)
+    text = re.sub(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", "", text, flags=re.DOTALL)
+    links = set(re.findall(r"(?<!!)\[[^\]\n]*\]\(\s*<?(https://[^>\s)]+)>?(?:\s+\"[^\"]*\")?\s*\)", text))
+    links.update(re.findall(r"""<a\b[^>]*?\bhref\s*=\s*["'](https://[^"']+)["']""", text, re.I))
+    links.update(re.findall(r"<(https://[^>\s]+)>", text))
+    return {html.unescape(link) for link in links}
+
+
+def check_downloads(filename, text, published):
+    tag = f"v{published}-beta"
+    releases = "https://github.com/ale-ehp/eduke32-metal/releases"
+    base = f"{releases}/download/{tag}/"
+    app = f"{base}EDuke32-Metal-{published}-beta-macOS-app.zip"
+    required = {f"{releases}/tag/{tag}"}
+    if filename != "docs/UPSTREAM-PROPOSAL.md":
+        required.add(app)
+    if filename in ("docs/QUICKSTART.md", "docs/RELEASES.md"):
+        required.add(app + ".sha256")
+    if filename != "docs/QUICKSTART.md":
+        required.add(f"{base}EDuke32-Metal-{published}-beta-source.tar.gz")
+    if filename in ("README.md", "docs/RELEASES.md"):
+        required.add(base + "SHA256SUMS")
+    links = release_links(text)
+    missing = required - links
+    check(not missing, f"Missing download in {filename} — {sorted(missing)}")
+    if filename in ("README.md", "docs/QUICKSTART.md"):
+        for link in links:
+            if link.startswith(releases + "/download/") and link.endswith(("-macOS-app.zip", "-macOS-app.zip.sha256")):
+                check(link in (app, app + ".sha256"), f"Conflicting download in {filename} — {link}")
+
+
 def check_version():
     config = (ROOT / "package/metal-version.sh").read_text()
     version = re.search(r"^version=(\d+\.\d+\.\d+)$", config, re.MULTILINE)[1]
     published = re.search(r"^published_version=(\d+\.\d+\.\d+)$", config, re.MULTILINE)[1]
     if os.environ.get("GITHUB_REF", "").startswith("refs/tags/v"):
         check(published == version, "Update published_version and the release links before tagging")
+        check(os.environ["GITHUB_REF"] == f"refs/tags/v{version}-beta", "Release tag disagrees with the build")
     tag = f"v{published}-beta"
-    archive = f"EDuke32-Metal-{published}-beta-macOS-app.zip"
     for filename in ("README.md", "docs/QUICKSTART.md", "docs/UPSTREAM-PROPOSAL.md", "docs/RELEASES.md"):
-        text = (ROOT / filename).read_text()
-        check(f"/releases/tag/{tag}" in text, f"Update release link in {filename}")
-        if filename != "docs/UPSTREAM-PROPOSAL.md":
-            check(f"/releases/download/{tag}/{archive}" in text, f"Update download in {filename}")
-        if filename in ("README.md", "docs/RELEASES.md"):
-            for asset in (f"EDuke32-Metal-{published}-beta-source.tar.gz", "SHA256SUMS"):
-                check(f"/releases/download/{tag}/{asset})" in text, f"Update {asset} in {filename}")
+        check_downloads(filename, (ROOT / filename).read_text(), published)
     build = re.search(r"^build_number=(\d+)$", config, re.MULTILINE)[1]
     form = (ROOT / ".github/ISSUE_TEMPLATE/bug.yml").read_text()
     check(f"{version} Beta, build {build}" in form, "Update the issue form example")

@@ -46,6 +46,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "pitch.h"
 #include "pragmas.h"
 
+#include <new>
+
 #ifdef HAVE_XMP
 # define BUILDING_STATIC
 # include "libxmp-lite/xmp.h"
@@ -193,6 +195,32 @@ void MV_PlayVoice(VoiceNode *voice)
     voice->PannedVolume = voice->GoalVolume;
     voice->Paused.store(false, std::memory_order_release);
     MV_Unlock();
+}
+
+int MV_StartDecoder(VoiceNode *voice, int (*decode)(VoiceNode *))
+{
+    // MV_PlayVoice takes this same lock. The mixer must see the task before
+    // it can see the voice, even if the decoder returns immediately.
+    MV_Lock();
+    int const handle = voice->handle;
+    voice->task = async::spawn([voice, decode]() -> int
+    {
+        int const result = decode(voice);
+        if (result != MV_Ok)
+        {
+            // The decoder has already closed any library state. Keep the
+            // callback and handle, but never dispatch a seek or a second close.
+            ALIGNED_FREE_AND_NULL(voice->rawdataptr);
+            voice->rawdatasiz = 0;
+            voice->wavetype = FMT_UNKNOWN;
+            voice->NextBlock = nullptr;
+            voice->position = 0;
+        }
+        MV_PlayVoice(voice);
+        return result;
+    }).share();
+    MV_Unlock();
+    return handle;
 }
 
 static void MV_FreeHandle(VoiceNode* voice)
@@ -357,36 +385,28 @@ VoiceNode *MV_BeginService(int handle)
     if (!MV_Installed)
         return nullptr;
 
+    MV_Lock();
     auto voice = MV_GetVoice(handle);
 
     if (voice == nullptr)
     {
+        MV_Unlock();
         MV_SetErrorCode(MV_VoiceNotFound);
         return nullptr;
     }
 
     if (voice->task.valid() && !voice->task.ready())
     {
-        // The task ends in MV_PlayVoice, which takes the lock. A caller already holding it (MV_AllocVoice, MV_KillAllVoices)
-        // lets it go while waiting, or neither side could go on.
+        // Keep our own reference while the mixer can retire this voice.
+        // The worker needs the PCM lock to publish its result.
+        auto task = voice->task;
         int const lockDepth = MV_Locked;
-
-        if (lockDepth)
-        {
-            MV_Locked = 0;
-            SoundDriver_PCM_Unlock();
-        }
-
-        voice->task.wait();
-
-        if (lockDepth)
-        {
-            SoundDriver_PCM_Lock();
-            MV_Locked = lockDepth;
-        }
+        MV_Locked = 0;
+        SoundDriver_PCM_Unlock();
+        task.wait();
+        SoundDriver_PCM_Lock();
+        MV_Locked = lockDepth;
     }
-
-    MV_Lock();
 
     // The mixer frees a voice whose task failed, which it can have done while we waited.
     if (MV_Handles[handle - MV_MINVOICEHANDLE] != voice)
@@ -410,17 +430,21 @@ int MV_VoicePlaying(int handle)
     return voice != nullptr && !voice->Paused.load(std::memory_order_relaxed);
 }
 
-int MV_KillAllVoices(bool useCallBack)
+static int MV_StopVoices(bool useCallBack, bool stopMusic)
 {
     if (!MV_Installed)
         return MV_Error;
 
     MV_Lock();
 
-    if (&VoiceList == VoiceList.next)
+    // A worker can already own a handle without having joined VoiceList.
+    // Shutdown also needs to drain music before the pool goes away.
+    for (int i = 0; i < MV_MaxVoices; ++i)
     {
-        MV_Unlock();
-        return MV_Ok;
+        auto voice = MV_Handles[i];
+        if (voice && (stopMusic || voice->priority != MV_MUSIC_PRIORITY)
+            && voice->task.valid() && !voice->task.ready())
+            MV_Kill(i + MV_MINVOICEHANDLE, useCallBack);
     }
 
     auto voice = VoiceList.prev;
@@ -428,7 +452,7 @@ int MV_KillAllVoices(bool useCallBack)
     // Remove all the voices from the list
     while (voice != &VoiceList)
     {
-        if (voice->priority == MV_MUSIC_PRIORITY)
+        if (!stopMusic && voice->priority == MV_MUSIC_PRIORITY)
         {
             voice = voice->prev;
             continue;
@@ -441,6 +465,11 @@ int MV_KillAllVoices(bool useCallBack)
     MV_Unlock();
 
     return MV_Ok;
+}
+
+int MV_KillAllVoices(bool useCallBack)
+{
+    return MV_StopVoices(useCallBack, false);
 }
 
 int MV_Kill(int handle, bool useCallBack)
@@ -881,6 +910,8 @@ static void MV_FreeVoicePool(void)
 {
     LL::Reset((VoiceNode*) &VoiceList);
     LL::Reset((VoiceNode*) &VoicePool);
+    for (int i = 0; i < MV_MaxVoices; ++i)
+        MV_Voices[i].~VoiceNode();
     ALIGNED_FREE_AND_NULL(MV_Voices);
     ALIGNED_FREE_AND_NULL(MV_Handles);
     MV_MaxVoices = 1;
@@ -906,8 +937,10 @@ int MV_Init(int soundcard, int MixRate, int Voices, int numchannels, void *initd
     LL::Reset((VoiceNode*) &VoiceList);
     LL::Reset((VoiceNode*) &VoicePool);
 
+    // VoiceNode contains a shared task. The aligned buffer also holds the
+    // mix pages, so construct and destroy the nodes in place.
     for (int index = 0; index < Voices; index++)
-        LL::Insert(&VoicePool, &MV_Voices[index]);
+        LL::Insert(&VoicePool, new (&MV_Voices[index]) VoiceNode{});
 
     MV_Handles = (VoiceNode **)Xaligned_calloc(16, Voices, sizeof(intptr_t));
 #ifdef ASS_REVERSESTEREO
@@ -974,7 +1007,7 @@ int MV_Shutdown(void)
     if (!MV_Installed)
         return MV_Ok;
 
-    MV_KillAllVoices();
+    MV_StopVoices(true, true);
 
     MV_Installed = FALSE;
 

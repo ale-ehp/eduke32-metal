@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2027-01-02.
+
 /*
 Copyright (C) 1994-1995 Apogee Software, Ltd.
 
@@ -236,6 +238,7 @@ static FORCE_INLINE int MV_SetErrorCode(int status)
 }
 
 void MV_PlayVoice(VoiceNode *voice);
+int  MV_StartDecoder(VoiceNode *voice, int (*decode)(VoiceNode *));
 
 VoiceNode *MV_AllocVoice(int priority, uint32_t allocsize = 0);
 

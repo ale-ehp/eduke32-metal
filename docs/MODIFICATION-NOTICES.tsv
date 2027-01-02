@@ -1,8 +1,11 @@
 File	Notice
 .gitignore	# Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-30.
 GNUmakefile	# Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-30.
+source/audiolib/src/_multivc.h	// Modified for the EDuke32 Metal beta on 2027-01-02.
 source/audiolib/src/driver_sdl.cpp	// Modified for the EDuke32 Metal beta on 2026-12-08, 2026-12-24, 2026-12-30.
 source/audiolib/src/multivoc.cpp	// Modified for the EDuke32 Metal beta on 2026-12-29, 2027-01-02.
+source/audiolib/src/vorbis.cpp	// Modified for the EDuke32 Metal beta on 2027-01-02.
+source/audiolib/src/xmp.cpp	// Modified for the EDuke32 Metal beta on 2027-01-02.
 source/build/include/baselayer.h	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-29.
 source/build/include/build.h	// Modified for the EDuke32 Metal beta on 2026-12-25.
 source/build/include/mdsprite.h	// Modified for the EDuke32 Metal beta on 2026-12-25.

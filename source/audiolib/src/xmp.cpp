@@ -1,3 +1,4 @@
+// Modified for the EDuke32 Metal beta on 2027-01-02.
 
 #include "compat.h"
 
@@ -117,7 +118,7 @@ int MV_PlayXMP(char *ptr, uint32_t length, int loopstart, int loopend, int pitch
     xd->ptr = ptr;
     xd->length = length;
 
-    voice->task = async::spawn([voice]() -> int
+    return MV_StartDecoder(voice, [](VoiceNode *voice) -> int
     {
         auto xd = (xmp_data *)voice->rawdataptr;
         auto ctx = xd->ctx;
@@ -139,10 +140,7 @@ int MV_PlayXMP(char *ptr, uint32_t length, int loopstart, int loopend, int pitch
                 LOG_F(ERROR, "MV_PlayXMP: error %i in xmp_load_module_from_memory", xmp_status);
             }
 
-            ALIGNED_FREE_AND_NULL(voice->rawdataptr);
-            voice->rawdatasiz = 0;
-            MV_PlayVoice(voice);
-            return MV_SetErrorCode(MV_InvalidFile);
+            return MV_InvalidFile;
         }
 
         xmp_start_player(ctx, MV_MixRate, 0);
@@ -151,12 +149,8 @@ int MV_PlayXMP(char *ptr, uint32_t length, int loopstart, int loopend, int pitch
         // CODEDUP multivoc.c MV_SetVoicePitch
         voice->RateScale = divideu64((uint64_t)voice->SamplingRate * voice->PitchScale, MV_MixRate);
         voice->FixedPointBufferSize = (voice->RateScale * MV_MIXBUFFERSIZE) - voice->RateScale;
-        MV_PlayVoice(voice);
         return MV_Ok;
-    }
-    ).share();
-
-    return voice->handle;
+    });
 }
 
 void MV_ReleaseXMPVoice(VoiceNode * voice)

@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2027-01-02.
+
 /*
  Copyright (C) 2009 Jonathon Fowler <jf@jonof.id.au>
  Copyright (C) 2020 EDuke32 developers and contributors
@@ -272,10 +274,7 @@ static playbackstatus MV_GetNextVorbisBlock(VoiceNode *voice)
         else if (bytes < 0)
         {
             LOG_F(ERROR, "MV_GetNextVorbisBlock: error %d in ov_read", bytes);
-            voice->rawdataptr = nullptr;
-            voice->rawdatasiz = 0;
-            ov_clear(&vd->vf);
-            ALIGNED_FREE_AND_NULL(vd);
+            // The mixer closes the active stream in MV_ReleaseVorbisVoice.
             return NoMoreData;
         }
     } while (bytesread < BLOCKSIZE);
@@ -369,25 +368,15 @@ int MV_PlayVorbis(char *ptr, uint32_t length, int loopstart, int loopend, int pi
     MV_SetVoiceMixMode(voice);
     MV_SetVoiceVolume(voice, vol, left, right, volume);
 
-    //if (vd->task.valid() && !vd->task.ready())
-    //    vd->task.wait();
-
-    voice->task = async::spawn([voice]() -> int
+    return MV_StartDecoder(voice, [](VoiceNode *voice) -> int
     {
 #if defined _WIN32
         debugThreadName("MV_PlayVorbis");
 #endif
         auto vd = (vorbis_data *)voice->rawdataptr;
 
-        // yoinked ptr indicates we're in some shitshow scenario where we tried to cancel
-        // the voice before the decoder even got a chance to start initializing
-
         if (!vd)
-        {
-            voice->rawdatasiz = 0;
-            MV_PlayVoice(voice);
-            return MV_SetErrorCode(MV_VoiceNotFound);
-        }
+            return MV_VoiceNotFound;
 
         int status = ov_open_callbacks((void *)vd, &vd->vf, 0, 0, vorbis_callbacks);
         vorbis_info *vi = nullptr;
@@ -396,17 +385,14 @@ int MV_PlayVorbis(char *ptr, uint32_t length, int loopstart, int loopend, int pi
         {
             if (status == 0)
             {
-                ov_clear(&vd->vf);
                 if (vi) LOG_F(ERROR, "MV_PlayVorbis: unsupported subformat: channels = %d", vi->channels);
                 else LOG_F(ERROR, "MV_PlayVorbis: bad ov_info");
+                ov_clear(&vd->vf);
             }
             else
                 LOG_F(ERROR, "MV_PlayVorbis: error %d in ov_open_callbacks", status);
 
-            ALIGNED_FREE_AND_NULL(voice->rawdataptr);
-            voice->rawdatasiz = 0;
-            MV_PlayVoice(voice);
-            return MV_SetErrorCode(MV_InvalidFile);
+            return MV_InvalidFile;
         }
 
         voice->channels = vi->channels;
@@ -417,11 +403,8 @@ int MV_PlayVorbis(char *ptr, uint32_t length, int loopstart, int loopend, int pi
 
         MV_SetVoicePitch(voice, vi->rate, vd->lastbitstream);
         vd->lastbitstream = -1;
-        MV_PlayVoice(voice);
         return MV_Ok;
-    }).share();
-
-    return voice->handle;
+    });
 }
 
 void MV_ReleaseVorbisVoice(VoiceNode *voice)
@@ -429,7 +412,6 @@ void MV_ReleaseVorbisVoice(VoiceNode *voice)
     Bassert(voice->wavetype == FMT_VORBIS && voice->rawdataptr != nullptr && voice->rawdatasiz == sizeof(vorbis_data));
 
     auto vd = (vorbis_data *)voice->rawdataptr;
-    //vd->task.wait();
 
     ov_clear(&vd->vf);
 

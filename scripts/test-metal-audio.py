@@ -46,9 +46,64 @@ AUDIO = r"""
 static int callbacks;
 static void countCallback(intptr_t) { ++callbacks; }
 
+static int finished[4];
+static void countFinished(intptr_t id) { ++finished[id]; }
+
+static int checkStop(bool single, bool notify, bool music)
+{
+    if (FX_Init(2, 2, 44100, nullptr) != FX_Ok)
+        return 70;
+    SoundDriver_PCM_StopPlayback();
+    MV_SetCallBack(countFinished);
+    char pcm[32]{};
+    auto play = [&](int priority, int id) {
+        return MV_PlayRAW(pcm, sizeof(pcm), 44100, nullptr, nullptr, 0,
+                          255, 255, 255, priority, fix16_one, id);
+    };
+    MV_Lock();
+    if (!single && play(music ? MV_MUSIC_PRIORITY : 1, 1) <= 0)
+        return 71;
+    auto voice = MV_AllocVoice(1);
+    if (!voice)
+        return 72;
+    voice->priority = 1;
+    voice->callbackval = 2;
+    async::event_task<int> pending;
+    voice->task = pending.get_task().share();
+    if (single)
+        MV_PlayVoice(voice);
+
+    // The worker can enter only when the stop releases the PCM lock.
+    // Finish both the short clip and the failed decoder in that window.
+    std::thread worker([&]{
+        MV_Lock();
+        if (!single)
+            MV_PlayVoice(voice);
+        pending.set(MV_InvalidFile);
+        MV_ServiceVoc();
+        MV_Unlock();
+    });
+    int result = single ? MV_Kill(voice->handle, false) : MV_KillAllVoices(notify);
+    bool drained = !MV_Handles[0] && !MV_Handles[1] && LL::Empty(&VoiceList);
+    MV_Unlock();
+    worker.join();
+    // An individually stopped voice has already retired when the waiter returns.
+    if (MV_Locked || !drained || result != (single ? MV_Error : MV_Ok))
+        return 73;
+    if (finished[1] != int(notify || music) || finished[2] != int(notify))
+        return 74;
+    // Both slots must deliver callbacks when reused.
+    if (play(1, 3) <= 0 || play(1, 3) <= 0)
+        return 75;
+    MV_ServiceVoc();
+    return FX_Shutdown() == FX_Ok && finished[3] == 2 ? 0 : 76;
+}
+
 int checkAudio(char mode)
 {
     initdivtables();
+    if (mode == 's' || mode == 'a' || mode == 'n' || mode == 'p')
+        return checkStop(mode == 's', mode == 'n', mode == 'p');
     if (FX_Init(1, 2, 44100, nullptr) != FX_Ok)
         return 40;
     SoundDriver_PCM_StopPlayback();
@@ -163,6 +218,21 @@ int checkAudio(char mode)
         worker.join();
         if (!stopped || result != MV_Ok || callbacks || MV_Locked)
             return 47;
+    }
+    else if (mode == 'u')
+    {
+        // Allocation reserves a handle before playback publishes a priority,
+        // a decoder task or a list entry. Stop-all cannot stop this voice.
+        auto voice = MV_AllocVoice(MV_MUSIC_PRIORITY);
+        if (!voice)
+            return 77;
+        voice->priority = 1; // left over from an effect
+        if (MV_KillAllVoices(false) != MV_Ok || MV_Handles[0] != voice)
+            return 78;
+        voice->priority = MV_MUSIC_PRIORITY;
+        MV_PlayVoice(voice);
+        if (MV_Kill(voice->handle) != MV_Ok || callbacks != 1)
+            return 79;
     }
     else if (mode == 'r')
     {
@@ -288,7 +358,9 @@ def main():
         print("PASS audio startup failure, silent retry and shutdown")
         env["EDUKE32_AUDIO_DISABLED"] = "1"
         for case in ("xmp", "vorbis", "loop-progress", "cache-reuse-and-interpolation",
-                     "kill-pending-effect", "music-shutdown", "release-task"):
+                     "kill-pending-effect", "music-shutdown", "release-task",
+                     "single-silent", "all-silent", "notify-all", "preserve-music-callback",
+                     "unpublished-voice"):
             proc = subprocess.run([probe, case], cwd=tmp, env=env, capture_output=True, text=True, timeout=15)
             if proc.returncode:
                 raise SystemExit(f"{case} failed (exit {proc.returncode})\n{(proc.stdout + proc.stderr)[-1500:]}")

@@ -179,6 +179,7 @@ typedef struct VoiceNode
 
     int handle;
     int priority;
+    bool suppressCallback;  // Protected by the PCM lock, reset on allocation.
 
     // Shared, so the mixer reading the result can't free it from under MV_BeginService waiting on it.
     async::shared_task<int> task;

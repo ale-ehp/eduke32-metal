@@ -238,7 +238,7 @@ static void MV_FreeHandle(VoiceNode* voice)
 
 static void MV_CleanupVoice(VoiceNode* voice, bool useCallBack = true)
 {
-    if (useCallBack && MV_CallBackFunc)
+    if (useCallBack && !voice->suppressCallback && MV_CallBackFunc)
         MV_CallBackFunc(voice->callbackval);
 
     switch (voice->wavetype)
@@ -380,7 +380,7 @@ static VoiceNode *MV_GetVoice(int handle)
     return nullptr;
 }
 
-VoiceNode *MV_BeginService(int handle)
+static VoiceNode *MV_BeginService(int handle, bool suppressCallback = false)
 {
     if (!MV_Installed)
         return nullptr;
@@ -394,6 +394,9 @@ VoiceNode *MV_BeginService(int handle)
         MV_SetErrorCode(MV_VoiceNotFound);
         return nullptr;
     }
+
+    if (suppressCallback)
+        voice->suppressCallback = true;
 
     if (voice->task.valid() && !voice->task.ready())
     {
@@ -437,13 +440,28 @@ static int MV_StopVoices(bool useCallBack, bool stopMusic)
 
     MV_Lock();
 
+    // Mark all affected voices before the first wait releases the PCM lock.
+    // The mixer can finish another effect while the decoder is still loading.
+    if (!useCallBack)
+    {
+        for (int i = 0; i < MV_MaxVoices; ++i)
+        {
+            auto voice = MV_Handles[i];
+            // A reserved handle has neither a list link nor a task. Its
+            // priority still belongs to the previous use of the slot.
+            if (voice && (voice->next || voice->task.valid())
+                && (stopMusic || voice->priority != MV_MUSIC_PRIORITY))
+                voice->suppressCallback = true;
+        }
+    }
+
     // A worker can already own a handle without having joined VoiceList.
     // Shutdown also needs to drain music before the pool goes away.
     for (int i = 0; i < MV_MaxVoices; ++i)
     {
         auto voice = MV_Handles[i];
-        if (voice && (stopMusic || voice->priority != MV_MUSIC_PRIORITY)
-            && voice->task.valid() && !voice->task.ready())
+        if (voice && voice->task.valid() && !voice->task.ready()
+            && (stopMusic || voice->priority != MV_MUSIC_PRIORITY))
             MV_Kill(i + MV_MINVOICEHANDLE, useCallBack);
     }
 
@@ -474,7 +492,7 @@ int MV_KillAllVoices(bool useCallBack)
 
 int MV_Kill(int handle, bool useCallBack)
 {
-    auto voice = MV_BeginService(handle);
+    auto voice = MV_BeginService(handle, !useCallBack);
 
     if (voice == nullptr)
         return MV_Error;
@@ -571,6 +589,7 @@ VoiceNode *MV_AllocVoice(int priority, uint32_t allocsize, wavefmt_t format)
     voice->length = 0;
     voice->BlockLength = 0;
     voice->handle = handle;
+    voice->suppressCallback = false;
     voice->next = voice->prev = nullptr;
     voice->task = {};  // A finished task stays until here, so a reused voice doesn't see its old result.
     MV_Unlock();

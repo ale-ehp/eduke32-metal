@@ -6,10 +6,75 @@ To try the published app, start with the [Mac checks](UPSTREAM-PROPOSAL.md#try-i
 | --- | --- | --- |
 | Does batching change a frame? | Camera, simulation tick, filter and native renderer | [Individual and batched draws](#native-metal-draw-counts), including RGB and alpha |
 | Can a sector disappear for one frame? | Camera angle, height and map state | [Three adjacent positions](#polymer-portal-control), including the exact crossing |
+| What changes on the first frame after a turn? | Simulation tick and camera at each stop | [The first draw and three repeats](#first-frame-after-a-turn), with and without wall splits |
+| Which path spends time rewriting the map buffer? | Camera, simulation tick and requested ranges | [Map writes and draw time](#map-buffer-writes) on Apple OpenGL and ANGLE Metal |
 | Do the voxels receive light? | Camera and voxel geometry | [One light’s contribution](#controlled-light-on-voxel-models), separately from [sprite replacement](#polymer-voxel-check) |
 | How fast are the two Polymost paths? | Executable, route, target size and frame settings | [Completed offscreen frames](#native-polymost-and-angle) over six pairs of runs on 0.1.21 |
 
 ## Checks on main
+
+### Build 25
+
+I tested [0.1.24 Beta](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.24-beta) on 2 January 2027 on a Mac mini M4 Pro running macOS 27.2.1 (26B131). The [MacBook Air M3 check](#macbook-air-m3) covers 0.1.22. [Download the four independent patches](RELEASES.md#four-changes-in-0124).
+
+With the QA engines I entered [41 Atomic maps](#atomic-map-tour) and [28 Ion Fury campaign maps plus 16 Aftershock maps](#playable-ion-fury-tour) in both Polymost and Polymer. The tours check map entry and selected actions. The [manual playthroughs](#manual-playthroughs) used an earlier build. I also ran the [return-frame tests](../scripts/qa-metal-returns.py) including Shadow Warrior and checked that building the QA engines left both app executables byte-identical.
+
+#### Voxel resources
+
+I started from [Voidpoint issue 218](https://voidpoint.io/terminx/eduke32/-/work_items/218). The Mac port has drawn Ion Fury voxels in Polymer since 0.1.21. In this build I checked what happens to the texture and buffers when a renderer reuses a mesh.
+
+The [fixture](../scripts/test-voxel-resources.py) gives the two renderers the same 8 × 4 atlas with 32 distinct indices. The expected dimensions are 8 × 4, 4 × 8, 4 × 8 and 8 × 4 for Polymer, Polymost, Polymost and Polymer. I check every index and require three uploads. I then invalidate the texture and force the driver stub to reuse name 41. A stale cache skips the next bind. The test checks two affected texture units, a third unrelated binding and immediate reuse of both buffer names. It also checks [fallback when the mesh is incomplete](RENDERING.md#reusing-a-voxel-in-another-renderer).
+
+I repeated 64 buffer allocation cycles on each real driver. Apple OpenGL reused 128 names and ANGLE Metal reused none. Both runs completed without a binding mismatch. The stub makes reuse deterministic on either path.
+
+#### Map buffer writes
+
+In *The All-Seeing Eye* a fixed camera was enough to reproduce the stall on Apple OpenGL. I kept the [CPU copy of the map buffer](RENDERING.md#polymer-map-updates) in both OpenGL configurations. I changed only whether an equal range still reached `glBufferSubData`. This isolates the cost of forwarding the writes within the same build.
+
+| Polymer path | Requests per frame | Writes per frame, forward all | Writes per frame, changed only | Median ms, forward all | Median ms, changed only |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Apple OpenGL | 4,095 | 4,095 | 0 | 140.819 | 28.666 |
+| ANGLE Metal | 0 | 0 | 0 | 13.151 | 13.528 |
+
+[96 measurements](measurements/polymer-uploads-0.1.24.csv) · M4 Pro, Ion Fury with Aftershock, Z1A1, 1920 × 1080, sector 2204, angle 1101, horizon 127, `r_texfilter 0`, voxels on. I stopped simulation after 140 updates. On each driver I discarded eight warm-up frames and alternated ABBA and BAAB for 24 samples per setting. All 48 RGBA readbacks matched within each driver.
+
+I timed from entry to `G_DrawRooms` through `glFinish` in a hidden window, including sector traversal and game scripts. Compare the two settings within each row. Only the ANGLE run uses the Metal profile. The interval excludes pixel readback and presentation. The counters cover only updates to the shared map buffer. ANGLE Metal can still upload individual planes. These measurements tell me where the optimization applies. They cannot predict gameplay FPS or frame pacing.
+
+#### First frame after a turn
+
+In [#42](https://github.com/ale-ehp/eduke32-metal/issues/42), pixel (1195, 576) from the top left changed between the first and second frames after a turn from angle 589 to 759. Warming up every direction hid the failure. I traced the pixel through the draw calls. The foreground missed it, so it showed the clear color first and the scripted sky on the next frame.
+
+The upper panels of walls 2720 and 2946 meet at (30656, 21952) with different heights. I [split the longer edge at the shared heights](RENDERING.md#vertical-wall-junctions). The sky script and portal traversal stay unchanged.
+
+I used the same scene and settings as the table, at (37154, 18456, 13696). I warmed up only the initial direction. For each of 12 angles I compared the first full RGBA image with three repeats at the same tick.
+
+| 1920 × 1080, 48 frames per run | Apple OpenGL | ANGLE Metal |
+| --- | --- | --- |
+| Wall split disabled | 1 pixel in each of 3 repeats | 1 pixel in each of 3 repeats |
+| Wall split enabled | 0 differences | 0 differences |
+
+The pixel’s alpha went from 0 to 255 in the control. With the split it was 255 in all four frames at angle 759. This checks stability within each view. Splitting triangles can change texture sampling relative to the old geometry.
+
+To repeat both checks, supply `fury.grp` and `fury.grpinfo` under a directory named `fury` in your data root. Use the Aftershock data and a new CSV filename. The [probe](../scripts/qa-polymer-turn.py) links temporary code against the QA build.
+
+```sh
+./scripts/fetch-angle.sh
+./build-metal.sh --qa
+python3 -B scripts/qa-polymer-turn.py /path/to/data
+python3 -B scripts/qa-polymer-turn.py /path/to/data --uploads-csv /tmp/ion-uploads.csv
+```
+
+#### Launcher and AppKit
+
+In [#43](https://github.com/ale-ehp/eduke32-metal/issues/43), the game started but macOS printed `Task policy set failed: 4 ((os/kern) invalid argument)`. I could trigger the message by creating an `NSApplication` before replacing the launcher process with the engine. A CoreAudio device query alone did not reproduce it.
+
+The [launcher](../platform/Apple/metal-beta-launch.m) now goes straight to the engine when the stored or explicit choice is valid and no dialog is needed. A separate process owns the picker. The launcher checks its reply before saving anything. EDuke32 Setup already owns an AppKit session, so [switching games](../source/duke3d/src/startosx.game.mm) starts a new process. [Automated checks](../scripts/test-launcher-archives.py) cover the direct path, picker, silent mode, Setup request and cancellation.
+
+I extracted both signed apps from their release ZIPs. With Ion Fury I passed the archive explicitly, then reopened the saved choice. I saw the warning in both 0.1.23 starts and in neither 0.1.24 start. I ended those runs at `autoexec.cfg` after loading `ashock.def`.
+
+In a separate instrumented run I entered Z1A1 at 1920 × 1080 with a Creative Xmod at 44.1 kHz stereo. I rendered 25 frames each in Polymer, Classic, Polymost and Polymer without that warning. I also switched from Duke to Aftershock through Setup and repeated the test with Cancel. Cancel kept Duke selected.
+
+## 0.1.23 Beta
 
 ### EDuke32 r10676
 
@@ -77,6 +142,10 @@ Add `--before /path/to/b48c8fd1e/eduke32-qa` to repeat the comparison against th
 
 **Known limits.** In isolated playback tests I could still lose the next track when a failed Ogg open left a stale handle. Rejected three-channel FLAC inputs could exhaust the voice pool. A malformed FLAC loop tag could be read as zero. My XMP fixture stopped above 49,170 Hz. I also reproduced a stalled XA read at a trailing data sector and a wait on an already retired skill voice in bounded test harnesses. These cases are outside the four patches.
 
+## 0.1.22 Beta
+
+I ran the build and rendering checks on a [Mac mini (M4 Pro)](#mac-mini-m4-pro). On a [MacBook Air (M3)](#macbook-air-m3) I tested the published app in two Ion Fury scenes.
+
 ### Sprite draw order
 
 I froze *Ion Fury: Aftershock* on `10_town_1.map` and changed only the camera angle between views. View A is the [frame on the project page](../README.md). I used 0.1.22 QA objects on an M4 Pro, native Polymost, `r_texfilter 0` and a 3840 × 2160 offscreen target.
@@ -107,10 +176,6 @@ python3 -B scripts/qa-sprite-order.py /path/to/data
 ```
 
 The original frame hashes match the [0.1.21 data](measurements/polymost-0.1.21.csv). On another machine the probe compares local frames.
-
-## 0.1.22 Beta
-
-I ran the build and rendering checks on a [Mac mini (M4 Pro)](#mac-mini-m4-pro). On a [MacBook Air (M3)](#macbook-air-m3) I tested the published app in two Ion Fury scenes.
 
 ### Mac mini M4 Pro
 

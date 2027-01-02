@@ -1,8 +1,8 @@
-# EDuke32 Metal Beta 0.1.23 quick start
+# EDuke32 Metal Beta 0.1.24 quick start
 
 You need an Apple silicon Mac with macOS 14 or later and your own game files. The app includes EDuke32 for Duke Nukem 3D and Ion Fury, and VoidSW for Shadow Warrior.
 
-1. Download the [0.1.23 Mac app ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/EDuke32-Metal-0.1.23-beta-macOS-app.zip) and its [checksum](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/EDuke32-Metal-0.1.23-beta-macOS-app.zip.sha256). To verify the ZIP, run `shasum -c EDuke32-Metal-0.1.23-beta-macOS-app.zip.sha256` in Terminal from the download directory.
+1. Download the [0.1.24 Mac app ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/EDuke32-Metal-0.1.24-beta-macOS-app.zip) and its [checksum](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/EDuke32-Metal-0.1.24-beta-macOS-app.zip.sha256). To verify the ZIP, run `shasum -c EDuke32-Metal-0.1.24-beta-macOS-app.zip.sha256` in Terminal from the download directory.
 2. Double-click the ZIP in Finder and open **EDuke32 Metal Beta.app**. The app is ad hoc signed and has no Apple notarization. See [Gatekeeper](#gatekeeper) if macOS blocks it. The offline guide is next to the app.
 3. Choose your game folder or one of the files below. The picker asks which game to run if it recognizes several in a folder.
 
@@ -43,7 +43,7 @@ Each game has its own settings and saves under `~/Library/Application Support/ED
 
 ## Tested games, maps, and mods
 
-See [0.1.23 checks](TESTING.md#eduke32-r10676) and [my playthrough notes](TESTING.md#manual-playthroughs) for the scope of each test. The separate DOSBox checks use the games’ DOS executables.
+See [0.1.24 checks](TESTING.md#build-25) and [my playthrough notes](TESTING.md#manual-playthroughs) for the scope of each test. The separate DOSBox checks use the games’ DOS executables.
 
 ### User maps and mods
 
@@ -88,4 +88,4 @@ The beta is ad hoc signed. If Gatekeeper blocks it after transfer, try opening i
 
 ## Build from source
 
-Download the matching source archive from the [0.1.23 release](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.23-beta) and follow the [build and packaging instructions](BUILD.md). Supply game data, saves and personal profiles separately.
+Download the matching source archive from the [0.1.24 release](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.24-beta) and follow the [build and packaging instructions](BUILD.md). Supply game data, saves and personal profiles separately.

@@ -90,6 +90,9 @@ python3 -B scripts/test-metal-qa.py
 python3 -B scripts/test-launcher-archives.py
 python3 -B scripts/test-metal-audio.py
 python3 -B scripts/test-upstream-10676.py
+python3 -B scripts/test-voxel-resources.py
+python3 -B scripts/test-polymer-uploads.py
+python3 -B scripts/test-polymer-walls.py
 python3 -B scripts/test-rotating-bridge.py
 ./package-transfer.sh --public "dist/EDuke32 Metal Beta.app" dist/app.zip
 python3 -B scripts/check-metal-package.py dist/app.zip --runtime

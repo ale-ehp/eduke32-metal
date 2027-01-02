@@ -2,7 +2,7 @@
 
 I traced two problems on the Mac back to [EDuke32 r10673](https://voidpoint.io/terminx/eduke32/-/commit/0baaeaab4d4169e6842a45002298b4458aff49a0). A direct Polymer launch leaves Ion Fury’s medkits flat. A rotating bridge with a missing pivot can later operate on an unrelated sprite. Both fixes can be reviewed and tested without Metal.
 
-[Try 0.1.23 on a Mac](#try-it-on-a-mac) · [Mac app, source and checksums](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.23-beta) · [Review the Mac port](#review-series) · [Apply a patch](#apply-the-patches)
+[Try 0.1.24 on a Mac](#try-it-on-a-mac) · [Mac app, source and checksums](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.24-beta) · [Review the Mac port](#review-series) · [Apply a patch](#apply-the-patches)
 
 ## Two independent changes
 
@@ -29,9 +29,9 @@ In [commit 6 of the Mac series](https://github.com/ale-ehp/eduke32-metal/commit/
 
 The [nine commits](https://github.com/ale-ehp/eduke32-metal/compare/0baaeaab4d4169e6842a45002298b4458aff49a0...e5e2e4eaed210f65b833e61c56a102640447dfea) on [`review/metal-r10673`](https://github.com/ale-ehp/eduke32-metal/tree/review/metal-r10673) start at `0baaeaab4`. I put the Finder launcher last so the engine changes can be reviewed separately. [Download the mailbox](https://github.com/ale-ehp/eduke32-metal/releases/download/metal-review-1/EDuke32-r10673-Metal-review.mbox) · [Frame walkthrough](RENDERING.md)
 
-To build the current Mac app, use the [0.1.23 distribution source](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/EDuke32-Metal-0.1.23-beta-source.tar.gz). It includes the dependency sources, manifest generator, packaging scripts and [optional QA engines](BUILD.md#build-the-qa-engines). The review branch omits those tools and the engine benchmark. Supply game data separately.
+To build the current Mac app, use the [0.1.24 distribution source](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/EDuke32-Metal-0.1.24-beta-source.tar.gz). It includes the dependency sources, manifest generator, packaging scripts and [optional QA engines](BUILD.md#build-the-qa-engines). The review branch omits those tools and the engine benchmark. Supply game data separately.
 
-The Mac app now includes r10674 through r10676. Its [four additional patches](RELEASES.md#four-fixes-in-0123) target a later snapshot of this port. Keep the r10673 mailbox and the two standalone patches on their original base.
+The Mac app includes r10674 through r10676. The [0.1.23 fixes](RELEASES.md#four-fixes-in-0123) and [0.1.24 patches](RELEASES.md#four-changes-in-0124) each have a separate base in the Metal port. Apply the r10673 mailbox and the two standalone patches only to their documented base.
 
 | Commit | Scope | What to inspect |
 | --- | --- | --- |

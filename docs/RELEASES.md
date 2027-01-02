@@ -1,15 +1,16 @@
 # Downloads and source patches
 
-For Apple silicon, download **0.1.23 Beta**. For code review, choose the [four fixes against this port](#four-fixes-in-0123) or the [voxel and bridge patches against EDuke32 r10673](#engine-patches). Each group has a different base.
+For Apple silicon, download **0.1.24 Beta**. For code review, choose the [four changes against the 0.1.23 port](#four-changes-in-0124) or the [voxel and bridge patches against EDuke32 r10673](#engine-patches). Each group has a different base.
 
 ## Mac builds
 
 The app ZIP includes the runtime libraries and an offline guide. It requires Apple silicon, macOS 14 or later and your own game files. The matching source archive includes the tools I used to package that version. [First launch](QUICKSTART.md) · [Build from source](BUILD.md)
 
-The [0.1.23 release notes](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.23-beta) identify build **24** and the runtime ID. Hold **Option** at launch and open **Dependencies…** to check both. I run the [camera tests](TESTING.md#eduke32-r10676) in [separate QA executables](BUILD.md#build-the-qa-engines). The [Polymost timings](TESTING.md#native-polymost-and-angle) use 0.1.21.
+The [0.1.24 release notes](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.24-beta) identify build **25** and the runtime ID. Hold **Option** at launch and open **Dependencies…** to check both. I run the [camera tests](TESTING.md#build-25) in [separate QA executables](BUILD.md#build-the-qa-engines). The [Polymost timings](TESTING.md#native-polymost-and-angle) use 0.1.21.
 
 | Beta and release notes | Mac app | Matching source | Checksums |
 | --- | --- | --- | --- |
+| [0.1.24](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.24-beta) | [ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/EDuke32-Metal-0.1.24-beta-macOS-app.zip) | [tar.gz](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/EDuke32-Metal-0.1.24-beta-source.tar.gz) | [SHA256SUMS](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/SHA256SUMS) |
 | [0.1.23](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.23-beta) | [ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/EDuke32-Metal-0.1.23-beta-macOS-app.zip) | [tar.gz](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/EDuke32-Metal-0.1.23-beta-source.tar.gz) | [SHA256SUMS](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/SHA256SUMS) |
 | [0.1.22](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.22-beta) | [ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.22-beta/EDuke32-Metal-0.1.22-beta-macOS-app.zip) | [tar.gz](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.22-beta/EDuke32-Metal-0.1.22-beta-source.tar.gz) | [SHA256SUMS](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.22-beta/SHA256SUMS) |
 | [0.1.21](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.21-beta) | [ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.21-beta/EDuke32-Metal-0.1.21-beta-macOS-app.zip) | [tar.gz](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.21-beta/EDuke32-Metal-0.1.21-beta-source.tar.gz) | [SHA256SUMS](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.21-beta/SHA256SUMS) |
@@ -20,7 +21,30 @@ The [0.1.23 release notes](https://github.com/ale-ehp/eduke32-metal/releases/tag
 | [0.1.16](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.16-beta) | [ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.16-beta/EDuke32-Metal-0.1.16-beta-macOS-app.zip) | [tar.gz](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.16-beta/EDuke32-Metal-0.1.16-beta-source.tar.gz) | [SHA256SUMS](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.16-beta/SHA256SUMS) |
 | [0.1.15](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.15-beta) | [ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.15-beta/EDuke32-Metal-0.1.15-beta-macOS-app.zip) | [tar.gz](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.15-beta/EDuke32-Metal-0.1.15-beta-source.tar.gz) | [SHA256SUMS](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.15-beta/SHA256SUMS) |
 
-To verify just the current app, download its [ZIP checksum](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/EDuke32-Metal-0.1.23-beta-macOS-app.zip.sha256) into the same folder and run `shasum -c EDuke32-Metal-0.1.23-beta-macOS-app.zip.sha256`. The [0.1.23 checksum list](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/SHA256SUMS) covers the app, source and all four patches. With those six files present, run `shasum -c SHA256SUMS`. For one file, use `shasum -a 256 filename` and compare the matching line.
+To verify just the current app, download its [ZIP checksum](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/EDuke32-Metal-0.1.24-beta-macOS-app.zip.sha256) into the same folder and run `shasum -c EDuke32-Metal-0.1.24-beta-macOS-app.zip.sha256`. The [0.1.24 checksum list](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/SHA256SUMS) covers the app, source and all four patches. With those six files present, run `shasum -c SHA256SUMS`. For one file, use `shasum -a 256 filename` and compare the matching line.
+
+## Four changes in 0.1.24
+
+The app and source archive include all four changes. For an isolated review, apply any one patch to [EDuke32 Metal 0.1.23 Beta](https://github.com/ale-ehp/eduke32-metal/tree/b8f03fc0339e5172dbc448456f52bb15dd3527df), commit `b8f03fc03`. This base includes the port and EDuke32 r10676. Each patch carries its own test.
+
+| Download | What to check | Test after `./build-metal.sh` |
+| --- | --- | --- |
+| [01 · Voxel resources](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/01-polymer-voxel-resources.patch) | [Texture orientation, reused GL names and sprite fallback](TESTING.md#voxel-resources) | `python3 -B scripts/test-voxel-resources.py` |
+| [02 · Polymer map uploads](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/02-polymer-map-uploads.patch) | [Skip byte-identical writes on Apple OpenGL](TESTING.md#map-buffer-writes) | `python3 -B scripts/test-polymer-uploads.py` |
+| [03 · Wall junctions](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/03-polymer-wall-junctions.patch) | [Cover the first frame after a turn](TESTING.md#first-frame-after-a-turn) · [#42](https://github.com/ale-ehp/eduke32-metal/issues/42) | `python3 -B scripts/test-polymer-walls.py` |
+| [04 · Mac launcher](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/04-macos-launcher.patch) | [Pass the selected game to the engine without reusing an AppKit session](TESTING.md#launcher-and-appkit) · [#43](https://github.com/ale-ehp/eduke32-metal/issues/43) | `python3 -B scripts/test-launcher-archives.py` |
+
+I built each patch on its own. Applying all four in each of the 24 orders produced the same engine, launcher and test files. The release also includes the CI workflow, the version change, documentation and an optional [timing probe](TESTING.md#map-buffer-writes).
+
+From a clone with the 0.1.23 tag, try the wall change in a separate worktree. I use `--keep-cr` to preserve the original line endings in the launcher patch.
+
+```sh
+git worktree add --detach ../eduke32-check v0.1.23-beta
+cd ../eduke32-check
+git -c core.whitespace=cr-at-eol am --3way --keep-cr "$HOME/Downloads/03-polymer-wall-junctions.patch"
+./build-metal.sh
+python3 -B scripts/test-polymer-walls.py
+```
 
 ## Four fixes in 0.1.23
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check links, release assets, measurements and upstream modification notices."""
 import csv
+import math
 import os
 from pathlib import Path
 import re
@@ -102,6 +103,30 @@ def check_polymost_measurements():
     print(f"PASS {len(rows)} offscreen measurements, ranges and medians")
 
 
+def check_polymer_measurements():
+    data = ROOT / "docs/measurements/polymer-uploads-0.1.24.csv"
+    notes = (ROOT / "docs/TESTING.md").read_text()
+    with data.open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    check(len(rows) == 96, "Expected two 48-frame Polymer runs")
+    for driver, label, requests in (("ANGLE", "ANGLE Metal", 0), ("OpenGL", "Apple OpenGL", 4095)):
+        run = [r for r in rows if r["driver"] == driver]
+        schedule = [0, 1, 1, 0, 1, 0, 0, 1] * 6
+        check(len(run) == len(schedule), f"Missing frames for {driver}")
+        samples = {0: [], 1: []}
+        for i, (row, mode) in enumerate(zip(run, schedule)):
+            check(int(row["frame"]) == i and int(row["forward_all"]) == mode, f"{driver} order at {i}")
+            check(int(row["map_requests"]) == requests and int(row["map_writes"]) == mode * requests,
+                  f"{driver} map updates at {i}")
+            ms = float(row["elapsed_ms"])
+            check(math.isfinite(ms) and ms > 0, f"{driver} timing at {i}")
+            samples[mode].append(ms)
+        medians = [statistics.median(samples[mode]) for mode in (1, 0)]
+        check(f"| {label} | {requests:,} | {requests:,} | 0 | {medians[0]:.3f} | {medians[1]:.3f} |" in notes,
+              f"Published map writes or draw times for {label}")
+    print(f"PASS {len(rows)} Polymer samples, map writes and medians")
+
+
 def check_notices():
     rows = (ROOT / "docs/MODIFICATION-NOTICES.tsv").read_text().splitlines()[1:]
     names = set()
@@ -118,4 +143,5 @@ if __name__ == "__main__":
     check_links()
     check_version()
     check_polymost_measurements()
+    check_polymer_measurements()
     check_notices()

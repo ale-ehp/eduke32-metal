@@ -2,7 +2,7 @@
 
 By the time Polymost submits a polygon, EDuke32 has already clipped and ordered the walls. I replaced the draw call there and kept the visibility code. Polymer builds shader programs from material and light flags at runtime. I kept its GL state and shader code together and used GL4ES and ANGLE to reach Metal.
 
-The source links below point to [0.1.21](https://github.com/ale-ehp/eduke32-metal/tree/v0.1.21-beta), the build I used to [time both Polymost paths](TESTING.md#native-polymost-and-angle). For 0.1.22 I repeated the [fixed camera comparisons](TESTING.md#native-metal-draw-counts) with the [QA engines](BUILD.md#build-the-qa-engines).
+The original walkthrough links to [0.1.21](https://github.com/ale-ehp/eduke32-metal/tree/v0.1.21-beta), the build I used to [time both Polymost paths](TESTING.md#native-polymost-and-angle). For 0.1.22 I repeated the [fixed camera comparisons](TESTING.md#native-metal-draw-counts) with the [QA engines](BUILD.md#build-the-qa-engines). The [wall](#vertical-wall-junctions), [map buffer](#polymer-map-updates) and [voxel resource](#reusing-a-voxel-in-another-renderer) changes link to 0.1.24.
 
 [Classic columns](#classic-translucent-columns) · [Polymost visibility](#polymost-visibility) · [Draw batching](#batching-without-reordering) · [ART filtering](#indexed-art-and-texture-filtering) · [GPU memory](#apple-gpu-memory-and-synchronization) · [GL4ES and ANGLE](#polymer-on-the-compatibility-path) · [Renderer diagnostics](#identifying-the-active-renderer) · [Portals](#projecting-a-sector-opening) · [Voxels](#ion-fury-voxel-meshes-and-light-passes)
 
@@ -171,6 +171,20 @@ max(ceilingA, ceilingB) < eyeZ < min(floorA, floorB)
 
 If it passes, the neighbor inherits the current bounds. The [sector walk](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L2338-L2345) applies the same exception. The [regression test](TESTING.md#polymer-portal-control) moves the eye through x = 83,182 → 83,181 → 83,180 at y = −82,375 and z = −649. At the middle position the test retained 386 candidate sectors. Bypassing the check left one. The frames on either side matched across runs.
 
+### Vertical wall junctions
+
+Two wall panels can share a vertical line but end at different heights. The rasterizer sees one long edge against two shorter ones. If the projected endpoints round differently, a pixel can miss both triangles. In [Ion Fury, wall 2720](TESTING.md#first-frame-after-a-turn) exposed the background for exactly that reason.
+
+I [walk the walls connected at the corner](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.24-beta/source/build/src/polymer.cpp#L2897-L2953) through reciprocal `nextwall` links. Matching coordinates alone would join rooms stacked at the same XY position. I evaluate each sector’s floor and ceiling at that point with `getzsofslope` at draw time, so moving sectors and sloped planes contribute their current heights.
+
+I discard endpoints and duplicates, sort the remaining heights along the edge and [split the two original triangles](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.24-beta/source/build/src/polymer.cpp#L2955-L2989). At height `y` the new texture coordinates are `UV₀ + (UV₁ − UV₀) × (y − y₀) / (y₁ − y₀)`. Keeping the original diagonal preserves the interpolation on each side. The [geometry test](../scripts/test-polymer-walls.py) checks winding, area and UVs.
+
+### Polymer map updates
+
+A material change can send Polymer back through its vertex update code even when a wall has stayed still. On Apple OpenGL I [keep a CPU copy of the map buffer](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.24-beta/source/build/src/polymer.cpp#L113-L148). For a range within that copy, I compare the bytes at the requested offset. Equal bytes end the update. A difference updates the copy and sends the range to `glBufferSubData`. Replacing the board releases the copy.
+
+This costs one extra map buffer in CPU memory. On ANGLE Metal, Polymer stages the map once and normally draws these planes from client arrays. I release the staging copy after the initial upload. The [timing probe](TESTING.md#map-buffer-writes) counts only updates to this shared map buffer.
+
 ### Ion Fury voxel meshes and light passes
 
 The voxel assets belong to the game. EDuke32’s [`vox2poly`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/voxmodel.cpp#L428-L675) checks six face directions. A face is exposed when the cell is solid and its neighbor along that axis is empty. Matching runs across scanlines become coplanar rectangles. The first pass counts rectangles for atlas packing. The second emits textured quads. A solid 2 × 2 × 2 block has 24 exposed unit faces, which merge to six rectangular faces under this rule.
@@ -196,3 +210,9 @@ When the first candidate reaches a mesh, [`polymer_bindvoxelnormals`](https://gi
 The mesh therefore needs 104 bytes per quad before lighting and 152 with cached normals, excluding the atlas, CPU copies and driver allocation overhead. [The draw loop](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/polymer.cpp#L5256-L5288) submits six indices per quad per pass. It runs once with zero lights and limits additional passes with `pr_maxlightpasses`. [`voxvbofree`](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.21-beta/source/build/src/voxmodel.cpp#L398-L426) releases the normal buffer with the mesh.
 
 I tested [sprite replacement](TESTING.md#polymer-voxel-check) and [dynamic lighting](TESTING.md#controlled-light-on-voxel-models) separately. The original medkit camera had no dynamic light affecting the models. The second test keeps the meshes on, adds one point light in a temporary build and suppresses only the voxel light contribution for the control frame.
+
+### Reusing a voxel in another renderer
+
+Polymost swaps the texture coordinates in its indexed shader. Polymer expects the original axes. I [record the orientation of the uploaded texture](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.24-beta/source/build/src/voxmodel.cpp#L1049-L1068) and upload the indices again when the next renderer needs a different layout. There is a second case when the engine invalidates a texture. A driver can immediately return the deleted texture’s numeric name. I clear the old binding from every tracked texture unit so the next bind reaches the driver. Buffer names need the same treatment.
+
+An ordinary sprite still has artwork when its KVX mesh is unavailable. A voxel slab stores a model number in `picnum`. Drawing that number as a tile would select unrelated artwork, so I [handle the two cases separately](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.24-beta/source/build/src/polymer.cpp#L1758-L1784). [Regression test](TESTING.md#voxel-resources)

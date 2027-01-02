@@ -18,22 +18,24 @@ Sorting overlapping sprites by texture can change the image. On Apple silicon I 
 </table>
 
 <p align="center">
-  <a href="https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/EDuke32-Metal-0.1.23-beta-macOS-app.zip"><img src="docs/images/download-mac.svg" width="214" height="42" alt="Download the Mac app as a ZIP"></a>
+  <a href="https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/EDuke32-Metal-0.1.24-beta-macOS-app.zip"><img src="docs/images/download-mac.svg" width="214" height="42" alt="Download the Mac app as a ZIP"></a>
   <br>
-  0.1.23 Beta · Apple silicon · macOS 14 or later
+  0.1.24 Beta · Apple silicon · macOS 14 or later
 </p>
 
 ## Run the app
 
-I tested [0.1.23 on a Mac mini (M4 Pro)](docs/TESTING.md#eduke32-r10676). My [MacBook Air (M3) test](docs/TESTING.md#macbook-air-m3) used 0.1.22 and *Ion Fury* at 1920 × 1080 in native Polymost and Polymer.
+I tested [0.1.24 on a Mac mini (M4 Pro)](docs/TESTING.md#build-25). My [MacBook Air (M3) test](docs/TESTING.md#macbook-air-m3) used 0.1.22 and *Ion Fury* at 1920 × 1080 in native Polymost and Polymer.
 
 Unzip the app, open **EDuke32 Metal Beta.app** and select your game folder. Use **Polymost** for native Metal, **Polymer** for dynamic lights or **Polymost ANGLE (Mods)** for replacement textures and models. VoidSW uses ANGLE for both hardware modes.
 
-Supply your own game files. The app is ad hoc signed and has no Apple notarization. [First launch](docs/QUICKSTART.md) · [Four fixes in 0.1.23](docs/RELEASES.md#four-fixes-in-0123) · [Voxels and bridges for r10673](docs/UPSTREAM-PROPOSAL.md)
+Supply your own game files. The app is ad hoc signed and has no Apple notarization. [First launch](docs/QUICKSTART.md) · [Four changes in 0.1.24](docs/RELEASES.md#four-changes-in-0124) · [Voxels and bridges for r10673](docs/UPSTREAM-PROPOSAL.md)
 
 ## Ion Fury voxels in Polymer
 
 In [EDuke32 r10673](docs/UPSTREAM-PROPOSAL.md#desktop-gl-control), the medkit stayed a flat sprite when I enabled voxels in Polymer. *Ion Fury* supplies the models. I reused EDuke32’s [`vox2poly`](docs/RENDERING.md#ion-fury-voxel-meshes-and-light-passes) to merge exposed faces into textured quads at startup. Polymer draws the mesh using the sprite’s pivot, scale and orientation.
+
+Polymost and Polymer read indexed textures along different axes. In 0.1.24 I update the texture layout when the renderer changes. The [resource test](docs/TESTING.md#voxel-resources) checks both layouts and uses a driver stub to force immediate reuse of a deleted texture name.
 
 Start in **Polymer (ANGLE Metal)**. Walk around a medkit and toggle **Options → Display Setup → Voxels**.
 
@@ -165,17 +167,21 @@ I timed both Polymost paths in the same 0.1.21 executable on an M4 Pro. Each ent
 
 ## Build and verify
 
-I built **0.1.23 Beta (build 24)** from [EDuke32 r10676](https://voidpoint.io/terminx/eduke32/-/commit/1ca05156a456ee0a60a6a0cb1c73c814369bea8c). [Three upstream changes](docs/TESTING.md#eduke32-r10676) update texture lookup, decoder waits and CON iteration. I isolated [two player enumeration fixes and two audio fixes](docs/RELEASES.md#four-fixes-in-0123) so each can be reviewed and applied independently.
+I built **0.1.24 Beta (build 25)** on [EDuke32 r10676](https://voidpoint.io/terminx/eduke32/-/commit/1ca05156a456ee0a60a6a0cb1c73c814369bea8c). I kept [four patches](docs/RELEASES.md#four-changes-in-0124) separate so you can test each one against the 0.1.23 port. The checks include [the first frame after a turn](docs/TESTING.md#first-frame-after-a-turn) and [two launches of each signed app](docs/TESTING.md#launcher-and-appkit).
 
-[0.1.23 source](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/EDuke32-Metal-0.1.23-beta-source.tar.gz) · [SHA-256](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.23-beta/SHA256SUMS) · [Release notes](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.23-beta) · [All builds and patches](docs/RELEASES.md)
+[0.1.24 source](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/EDuke32-Metal-0.1.24-beta-source.tar.gz) · [SHA-256](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/SHA256SUMS) · [Release notes](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.24-beta) · [All builds and patches](docs/RELEASES.md)
 
 Install the [arm64 build dependencies](docs/BUILD.md) and run these [CI checks](https://github.com/ale-ehp/eduke32-metal/actions/workflows/macos.yml) from this checkout. They need no game data.
 
 ```sh
 shasum -c vendor/source-sha256.txt
 ./build-metal.sh
+python3 -B scripts/test-launcher-archives.py
 python3 -B scripts/test-metal-audio.py
 python3 -B scripts/test-upstream-10676.py
+python3 -B scripts/test-voxel-resources.py
+python3 -B scripts/test-polymer-uploads.py
+python3 -B scripts/test-polymer-walls.py
 python3 -B scripts/test-rotating-bridge.py
 ```
 

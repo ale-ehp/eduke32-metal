@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from engine_profiles import ENGINE_ID, QA_CONTROLS, DUKE_CONTROLS, verify_engine
 
@@ -30,6 +30,7 @@ qa = load_script("qa-metal")
 returns = load_script("qa-metal-returns")
 voxel_light = load_script("qa-voxel-light")
 atomic = load_script("duke-atomic-tour")
+fury = load_script("ion-fury-tour")
 
 
 class MetalQA(unittest.TestCase):
@@ -37,6 +38,28 @@ class MetalQA(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_fury_tour_checks_the_backend_and_gpu_errors_after_a_jump(self):
+        log = "no input focus\nAudio output disabled\nActive renderer - Polymost\n"
+        with self.assertRaisesRegex(SystemExit, "direct Metal frame"):
+            fury.check_backend(log, 3)
+        fury.check_backend(log + "direct Metal frame 7", 3)
+        with self.assertRaisesRegex(SystemExit, "Initializing Polymer"):
+            fury.check_backend(log, 4)
+        fury.check_backend(log + "Initializing Polymer subsystem", 4)
+        proc = Mock()
+        proc.poll.return_value = None
+        target = self.root / "tour.log"
+        target.write_text(log)
+        self.assertEqual(fury.checked_log(self.root, proc), log)
+        for marker in ("Metal room command:", "ANGLE GLES validation:", "ERROR|"):
+            target.write_text(log + marker + " failure\n")
+            with self.assertRaises(SystemExit):
+                fury.checked_log(self.root, proc)
+        target.write_text(log)
+        proc.poll.return_value = 0
+        with self.assertRaisesRegex(SystemExit, "Engine exited"):
+            fury.checked_log(self.root, proc)
 
     def test_build_profiles_reject_a_swapped_engine_or_missing_qa_hook(self):
         engine = self.root / "eduke32"

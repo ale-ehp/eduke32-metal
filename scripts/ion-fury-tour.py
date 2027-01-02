@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Play Ion Fury and Aftershock in one EDuke32 process using a separate CON module."""
 import argparse
+import hashlib
 import os
 import re
 import zipfile
@@ -323,6 +324,25 @@ def run(session, engine, data, start, seconds, hidden=False, menu=False, rendere
     return proc
 
 
+def checked_log(session, proc):
+    log = (session / "tour.log").read_text(errors="replace")
+    if proc.poll() is not None:
+        raise SystemExit("Engine exited during tour\n" + log[-900:])
+    for marker in ("ERROR|", "fullscreen=1", "Metal room command:", "ANGLE GLES validation:",
+                   "Tour QA stale wall origins", "Tour paused - restore", "Could not build voxel mesh"):
+        if marker in log:
+            raise SystemExit(next(line for line in log.splitlines() if marker in line))
+    return log
+
+
+def check_backend(log, renderer):
+    # Both Polymost paths report rendmode 3. Check what actually drew a frame.
+    backend = "direct Metal frame" if renderer == 3 else "Initializing Polymer subsystem"
+    for marker in (backend, "no input focus", "Audio output disabled"):
+        if marker not in log:
+            raise SystemExit(f"Missing tour evidence: {marker}")
+
+
 def check(engine, data, menu, god=False, renderer=3):
     """Use the same module. Hidden runs never take over the active tour."""
     with tempfile.TemporaryDirectory(prefix="fury-test-") as name:
@@ -332,13 +352,7 @@ def check(engine, data, menu, god=False, renderer=3):
         try:
             deadline = time.monotonic() + 100
             while time.monotonic() < deadline:
-                log = (session / "tour.log").read_text(errors="replace")
-                if proc.poll() is not None or "ERROR|" in log or "fullscreen=1" in log:
-                    raise SystemExit(log[-1500:])
-                if "Tour QA stale wall origins" in log:
-                    raise SystemExit("Incorrect wall coordinates on level entry\n" + log[-900:])
-                if "Tour paused - restore" in log:
-                    raise SystemExit("Renderer changed during the tour\n" + log[-900:])
+                log = checked_log(session, proc)
                 if "no input focus" not in log:
                     time.sleep(0.2)
                     continue
@@ -346,24 +360,27 @@ def check(engine, data, menu, god=False, renderer=3):
                     paused = status(session)
                     jump(session, 41)
                     time.sleep(5)
-                    log = (session / "tour.log").read_text(errors="replace")
+                    log = checked_log(session, proc)
+                    check_backend(log, renderer)
                     if (paused[0] != 1 or not 0 < paused[1] < 180 or status(session) != paused
-                            or log.count("Entering: ") != 1 or proc.poll() is not None):
+                            or log.count("Entering: ") != 1):
                         raise SystemExit("Menu did not hold the timer and the jump")
                     print("PASS menu pause", paused)
                     return
                 if not menu and "Tour complete" in log:
+                    check_backend(log, renderer)
                     steps = [int(n) for n in re.findall(r"Tour (\d+)/44", log)]
                     if steps != list(range(1, 45)) or status(session) != (44, TICKS):
                         raise SystemExit(f"Unexpected tour sequence {steps}")
                     if god and log.count("God mode on") != len(MAPS):
                         raise SystemExit("God mode did not persist across all 44 levels")
                     expected = "Polymer" if renderer == 4 else "Polymost"
-                    if log.count(f"Active renderer - {expected}") != log.count("Entering: "):
+                    if (log.count("Entering: ") < len(MAPS)
+                            or log.count(f"Active renderer - {expected}") != log.count("Entering: ")):
                         raise SystemExit(f"Missing in-game confirmation of {expected}")
                     print(f"PASS {expected} on every level entry")
                     meshes = re.search(r"Generated 3D meshes for ([1-9]\d*) voxels", log)
-                    if not meshes or "'r_voxels' is '1'" not in log or "Could not build voxel mesh" in log:
+                    if not meshes or "'r_voxels' is '1'" not in log:
                         raise SystemExit("Voxel replacements are missing or disabled")
                     print(f"PASS {meshes[1]} voxel meshes with replacements enabled")
                     if log.count("Tour QA wall origins OK") != len(MAPS):
@@ -373,10 +390,11 @@ def check(engine, data, menu, god=False, renderer=3):
                         raise SystemExit("Unexpected forced return to Nukage Nightmare")
                     if re.findall(r"Tour QA movement OK (\d+)", log) != ["9", "11"]:
                         raise SystemExit("Movement failed after the Nukage Nightmare hub return")
-                    print("PASS native 10 -> 9 without a bounce, movement on 9 and 11")
+                    print("PASS simulated hub exit 10 -> 9, movement on 9 and 11")
                     jump(session, 12)
                     time.sleep(2)
-                    if status(session)[0] not in (12, 13):
+                    after = checked_log(session, proc)
+                    if status(session)[0] not in (12, 13) or after.count("Entering: ") <= log.count("Entering: "):
                         raise SystemExit("Direct jump failed")
                     print("PASS all 44 levels and direct jump")
                     return
@@ -430,6 +448,7 @@ def main():
             parser.error(f"Missing campaign data including {sorted(missing)[0]}")
     renderer = 4 if args.renderer == "polymer" else 3
     if args.check:
+        print("QA engine SHA-256", hashlib.sha256(binary.read_bytes()).hexdigest(), flush=True)
         check(engine, data, True, args.god, renderer)
         check(engine, data, False, args.god, renderer)
         return

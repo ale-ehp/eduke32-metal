@@ -33,7 +33,7 @@ Try a medkit in *The Washington Institute*. Walk around it and compare the edges
 
 ## Shadow Warrior
 
-Choose the original `SW.GRP` or the folder containing it. The launcher follows symbolic links to the archive and its folder.
+Choose the original `SW.GRP` or the folder containing it. The launcher follows symbolic links to the archive and its folder. With Shadow Warrior active, hold **Option (⌥)** at launch for **Play Shadow Warrior** or **Choose Game**. VoidSW handles video settings in the game.
 
 VoidSW uses GL4ES and ANGLE Metal for both hardware renderers. In **Options → Screen Menu**, choose 8-bit **Colour** for Classic. For Polymost, choose 32-bit **Colour** with **Polymer** off. For Polymer, choose 32-bit **Colour** and turn **Polymer** on. Choose **Apply Settings**. The VoidSW console accepts `setrendermode 0`, `setrendermode 3` or `setrendermode 4` for Classic, Polymost and Polymer, respectively.
 

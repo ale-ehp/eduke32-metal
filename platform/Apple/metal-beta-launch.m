@@ -436,13 +436,29 @@ static int launchGame(int argc, char **argv, BOOL optionHeld, BOOL helper, NSDic
         }
         if (chooseFromSetup)
             dialogPolicy = NSApplicationActivationPolicyAccessory;
+        NSDictionary *saved = [NSDictionary dictionaryWithContentsOfURL:prefs];
+        NSString *active = [saved[@"Game"] isKindOfClass:NSString.class] ? saved[@"Game"] : nil;
+        NSDictionary *requested = nil;
+        BOOL cancelled = NO;
         if (!checkDependencies && optionHeld && !choose && !showDependencies && !chooseAudio && !forceSetup)
         {
             if (!EDuke32PrepareLauncherDialog())
                 return 0;
+            // --game-data can override the saved game in either direction.
+            if (explicitURL)
+            {
+                requested = selectionAt(explicitURL, &cancelled);
+                if (cancelled)
+                    return 0;
+            }
             NSAlert *options = [NSAlert new];
             options.messageText = BetaName;
-            [options addButtonWithTitle:@"Startup Setup…"];
+            // VoidSW is built without the EDuke32 startup window.
+            NSString *target = explicitURL ? requested[@"Game"] : active;
+            BOOL const voidsw = [target isEqual:@"ShadowWarrior"];
+            if (voidsw)
+                options.informativeText = @"In Shadow Warrior, change video settings under Options → Screen Menu.";
+            [options addButtonWithTitle:voidsw ? @"Play Shadow Warrior" : @"Startup Setup…"];
             [options addButtonWithTitle:@"Choose Game"];
             [options addButtonWithTitle:@"Dependencies…"];
             [options addButtonWithTitle:@"Audio Output…"];
@@ -450,8 +466,10 @@ static int launchGame(int argc, char **argv, BOOL optionHeld, BOOL helper, NSDic
             NSModalResponse choice = [options runModal];
             if (choice == NSAlertFirstButtonReturn + 4 || choice == NSModalResponseAbort)
                 return 0;
-            forceSetup = choice == NSAlertFirstButtonReturn;
+            forceSetup = !voidsw && choice == NSAlertFirstButtonReturn;
             choose = choice == NSAlertSecondButtonReturn;
+            if (choose)
+                explicitURL = nil;
             showDependencies = choice == NSAlertThirdButtonReturn;
             chooseAudio = choice == NSAlertFirstButtonReturn + 3;
         }
@@ -474,9 +492,7 @@ static int launchGame(int argc, char **argv, BOOL optionHeld, BOOL helper, NSDic
             }
         }
 
-        NSDictionary *saved = [NSDictionary dictionaryWithContentsOfURL:prefs];
         NSDictionary<NSString *, NSString *> *archives = registeredArchives(saved);
-        NSString *active = [saved[@"Game"] isKindOfClass:NSString.class] ? saved[@"Game"] : nil;
         NSString *activeArchive = active ? archives[active] : nil;
         if (chooseFromSetup)
         {
@@ -485,8 +501,7 @@ static int launchGame(int argc, char **argv, BOOL optionHeld, BOOL helper, NSDic
             activeArchive = environment[@"EDUKE32_METAL_BETA_ACTIVE_ARCHIVE"];
         }
         NSDictionary *current = validGame(active, activeArchive);
-        BOOL cancelled = NO;
-        NSDictionary *cfg = explicitURL ? selectionAt(explicitURL, &cancelled) : choose ? nil : current;
+        NSDictionary *cfg = explicitURL ? (requested ?: selectionAt(explicitURL, &cancelled)) : choose ? nil : current;
         if (needsDialog)
             return 0;
         if (explicitURL && !cfg)

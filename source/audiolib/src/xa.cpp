@@ -1,3 +1,4 @@
+// Modified for the EDuke32 Metal beta on 2027-01-02.
 
 /**
  * PlayStation XA (ADPCM) source support for MultiVoc
@@ -417,7 +418,7 @@ int MV_PlayXA(char *ptr, uint32_t length, int loopstart, int loopend, int pitcho
        return MV_SetErrorCode(MV_NotInstalled);
 
    // Request a voice from the voice pool
-   auto voice = MV_AllocVoice(priority, sizeof(xa_data));
+   auto voice = MV_AllocVoice(priority, sizeof(xa_data), FMT_XA);
 
    if (voice == nullptr)
        return MV_SetErrorCode(MV_NoVoices);

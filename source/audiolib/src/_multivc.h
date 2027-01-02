@@ -240,7 +240,7 @@ static FORCE_INLINE int MV_SetErrorCode(int status)
 void MV_PlayVoice(VoiceNode *voice);
 int  MV_StartDecoder(VoiceNode *voice, int (*decode)(VoiceNode *));
 
-VoiceNode *MV_AllocVoice(int priority, uint32_t allocsize = 0);
+VoiceNode *MV_AllocVoice(int priority, uint32_t allocsize = 0, wavefmt_t format = FMT_UNKNOWN);
 
 void MV_SetVoiceMixMode(VoiceNode *voice);
 void MV_SetVoiceVolume(VoiceNode *voice, int vol, int left, int right, fix16_t volume);
@@ -259,6 +259,7 @@ void MV_ReleaseVorbisVoice(VoiceNode *voice);
 void MV_ReleaseFLACVoice(VoiceNode *voice);
 void MV_ReleaseXAVoice(VoiceNode *voice);
 void MV_ReleaseXMPVoice(VoiceNode *voice);
+void MV_FreeXMPVoice(VoiceNode *voice);
 
 #ifdef HAVE_XMP
 extern int MV_XMPInterpolation;

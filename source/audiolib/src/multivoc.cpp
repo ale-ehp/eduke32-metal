@@ -232,7 +232,7 @@ static void MV_FreeHandle(VoiceNode* voice)
     voice->handle = 0;
     voice->length = 0;
     voice->sound = nullptr;
-    voice->wavetype = FMT_UNKNOWN;
+    // A cached decoder buffer keeps its format until the next allocation.
     LL::Move(voice, &VoicePool);
 }
 
@@ -517,22 +517,25 @@ static inline VoiceNode *MV_GetLowestPriorityVoice(void)
     return voice;
 }
 
-static inline void MV_FinishAllocation(VoiceNode* voice, uint32_t const allocsize)
+// Only idle voices retain decoder-owned memory. MV_CleanupVoice clears
+// borrowed PCM pointers and closes the active stream before returning a slot.
+static void MV_FreeCachedBuffer(VoiceNode *voice)
 {
-    if (voice->rawdataptr != nullptr && voice->rawdatasiz == allocsize)
+    if (!voice->rawdataptr)
         return;
-    else if (voice->rawdataptr != nullptr && voice->wavetype >= FMT_VORBIS)
-    {
-        // this is sort of a hack... wavetypes less than FMT_VORBIS never do their own allocations, so don't bother trying to free them
-        ALIGNED_FREE_AND_NULL(voice->rawdataptr);
-    }
 
-    voice->rawdatasiz = allocsize;
-    voice->rawdataptr = Xaligned_alloc(16, allocsize);
-    Bmemset(voice->rawdataptr, 0, allocsize);
+#ifdef HAVE_XMP
+    if (voice->wavetype == FMT_XMP)
+    {
+        MV_FreeXMPVoice(voice);
+        return;
+    }
+#endif
+    ALIGNED_FREE_AND_NULL(voice->rawdataptr);
+    voice->rawdatasiz = 0;
 }
 
-VoiceNode *MV_AllocVoice(int priority, uint32_t allocsize /* = 0 */)
+VoiceNode *MV_AllocVoice(int priority, uint32_t allocsize, wavefmt_t format)
 {
     MV_Lock();
 
@@ -572,8 +575,14 @@ VoiceNode *MV_AllocVoice(int priority, uint32_t allocsize /* = 0 */)
     voice->task = {};  // A finished task stays until here, so a reused voice doesn't see its old result.
     MV_Unlock();
 
-    if (allocsize)
-        MV_FinishAllocation(voice, allocsize);
+    if (voice->wavetype != format || voice->rawdatasiz != allocsize)
+        MV_FreeCachedBuffer(voice);
+    if (allocsize && !voice->rawdataptr)
+    {
+        voice->rawdatasiz = allocsize;
+        voice->rawdataptr = Xaligned_calloc(16, 1, allocsize);
+    }
+    voice->wavetype = FMT_UNKNOWN;
 
     return voice;
 }
@@ -908,6 +917,8 @@ int MV_GetReverseStereo(void) { return MV_ReverseStereo; }
 
 static void MV_FreeVoicePool(void)
 {
+    for (auto voice = VoicePool.next; voice != &VoicePool; voice = voice->next)
+        MV_FreeCachedBuffer(voice);
     LL::Reset((VoiceNode*) &VoiceList);
     LL::Reset((VoiceNode*) &VoicePool);
     for (int i = 0; i < MV_MaxVoices; ++i)

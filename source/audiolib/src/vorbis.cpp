@@ -343,7 +343,7 @@ int MV_PlayVorbis(char *ptr, uint32_t length, int loopstart, int loopend, int pi
     if (!MV_Installed)
         return MV_SetErrorCode(MV_NotInstalled);
 
-    auto voice = MV_AllocVoice(priority, sizeof(vorbis_data));
+    auto voice = MV_AllocVoice(priority, sizeof(vorbis_data), FMT_VORBIS);
     if (voice == nullptr)
         return MV_SetErrorCode(MV_NoVoices);
 

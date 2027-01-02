@@ -92,7 +92,7 @@ int MV_PlayXMP(char *ptr, uint32_t length, int loopstart, int loopend, int pitch
         return MV_SetErrorCode(MV_NotInstalled);
 
     // Request a voice from the voice pool
-    auto voice = MV_AllocVoice(priority, sizeof(xmp_data));
+    auto voice = MV_AllocVoice(priority, sizeof(xmp_data), FMT_XMP);
     if (voice == nullptr)
         return MV_SetErrorCode(MV_NoVoices);
 
@@ -162,9 +162,13 @@ void MV_ReleaseXMPVoice(VoiceNode * voice)
     xmp_end_player(xd->ctx);
     xmp_release_module(xd->ctx);
 
-    if (MV_LazyAlloc)
-        return;
+    if (!MV_LazyAlloc)
+        MV_FreeXMPVoice(voice);
+}
 
+void MV_FreeXMPVoice(VoiceNode *voice)
+{
+    auto xd = (xmp_data *)voice->rawdataptr;
     xmp_free_context(xd->ctx);
     voice->rawdataptr = nullptr;
     voice->rawdatasiz = 0;

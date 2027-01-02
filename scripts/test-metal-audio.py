@@ -88,11 +88,44 @@ int checkAudio(char mode)
         if (!MV_VoicePlaying(h) || MV_Kill(h) != MV_Ok || callbacks != 3)
             return 46;
     }
-    else if (mode == 'k')
+    else if (mode == 'c')
+    {
+        // Empty ProTracker fixture. No instruments, events or samples.
+        char module[1084 + 1024]{};
+        module[950] = 1;
+        Bmemcpy(module + 1080, "M.K.", 4);
+        MV_LazyAlloc = 1;
+        void *cached = nullptr;
+        for (int attempt = 0; attempt < 3; ++attempt)
+        {
+            int h = MV_PlayXMP(module, sizeof(module), -1, -1, 0, 255, 255, 255, 1, fix16_one, 0);
+            if (h != 1 || MV_Voices->task.get() != MV_Ok)
+                return 51;
+            MV_ServiceVoc();
+            if (!MV_VoicePlaying(h) || MV_Kill(h) != MV_Ok || !MV_Voices->rawdataptr)
+                return 52;
+            if (attempt == 0)
+                cached = MV_Voices->rawdataptr;
+            if (attempt == 1)
+            {
+                if (cached != MV_Voices->rawdataptr)
+                    return 53;
+                auto voice = MV_AllocVoice(1);
+                if (!voice || voice->rawdataptr || voice->rawdatasiz)
+                    return 54;
+                MV_PlayVoice(voice);
+                MV_Kill(voice->handle, false);
+            }
+        }
+        if (callbacks != 3)
+            return 55;
+    }
+    else if (mode == 'k' || mode == 'm')
     {
         MV_Lock();
-        auto voice = MV_AllocVoice(1);
-        voice->priority = 1;
+        int const priority = mode == 'm' ? MV_MUSIC_PRIORITY : 1;
+        auto voice = MV_AllocVoice(priority);
+        voice->priority = priority;
         async::event_task<int> pending;
         voice->task = pending.get_task().share();
         std::thread worker([&]{
@@ -100,6 +133,14 @@ int checkAudio(char mode)
             pending.set(MV_Ok);
         });
         int result = MV_KillAllVoices(false);
+        if (mode == 'm')
+        {
+            // Ordinary stop-all preserves music. The shutdown path drains it.
+            if (result != MV_Ok || MV_Handles[0] != voice)
+                result = MV_Error;
+            else
+                result = MV_StopVoices(false, true);
+        }
         bool stopped = MV_Handles[0] == nullptr && LL::Empty(&VoiceList);
         MV_Unlock();
         worker.join();
@@ -130,6 +171,12 @@ int checkAudio(char mode)
 
 def instrument(name, text, sw):
     if name == "multivoc":
+        destroy = "        MV_Voices[i].~VoiceNode();"
+        text = replace_once(text, destroy, """    {
+        if (MV_Voices[i].rawdataptr)
+            _Exit(56);
+        MV_Voices[i].~VoiceNode();
+    }""")
         return text + AUDIO
     anchor = "    engineSetupLogging(argc, argv);"
     text = replace_once(text, '#include "build.h"', '#include "build.h"\n#include "fx_man.h"')
@@ -148,7 +195,7 @@ def main():
             raise SystemExit(f"Audio regression probe failed (exit {proc.returncode})\n{log[-1800:]}")
         print("PASS audio startup failure, silent retry and shutdown")
         env["EDUKE32_AUDIO_DISABLED"] = "1"
-        for case in ("xmp", "vorbis", "kill-pending-effect", "release-task"):
+        for case in ("xmp", "vorbis", "cache-reuse", "kill-pending-effect", "music-shutdown", "release-task"):
             proc = subprocess.run([probe, case], cwd=tmp, env=env, capture_output=True, text=True, timeout=15)
             if proc.returncode:
                 raise SystemExit(f"{case} failed (exit {proc.returncode})\n{(proc.stdout + proc.stderr)[-1500:]}")

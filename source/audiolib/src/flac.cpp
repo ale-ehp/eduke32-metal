@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2027-01-02.
+
 /*
  Copyright (C) 2009 Jonathon Fowler <jf@jonof.id.au>
 
@@ -426,7 +428,7 @@ int MV_PlayFLAC(char *ptr, uint32_t length, int loopstart, int loopend, int pitc
         return MV_SetErrorCode(MV_NotInstalled);
 
     // Request a voice from the voice pool
-    auto voice = MV_AllocVoice(priority, sizeof(flac_data));
+    auto voice = MV_AllocVoice(priority, sizeof(flac_data), FMT_FLAC);
     if (voice == nullptr)
         return MV_SetErrorCode(MV_NoVoices);
 

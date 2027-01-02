@@ -27,7 +27,7 @@ I applied three upstream commits in order. The [regression test](../scripts/test
 
 I also stop a Vorbis loop if a seek fails or returns no samples. I apply XMP interpolation at the next tracker frame so a setting changed during loading reaches the new voice. The [audio tests](../scripts/test-metal-audio.py) exercise failure, reuse and shutdown with SDL’s dummy device. They do not measure physical output latency.
 
-**Game checks.** With each renderer I entered [41 Atomic maps](#atomic-map-tour) and [28 Ion Fury campaign maps plus 16 Aftershock maps](#playable-ion-fury-tour). The automated tour forces transitions. It checks level entry, wall origins and the selected mode. I tested Arrange separately. I did not replay the campaigns on 0.1.23.
+**Game checks.** With each renderer I entered [41 Atomic maps](#atomic-map-tour) and [28 Ion Fury campaign maps plus 16 Aftershock maps](#playable-ion-fury-tour). The automated Ion Fury tour forces transitions. It checks level entry, wall origins and the selected mode. I tested Arrange separately on `maps/arrange/z3a4.map`. I did not replay the campaigns on 0.1.23.
 
 **Earlier saves.** I built the [0.1.22 QA engine](https://github.com/ale-ehp/eduke32-metal/tree/v0.1.22-beta) and made two autosaves on `z3a4.map`. In 0.1.23 QA I required a successful load and a completed five-second offscreen camera run in both native Polymost and Polymer. All four passed. I tested these two files only.
 

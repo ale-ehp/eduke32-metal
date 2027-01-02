@@ -39,7 +39,7 @@ class MetalQA(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def test_fury_tour_checks_the_backend_and_gpu_errors_after_a_jump(self):
+    def test_fury_tour_checks_the_backend_and_gpu_errors(self):
         log = "no input focus\nAudio output disabled\nActive renderer - Polymost\n"
         with self.assertRaisesRegex(SystemExit, "direct Metal frame"):
             fury.check_backend(log, 3)
@@ -60,6 +60,34 @@ class MetalQA(unittest.TestCase):
         proc.poll.return_value = 0
         with self.assertRaisesRegex(SystemExit, "Engine exited"):
             fury.checked_log(self.root, proc)
+
+    def test_fury_tour_rejects_a_gpu_error_after_the_last_jump(self):
+        # The sequence has already passed. Only the log update at the jump
+        # distinguishes this run from a successful tour.
+        def launch(session, *args, **kwargs):
+            log = ("no input focus\nAudio output disabled\ndirect Metal frame 7\n"
+                   "Generated 3D meshes for 260 voxels\n'r_voxels' is '1'\n")
+            for n in range(1, 45):
+                title = "Nukage Nightmare" if n == 10 else str(n)
+                log += (f"Tour {n}/44\nEntering: {title}\nActive renderer - Polymost\n"
+                        "Tour QA wall origins OK\n")
+            log += "Tour QA movement OK 9\nTour QA movement OK 11\nTour complete\n"
+            (session / "tour.log").write_text(log)
+            (session / "ion-time.bin").write_bytes(struct.pack("<hh", 44, fury.TICKS))
+            proc = Mock()
+            proc.poll.return_value = None
+            return proc
+
+        def jump(session, level):
+            self.assertEqual(level, 12)
+            (session / "ion-time.bin").write_bytes(struct.pack("<hh", level, 1))
+            with (session / "tour.log").open("a") as log:
+                log.write("Entering: 12\nMetal room command: simulated error\n")
+
+        with patch.object(fury, "run", side_effect=launch), patch.object(fury, "jump", side_effect=jump), \
+                patch.object(fury.time, "sleep"), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(SystemExit, "Metal room command: simulated error"):
+            fury.check(None, None, False)
 
     def test_build_profiles_reject_a_swapped_engine_or_missing_qa_hook(self):
         engine = self.root / "eduke32"

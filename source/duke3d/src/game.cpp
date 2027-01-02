@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-18, 2026-12-24, 2026-12-30.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-18, 2026-12-24, 2026-12-30, 2027-01-02.
 
 //-------------------------------------------------------------------------
 /*
@@ -6947,9 +6947,9 @@ int app_main(int argc, char const* const* argv)
     for (int i=0; i<MAXPLAYERS; i++)
         G_MaybeAllocPlayer(i);
 
-    G_Startup(); // a bunch of stuff including compiling cons
-
+    // EVENT_INIT can enumerate players while G_Startup compiles the scripts.
     g_player[0].playerquitflag = 1;
+    G_Startup(); // a bunch of stuff including compiling cons
 
     auto &myplayer = *g_player[myconnectindex].ps;
 

@@ -163,6 +163,29 @@ int checkPlayers()
 """
 
 
+def startup_probe(text):
+    # Exercise the actual order of slot allocation, flags and EVENT_INIT.
+    # Skip networking and run just the script compiler from G_Startup.
+    start = text.index("    numplayers = 1;\n    g_mostConcurrentPlayers")
+    end = text.index("    auto &myplayer =", start)
+    setup = replace_once(text[start:end], "    Net_GetPackets();", "")
+    setup = replace_once(setup, "G_Startup();", "G_CompileScripts();")
+    return r"""
+int checkStartup(int players)
+{
+#ifndef DEBUG_MAIN_ARRAYS
+    static spritetype sprites[MAXSPRITES];
+    sprite = sprites;
+#endif
+    g_scriptNamePtr = Xstrdup("test.con");
+    ud.multimode = players;
+    g_fakeMultiMode = players > 1;
+""" + setup + r"""
+    return Gv_GetVarByLabel("Count", -1, 0, 0) == players ? 0 : 34;
+}
+"""
+
+
 def instrument(name, text, sw):
     if name == "polymost":
         target = "int32_t polymost_maskWallHasTranslucency("
@@ -174,16 +197,18 @@ def instrument(name, text, sw):
     if name == "multivoc":
         return text + AUDIO
     if name == "game":
-        return text + PLAYERS
+        return text + PLAYERS + startup_probe(text)
     anchor = "    engineSetupLogging(argc, argv);"
     return replace_once(text, anchor, anchor + r"""
-    extern int checkArt(), checkDecoder(), checkPlayers();
+    extern int checkArt(), checkDecoder(), checkPlayers(), checkStartup(int);
     if (argc != 2) return 1;
     switch (argv[1][0])
     {
         case 'a': return checkArt();
         case 'd': return checkDecoder();
         case 'p': return checkPlayers();
+        case 's': return checkStartup(1);
+        case 'f': return checkStartup(3);
     }
     return 2;
 """)
@@ -200,7 +225,7 @@ def main():
         probe = build_probe(Path(tmp) / "checks", False, sources, instrument, qa=False)
         (Path(tmp) / "test.con").write_text(CON)
         env = dict(os.environ, EDUKE32_AUDIO_DISABLED="1", SDL_AUDIODRIVER="dummy", SDL_MAC_BACKGROUND_APP="1")
-        for case in ("art", "decoder", "players"):
+        for case in ("art", "decoder", "players", "single-init", "fake-multi-init"):
             run = subprocess.run([probe, case], cwd=tmp, env=env, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, text=True, timeout=15)
             if run.returncode:

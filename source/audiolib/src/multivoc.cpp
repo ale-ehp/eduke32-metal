@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-29.
+// Modified for the EDuke32 Metal beta on 2026-12-29, 2027-01-02.
 
 /*
 Copyright (C) 1994-1995 Apogee Software, Ltd.

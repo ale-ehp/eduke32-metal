@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check links, release assets, measurements and upstream modification notices."""
 import csv
+import os
 from pathlib import Path
 import re
 import statistics
@@ -41,15 +42,18 @@ def check_links():
 def check_version():
     config = (ROOT / "package/metal-version.sh").read_text()
     version = re.search(r"^version=(\d+\.\d+\.\d+)$", config, re.MULTILINE)[1]
-    tag = f"v{version}-beta"
-    archive = f"EDuke32-Metal-{version}-beta-macOS-app.zip"
+    published = re.search(r"^published_version=(\d+\.\d+\.\d+)$", config, re.MULTILINE)[1]
+    if os.environ.get("GITHUB_REF", "").startswith("refs/tags/v"):
+        check(published == version, "Update published_version and the release links before tagging")
+    tag = f"v{published}-beta"
+    archive = f"EDuke32-Metal-{published}-beta-macOS-app.zip"
     for filename in ("README.md", "docs/QUICKSTART.md", "docs/UPSTREAM-PROPOSAL.md", "docs/RELEASES.md"):
         text = (ROOT / filename).read_text()
         check(f"/releases/tag/{tag}" in text, f"Update release link in {filename}")
         if filename != "docs/UPSTREAM-PROPOSAL.md":
             check(f"/releases/download/{tag}/{archive}" in text, f"Update download in {filename}")
         if filename in ("README.md", "docs/RELEASES.md"):
-            for asset in (f"EDuke32-Metal-{version}-beta-source.tar.gz", "SHA256SUMS"):
+            for asset in (f"EDuke32-Metal-{published}-beta-source.tar.gz", "SHA256SUMS"):
                 check(f"/releases/download/{tag}/{asset})" in text, f"Update {asset} in {filename}")
     build = re.search(r"^build_number=(\d+)$", config, re.MULTILINE)[1]
     form = (ROOT / ".github/ISSUE_TEMPLATE/bug.yml").read_text()
@@ -57,7 +61,7 @@ def check_version():
     for filename in ("package/1 - EDuke32 Metal Beta Guide.html", "package/App Archive Notices.md"):
         versions = set(re.findall(r"\b0\.1\.\d+\b", (ROOT / filename).read_text()))
         check(versions == {version}, f"Check beta numbers in {filename} — {versions}")
-    print(f"PASS {tag} download links and offline version references")
+    print(f"PASS {tag} download links and {version} offline version references")
 
 
 def check_polymost_measurements():

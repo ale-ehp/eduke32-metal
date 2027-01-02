@@ -1,6 +1,6 @@
 # Licenses and attribution
 
-This community beta is based on EDuke32 r10673-0baaeaab4. [Upstream describes its licensing](https://www.eduke32.com/) as the GNU GPL and the BUILD license. Consult the notices in individual source files and the applicable texts below.
+This community beta is based on EDuke32 r10676-1ca05156a. [Upstream describes its licensing](https://www.eduke32.com/) as the GNU GPL and the BUILD license. Consult the notices in individual source files and the applicable texts below.
 
 - [GNU GPL version 2](../source/duke3d/gpl-2.0.txt)
 - [BUILDLIC.TXT](../source/build/buildlic.txt) and [Ken Silverman’s BUILD attribution](BUILD-ATTRIBUTION.txt)

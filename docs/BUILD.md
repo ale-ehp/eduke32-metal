@@ -1,6 +1,6 @@
 # Build and package from source
 
-Start with the [matching Mac source archive](RELEASES.md#mac-builds) or a checkout of `main`. I build EDuke32 and VoidSW from [EDuke32 r10673](https://voidpoint.io/terminx/eduke32) with separate startup settings. The [nine review commits](UPSTREAM-PROPOSAL.md#review-series) leave out the scripts and dependencies used here.
+Start with the [matching Mac source archive](RELEASES.md#mac-builds) or a checkout of `main`. I build EDuke32 and VoidSW from [EDuke32 r10676](https://voidpoint.io/terminx/eduke32/-/commit/1ca05156a456ee0a60a6a0cb1c73c814369bea8c) with separate startup settings. The [nine review commits](UPSTREAM-PROPOSAL.md#review-series) remain based on r10673 and leave out the scripts and dependencies used here.
 
 On an Apple silicon Mac, install Xcode or the Command Line Tools, CMake, pkg-config, GNU make and Python 3. I tested with Xcode 27.2. Use a source path without spaces for GNU make. The finished app can live in a path with spaces.
 
@@ -70,7 +70,7 @@ To build the C and C++ dependencies separately, run `./scripts/build-dependencie
 
 | Component | Source or version |
 | --- | --- |
-| EDuke32 / BUILD | r10673-0baaeaab4, with this port's changes |
+| EDuke32 / BUILD | r10676-1ca05156a, with this port's changes |
 | SDL | `https://www.libsdl.org/release/`, tag release-2.30.3 |
 | FLAC and libogg | `https://downloads.xiph.org/releases/`, FLAC 1.5.0 and libogg 1.3.6 |
 | libvpx | `https://chromium.googlesource.com/webm/libvpx/`, tag v1.16.0 |
@@ -103,7 +103,7 @@ The audio probe links temporary code against the existing engine objects. It req
 
 The ZIP check extracts into a temporary directory and validates the signatures, arm64 slices, deployment targets, library paths, version strings, notices and offline repair files. On `main` I also compare every filename in the offline notice index with the extracted files, including case. The optional `--runtime` runs the launcher's dependency check on a Mac with Metal and a fresh support directory. CI omits this hardware-dependent step. The app is ad hoc signed by default.
 
-The engine log, app manifest and runtime report use [one version file](../package/metal-version.sh). A release also needs updated download links, offline guide and archive notices. Build with `./build-metal.sh` before packaging so both engines identify the same release.
+The engine log, app manifest and runtime report use [one version file](../package/metal-version.sh). I keep `published_version` at the last available download while testing a new build. For a release, set it to `version` and update the download links. The offline guide and archive notices always follow the build. Build with `./build-metal.sh` before packaging so both engines identify the same release.
 
 ## Build the QA engines
 

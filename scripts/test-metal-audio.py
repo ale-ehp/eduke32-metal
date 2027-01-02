@@ -53,7 +53,13 @@ int checkAudio(char mode)
         return 40;
     SoundDriver_PCM_StopPlayback();
     MV_SetCallBack(countCallback);
-    if (mode == 'x' || mode == 'v')
+    if (mode == 'l')
+    {
+        extern int checkLoop();
+        if (int result = checkLoop())
+            return result;
+    }
+    else if (mode == 'x' || mode == 'v')
     {
         char data[64]{};
         auto play = mode == 'x' ? MV_PlayXMP : MV_PlayVorbis;
@@ -98,10 +104,21 @@ int checkAudio(char mode)
         void *cached = nullptr;
         for (int attempt = 0; attempt < 3; ++attempt)
         {
+            MV_Lock();
             int h = MV_PlayXMP(module, sizeof(module), -1, -1, 0, 255, 255, 255, 1, fix16_one, 0);
+            MV_SetXMPInterpolation(XMP_INTERP_SPLINE);
+            MV_Unlock();
             if (h != 1 || MV_Voices->task.get() != MV_Ok)
                 return 51;
             MV_ServiceVoc();
+            extern int probeInterpolation(VoiceNode *);
+            if (probeInterpolation(MV_Voices) != XMP_INTERP_SPLINE)
+                return 57;
+            MV_SetXMPInterpolation(XMP_INTERP_LINEAR);
+            for (int i = 0; i < 8; ++i)
+                MV_ServiceVoc();
+            if (probeInterpolation(MV_Voices) != XMP_INTERP_LINEAR)
+                return 58;
             if (!MV_VoicePlaying(h) || MV_Kill(h) != MV_Ok || !MV_Voices->rawdataptr)
                 return 52;
             if (attempt == 0)
@@ -169,7 +186,55 @@ int checkAudio(char mode)
 """
 
 
+# Override the decoder responses only inside the block reader. A seek may
+# succeed and still return EOF. Bound the number of reads in both cases.
+LOOP = r"""
+static int reads, seeks, readResult, seekResult;
+#define ov_read(...) (bitstream = 0, ++reads > 3 ? (_Exit(59), 0) : readResult)
+#define ov_pcm_seek(...) (++seeks, seekResult)
+"""
+
+LOOP_CHECK = r"""
+#undef ov_read
+#undef ov_pcm_seek
+int checkLoop()
+{
+    VoiceNode voice{};
+    auto stream = Xaligned_calloc(16, 1, sizeof(vorbis_data));
+    voice.rawdataptr = stream;
+    for (int result : {OV_EINVAL, 0})
+    {
+        reads = seeks = 0;
+        voice.Loop.Size = 1;
+        seekResult = result;
+        if (MV_GetNextVorbisBlock(&voice) != NoMoreData || seeks != 1 || voice.Loop.Size)
+            return 60;
+    }
+    readResult = OV_EBADLINK;
+    // The mixer's cleanup still owns this stream after a read error.
+    if (MV_GetNextVorbisBlock(&voice) != NoMoreData || voice.rawdataptr != stream)
+        return 61;
+    ALIGNED_FREE_AND_NULL(stream);
+    return 0;
+}
+"""
+
+
 def instrument(name, text, sw):
+    if name == "vorbis":
+        start = "static playbackstatus MV_GetNextVorbisBlock(VoiceNode *voice)"
+        end = "int MV_PlayVorbis3D(char *ptr,"
+        text = replace_once(text, start, LOOP + start)
+        return replace_once(text, end, LOOP_CHECK + end)
+    if name == "xmp":
+        anchor = "int  MV_GetXMPPosition(VoiceNode *voice)"
+        return replace_once(text, anchor, r"""
+int probeInterpolation(VoiceNode *voice)
+{
+    return xmp_get_player(((xmp_data *)voice->rawdataptr)->ctx, XMP_PLAYER_INTERP);
+}
+
+""" + anchor)
     if name == "multivoc":
         destroy = "        MV_Voices[i].~VoiceNode();"
         text = replace_once(text, destroy, """    {
@@ -185,9 +250,10 @@ def instrument(name, text, sw):
 
 def main():
     with tempfile.TemporaryDirectory(prefix="metal-audio-") as tmp:
-        probe = build_probe(Path(tmp) / "audio", False,
-                            {"sdlayer": Path("source/build/src/sdlayer.cpp"),
-                             "multivoc": Path("source/audiolib/src/multivoc.cpp")}, instrument, qa=False)
+        sources = {"sdlayer": Path("source/build/src/sdlayer.cpp")}
+        for name in ("multivoc", "vorbis", "xmp"):
+            sources[name] = Path(f"source/audiolib/src/{name}.cpp")
+        probe = build_probe(Path(tmp) / "audio", False, sources, instrument, qa=False)
         env = dict(os.environ, SDL_AUDIODRIVER="dummy", SDL_MAC_BACKGROUND_APP="1")
         proc = subprocess.run([probe], cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
         log = proc.stdout + proc.stderr
@@ -195,7 +261,8 @@ def main():
             raise SystemExit(f"Audio regression probe failed (exit {proc.returncode})\n{log[-1800:]}")
         print("PASS audio startup failure, silent retry and shutdown")
         env["EDUKE32_AUDIO_DISABLED"] = "1"
-        for case in ("xmp", "vorbis", "cache-reuse", "kill-pending-effect", "music-shutdown", "release-task"):
+        for case in ("xmp", "vorbis", "loop-progress", "cache-reuse-and-interpolation",
+                     "kill-pending-effect", "music-shutdown", "release-task"):
             proc = subprocess.run([probe, case], cwd=tmp, env=env, capture_output=True, text=True, timeout=15)
             if proc.returncode:
                 raise SystemExit(f"{case} failed (exit {proc.returncode})\n{(proc.stdout + proc.stderr)[-1500:]}")

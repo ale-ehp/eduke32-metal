@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from engine_profiles import verify_engine
+from engine_profiles import BUILD, verify_engine
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = "EDuke32 Metal Beta.app"
@@ -57,6 +57,8 @@ def verify(root, runtime):
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
     info = plistlib.loads((contents / "Info.plist").read_bytes())
     version = info["CFBundleShortVersionString"]
+    require(version == BUILD["version"] and info["CFBundleVersion"] == BUILD["build_number"],
+            "App version or build number disagrees with package/metal-version.sh")
     launcher = contents / "MacOS" / info["CFBundleExecutable"]
     require(info["LSMinimumSystemVersion"] == "14.0", "Unexpected minimum macOS version")
     require(info["CFBundleIdentifier"] == "local.eduke32.metal.beta", "Unexpected bundle ID")
@@ -65,8 +67,6 @@ def verify(root, runtime):
         require(tag == f"refs/tags/v{version}-beta", f"Tag {tag} disagrees with app {version}")
     for engine in ("eduke32", "voidsw"):
         verify_engine(contents / "MacOS" / engine)
-        require(f"-metal-{version}-beta".encode() in (contents / "MacOS" / engine).read_bytes(),
-                f"{engine} does not match the app version")
     guide = (root / GUIDE).read_bytes()
     require(guide == (ROOT / "package" / GUIDE).read_bytes() and version.encode() in guide,
             "Missing or out-of-date offline guide")

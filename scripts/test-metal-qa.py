@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from engine_profiles import QA_CONTROLS, DUKE_CONTROLS, verify_engine
+from engine_profiles import ENGINE_ID, QA_CONTROLS, DUKE_CONTROLS, verify_engine
 
 scripts = Path(__file__).resolve().parent
 
@@ -40,7 +40,7 @@ class MetalQA(unittest.TestCase):
 
     def test_build_profiles_reject_a_swapped_engine_or_missing_qa_hook(self):
         engine = self.root / "eduke32"
-        data = b"EDUKE32_METAL_DEPS"
+        data = b"EDUKE32_METAL_DEPS\0" + ENGINE_ID.encode()
         engine.write_bytes(data)
         verify_engine(engine)
         with self.assertRaisesRegex(SystemExit, "missing QA"):
@@ -52,6 +52,14 @@ class MetalQA(unittest.TestCase):
         engine.write_bytes(data + b"\0EDUKE32_METAL_QA_NEW_TEST")
         with self.assertRaisesRegex(SystemExit, "contains the test control"):
             verify_engine(engine)
+
+    def test_same_port_version_with_a_stale_engine_revision_is_rejected(self):
+        for name in ("eduke32", "voidsw"):
+            path = self.root / name
+            wrong_revision = "r0-000000000-metal-" + ENGINE_ID.split("-metal-")[1]
+            path.write_bytes(b"EDUKE32_METAL_DEPS\0" + wrong_revision.encode())
+            with self.assertRaisesRegex(SystemExit, "does not match"):
+                verify_engine(path)
 
     def test_atomic_routes_have_distinct_destinations(self):
         self.assertEqual(len(set(atomic.MAPS)), 41)

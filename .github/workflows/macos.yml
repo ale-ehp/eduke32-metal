@@ -49,6 +49,8 @@ jobs:
         run: ./build-metal.sh
       - name: Test launcher selection and engine group lookup without game data
         run: python3 scripts/test-launcher-archives.py --engine-checks
+      - name: Check Option and Audio Output through the dialog helper
+        run: python3 scripts/test-launcher-dialogs.py
       - name: Test audio failure and recovery without a device
         run: python3 scripts/test-metal-audio.py
       - name: Check r10676 texture lookup, decoder waits and CON iteration

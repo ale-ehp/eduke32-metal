@@ -199,6 +199,12 @@ LOOP_CHECK = r"""
 #undef ov_pcm_seek
 int checkLoop()
 {
+    if (MV_ParseVorbisLoopPoint("0") != 0 || MV_ParseVorbisLoopPoint(" 123 \r\n") != 123)
+        return 62;
+    for (auto tag : {"", " ", "none", "0bad", "-2", "9999999999999999999999999"})
+        if (MV_ParseVorbisLoopPoint(tag) >= 0)
+            return 63;
+
     VoiceNode voice{};
     auto stream = Xaligned_calloc(16, 1, sizeof(vorbis_data));
     voice.rawdataptr = stream;

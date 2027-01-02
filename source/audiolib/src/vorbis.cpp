@@ -54,6 +54,20 @@ typedef struct {
    int lastbitstream;
 } vorbis_data;
 
+// Zero is a valid start sample. A failed conversion must not turn a
+// one-shot effect into a loop starting at sample zero.
+static ogg_int64_t MV_ParseVorbisLoopPoint(char const *value)
+{
+    char *end;
+    errno = 0;
+    auto const sample = strtoll(value, &end, 10);
+    if (end == value || errno == ERANGE || sample < 0)
+        return -1;
+    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')
+        ++end;
+    return *end == '\0' ? sample : -1;
+}
+
 // designed with multiple calls in mind
 static void MV_GetVorbisCommentLoops(VoiceNode *voice, vorbis_comment *vc)
 {
@@ -102,19 +116,19 @@ static void MV_GetVorbisCommentLoops(VoiceNode *voice, vorbis_comment *vc)
 
     if (vc_loopstart != nullptr)
     {
-        const ogg_int64_t ov_loopstart = Batol(vc_loopstart);
+        const ogg_int64_t ov_loopstart = MV_ParseVorbisLoopPoint(vc_loopstart);
         if (ov_loopstart >= 0 && ov_loopstart < total)
         {
             voice->Loop.Start = (const char *) (intptr_t) ov_loopstart;
             voice->Loop.Size  = 1;
         }
-        else LOG_F(WARNING, "MV_GetVorbisCommentLoops: loop start is beyond end of data");
+        else LOG_F(WARNING, "MV_GetVorbisCommentLoops: invalid loop start");
     }
     if (vc_loopend != nullptr)
     {
         if (voice->Loop.Size > 0)
         {
-            const ogg_int64_t ov_loopend = Batol(vc_loopend);
+            const ogg_int64_t ov_loopend = MV_ParseVorbisLoopPoint(vc_loopend);
             if (ov_loopend > (intptr_t)voice->Loop.Start && ov_loopend <= total)
                 voice->Loop.End = (const char *) (intptr_t) ov_loopend;
             else LOG_F(WARNING, "MV_GetVorbisCommentLoops: loop end must follow the start and fit in the stream");
@@ -124,7 +138,7 @@ static void MV_GetVorbisCommentLoops(VoiceNode *voice, vorbis_comment *vc)
     {
         if (voice->Loop.Size > 0 && voice->Loop.End == 0)
         {
-            const ogg_int64_t ov_looplength = Batol(vc_looplength);
+            const ogg_int64_t ov_looplength = MV_ParseVorbisLoopPoint(vc_looplength);
             if (ov_looplength > 0 && ov_looplength <= total - (intptr_t)voice->Loop.Start)
                 voice->Loop.End = (const char *) ((intptr_t) ov_looplength + (intptr_t) voice->Loop.Start);
             else LOG_F(WARNING, "MV_GetVorbisCommentLoops: invalid loop length");

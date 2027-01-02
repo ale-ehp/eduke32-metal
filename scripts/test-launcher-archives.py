@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import zipfile
+import zlib
 
 
 # Use the launcher's own discovery, selection and profile code. In the
@@ -80,9 +81,95 @@ int main(int argc, char **argv)
 '''
 
 
+def check_group_info(root, launcher, env):
+    """Run the actual EDuke32 group scan before SDL initialization, twice per case."""
+    from qa_build import build_probe, replace_once
+
+    def instrument(name, text, sw):
+        if name == "grpscan":
+            return text + r'''
+int checkGroupInfo(char const *directory, char const *expected)
+{
+    initcrc32table();
+    if (addsearchpath(directory) < 0 || ScanGroups())
+        return 30;
+    auto const group = foundgrps;
+    bool const ok = group && !group->next && !Bstrcmp(group->filename, "fury.grp")
+        && group->type->defname && !Bstrcmp(group->type->defname, expected);
+    FreeGroups();
+    return ok ? 0 : 31;
+}
+'''
+        start = "    engineSetupLogging(argc, argv);"
+        return replace_once(text, start, start + r'''
+    extern int checkGroupInfo(char const *, char const *);
+    return argc == 3 ? checkGroupInfo(argv[1], argv[2]) : 32;''')
+
+    sources = {"grpscan": Path("source/duke3d/src/grpscan.cpp"), "sdlayer": Path("source/build/src/sdlayer.cpp")}
+    engine = build_probe(root / "scan", False, sources, instrument, qa=False)
+    for game, definition in (("IonFury", "fury.def"), ("Aftershock", "ashock.def")):
+        data = root / game
+        data.mkdir()
+        archive = data / "fury.grp"
+        with zipfile.ZipFile(archive, "w") as sample:
+            for entry in ("scripts/main.con", definition):
+                sample.writestr(entry, b"")
+        contents = archive.read_bytes()
+        crc = zlib.crc32(contents)
+        size = len(contents)
+        profile = Path(env["EDUKE32_METAL_BETA_SUPPORT"]) / "Profiles" / game
+
+        def custom(length=size, checksum=crc):
+            return (f'grpinfo {{ name "Override" defname "custom.def" size {length} '
+                    f'crc 0x{checksum:08X} flags 1664 dependency 0 }}\n')
+
+        comment = f"// crc 0x{crc:08X}\n"
+        cases = (("absent", "", definition), ("comment", comment, definition),
+                 ("wrong size", custom(size+1), definition),
+                 ("two records", custom(size+1) + custom(size, crc ^ 1), definition),
+                 ("valid", comment + custom(), "custom.def"), ("removed", "", definition),
+                 ("legacy name", custom(), "custom.def"), ("updated archive", custom(), "custom.def"),
+                 ("profile edit", "", "custom.def"))
+        legacy = profile / "selected-game.grpinfo"
+        for label, body, expected in cases:
+            companion = data / ("fury.grpinfo" if game == "IonFury" else "z-local.grpinfo")
+            if label in ("legacy name", "updated archive"):
+                # Upgrade a profile made by 0.1.24 without hiding the user's
+                # same-named file in the game directory.
+                (profile / "selected-game.grpinfo.fallback").rename(legacy)
+                if label == "updated archive":
+                    legacy.write_text(legacy.read_text().replace(f"size {size}", "size 12"))
+                companion = data / legacy.name
+            elif label == "profile edit":
+                (data / legacy.name).unlink()
+                legacy.write_text(custom())
+            if body:
+                companion.write_text(body)
+            elif companion.exists():
+                companion.unlink()
+            subprocess.run([launcher, "--handoff", "--game-data", archive], env=env, cwd=root,
+                           check=True, timeout=30)
+            if label == "profile edit" and legacy.read_text() != custom():
+                raise RuntimeError("The launcher replaced a custom profile record")
+            cache = profile / "grpfiles.cache"
+            if cache.exists():
+                cache.unlink()
+            for attempt in ("fresh", "cached"):
+                result = subprocess.run([engine, data, expected], cwd=profile, env=dict(
+                    env, EDUKE32_METAL_BETA_FIXED_GAME="1"), timeout=30)
+                if result.returncode:
+                    raise RuntimeError(f"{game}, {label}, {attempt}: expected {expected}, status {result.returncode}")
+                if not cache.is_file() or "fury.grp" not in cache.read_text():
+                    raise RuntimeError("The scan did not cache the test group")
+            if archive.read_bytes() != contents or (companion.read_text() if companion.exists() else "") != body:
+                raise RuntimeError("The original game files changed")
+        print(f"PASS {game} metadata fallback and custom definition, fresh and cached scans")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sw-grp", type=Path, help="Optional path to a local Shadow Warrior base archive")
+    parser.add_argument("--engine-checks", action="store_true", help="Check group selection after ./build-metal.sh")
     args = parser.parse_args()
     apple = Path(__file__).resolve().parents[1] / "platform/Apple"
     with tempfile.TemporaryDirectory(prefix="archive café ") as tmp:
@@ -155,6 +242,9 @@ def main():
             check(sw, ("ShadowWarrior", source))
             check(folder, ("DukeNukem3D", duke), ("IonFury", fury), ("ShadowWarrior", source))
             print("PASS Shadow Warrior archive through direct and nested links")
+
+        if args.engine_checks:
+            check_group_info(root, probe, env)
 
 
 if __name__ == "__main__":

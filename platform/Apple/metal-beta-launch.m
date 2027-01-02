@@ -352,41 +352,38 @@ static BOOL prepareProfile(NSURL *folder, NSURL *archive, NSString *game, NSErro
     if ([game isEqual:@"DukeNukem3D"] || [game isEqual:@"ShadowWarrior"])
         return YES;
 
-    // Register the selected release by its actual CRC and size. This profile
-    // metadata is generated here and the distribution archive stays read-only.
+    // Keep a fallback in the profile. EDuke32 parses the real .grpinfo files
+    // and gives a matching record precedence over this generated one.
     NSData *contents = [NSData dataWithContentsOfURL:archive options:NSDataReadingMappedIfSafe error:error];
     if (!contents)
         return NO;
     uLong checksum = archiveCRC(contents);
-    NSURL *metadata = [folder URLByAppendingPathComponent:@"selected-game.grpinfo"];
-    NSString *crcHex = [NSString stringWithFormat:@"0x%08lX", checksum];
-    NSString *crcDecimal = [NSString stringWithFormat:@"%d", (int32_t)checksum];
-    NSString *crcPattern = [NSString stringWithFormat:@"(?i)\\bcrc\\s+(%@|%ld|%@)\\b", crcHex, (long)checksum, crcDecimal];
-    NSArray<NSURL *> *companions = [fm contentsOfDirectoryAtURL:archive.URLByDeletingLastPathComponent
-                                  includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
-    for (NSURL *file in companions)
-    {
-        if ([file.pathExtension caseInsensitiveCompare:@"grpinfo"] != NSOrderedSame)
-            continue;
-        NSString *text = [NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:nil];
-        if (text && [text rangeOfString:crcPattern options:NSRegularExpressionSearch].location != NSNotFound)
-        {
-            if ([fm fileExistsAtPath:metadata.path])
-                return [fm removeItemAtURL:metadata error:error];
-            return YES;
-        }
-    }
-
+    // The VFS hides duplicate basenames before the scanner can compare
+    // records. Keep the generated file outside the *.grpinfo search.
+    NSURL *metadata = [folder URLByAppendingPathComponent:@"selected-game.grpinfo.fallback"];
     BOOL aftershock = [game isEqual:@"Aftershock"];
-    NSString *info = [NSString stringWithFormat:@"grpinfo { name \"%@\" scriptname \"scripts/main.con\" "
-                      @"defname \"%@\" size %lu crc 0x%08lX flags 1664 dependency 0 }\n",
-                      aftershock ? @"Ion Fury: Aftershock" : @"Ion Fury", aftershock ? @"ashock.def" : @"fury.def",
+    NSString *header = [NSString stringWithFormat:@"grpinfo { name \"%@\" scriptname \"scripts/main.con\" defname \"%@\" ",
+                        aftershock ? @"Ion Fury: Aftershock" : @"Ion Fury", aftershock ? @"ashock.def" : @"fury.def"];
+    NSString *info = [NSString stringWithFormat:@"%@size %lu crc 0x%08lX flags 1664 dependency 0 }\n", header,
                       (unsigned long)contents.length, checksum];
+    // Older launchers used the same layout for every release of the game.
+    // A changed archive can have a different size and CRC on the first run.
+    NSURL *legacy = [folder URLByAppendingPathComponent:@"selected-game.grpinfo"];
+    NSString *old = [NSString stringWithContentsOfURL:legacy encoding:NSUTF8StringEncoding error:nil];
     NSString *previous = [NSString stringWithContentsOfURL:metadata encoding:NSUTF8StringEncoding error:nil];
-    if ([previous isEqualToString:info])
+    if (![previous isEqualToString:info] &&
+        ![info writeToURL:metadata atomically:YES encoding:NSUTF8StringEncoding error:error])
+        return NO;
+    if (![old hasPrefix:header])
         return YES;
-    return [info writeToURL:metadata atomically:YES
-                   encoding:NSUTF8StringEncoding error:error];
+    NSString *tail = [old substringFromIndex:header.length];
+    if ([tail rangeOfString:@"\\Asize [0-9]+ crc 0x[0-9A-F]{8} flags 1664 dependency 0 \\}\n\\z"
+                   options:NSRegularExpressionSearch].location == NSNotFound)
+        return YES;
+    // Keep an older archive's metadata outside the scanner's search.
+    if (![old isEqualToString:info])
+        return [fm moveItemAtURL:legacy toURL:[legacy URLByAppendingPathExtension:NSUUID.UUID.UUIDString] error:error];
+    return [fm removeItemAtURL:legacy error:error];
 }
 
 static int launchGame(int argc, char **argv, BOOL optionHeld, BOOL helper, NSDictionary *selection)

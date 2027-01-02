@@ -35,6 +35,7 @@ source/duke3d/src/config.cpp	// Modified for the EDuke32 Metal beta on 2026-12-0
 source/duke3d/src/demo.cpp	// Modified for the EDuke32 Metal beta on 2026-12-08.
 source/duke3d/src/game.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-18, 2026-12-24, 2026-12-30, 2027-01-02.
 source/duke3d/src/gameexec.cpp	// Modified for the EDuke32 Metal beta on 2026-12-18, 2027-01-02.
+source/duke3d/src/grpscan.cpp	// Modified for the EDuke32 Metal beta on 2027-01-02.
 source/duke3d/src/menus.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-30.
 source/duke3d/src/menus.h	// Modified for the EDuke32 Metal beta on 2026-12-08.
 source/duke3d/src/osdcmds.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.

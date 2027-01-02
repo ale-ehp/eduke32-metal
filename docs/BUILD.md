@@ -87,7 +87,7 @@ The [macOS workflow](../.github/workflows/macos.yml) builds EDuke32 and VoidSW o
 ```sh
 python3 -B scripts/check-project.py
 python3 -B scripts/test-metal-qa.py
-python3 -B scripts/test-launcher-archives.py
+python3 -B scripts/test-launcher-archives.py --engine-checks
 python3 -B scripts/test-metal-audio.py
 python3 -B scripts/test-upstream-10676.py
 python3 -B scripts/test-voxel-resources.py
@@ -101,7 +101,9 @@ sh scripts/check-nonmetal.sh
 
 The last check links EDuke32 and VoidSW with `METAL_BACKEND=0` in a temporary directory. It catches accidental references to Metal symbols in the ordinary macOS build and leaves the packaged engines untouched.
 
-The launcher test checks archive discovery from a linked folder using temporary files. To include a local Shadow Warrior archive, run `python3 -B scripts/test-launcher-archives.py --sw-grp /path/to/SW.GRP`. The test opens no game window and leaves the archive and player profiles untouched.
+The launcher test checks discovery through a linked folder. With `--engine-checks` I run the EDuke32 group scanner against synthetic Ion Fury and Aftershock archives, first with a fresh cache and then with a populated one. A CRC in a comment or in the wrong record must leave the profile fallback available. A matching record must override it, even when the data file has the same name as the old generated `selected-game.grpinfo`. I also check that the launcher preserves a custom profile record.
+
+To include a local Shadow Warrior archive, add `--sw-grp /path/to/SW.GRP`. The test opens no game window and leaves the archive and player profiles untouched.
 
 The audio probe links temporary code against the existing engine objects. It requests an unsupported PCM format twice, checks that the failed mixer has no available voices, retries with the silent driver and checks shutdown. I also run the decoder and shutdown tests on a paused SDL dummy device. No physical output is opened.
 

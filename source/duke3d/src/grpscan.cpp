@@ -1,3 +1,4 @@
+// Modified for the EDuke32 Metal beta on 2027-01-02.
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 2010 EDuke32 developers and contributors
@@ -246,6 +247,13 @@ static void LoadGameList(void)
 #endif
     BUILDVFS_FIND_REC * const srch = klistpath(base, "*.grpinfo", BUILDVFS_FIND_FILE);
 
+    // LoadList prepends records. Parse the launcher's profile first so that
+    // FindGrpInfo prefers any matching game definition, in either filename order.
+#ifdef EDUKE32_METAL_BACKEND
+    static char const fallback[] = "selected-game.grpinfo.fallback";
+    if (Bgetenv("EDUKE32_METAL_BETA_FIXED_GAME") && buildvfs_exists(fallback))
+        LoadList(fallback);
+#endif
     for (BUILDVFS_FIND_REC *sidx = srch; sidx; sidx = sidx->next)
         LoadList(sidx->name);
 

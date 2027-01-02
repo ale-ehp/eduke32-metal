@@ -3892,7 +3892,7 @@ void G_DoSpriteAnimations(int32_t ourx, int32_t oury, int32_t ourz, int32_t oura
                     t->xrepeat = t->yrepeat = 0;
                 continue;
             case CHAIR3__:
-                if (tilehasmodelorvoxel(t->picnum,t->pal) && !(spriteext[i].flags&SPREXT_NOTMD))
+                if (tilehasmodelorvoxel(t->picnum, sprite_model_palette(t)) && !(spriteext[i].flags&SPREXT_NOTMD))
                 {
                     t->cstat &= ~4;
                     break;
@@ -4124,7 +4124,7 @@ void G_DoSpriteAnimations(int32_t ourx, int32_t oury, int32_t ourz, int32_t oura
             t->picnum = GROWSPARK+(((int32_t) totalclock>>4)&3);
             break;
         case RPG__:
-            if (tilehasmodelorvoxel(t->picnum,t->pal) && !(spriteext[i].flags & SPREXT_NOTMD))
+            if (tilehasmodelorvoxel(t->picnum, sprite_model_palette(t)) && !(spriteext[i].flags & SPREXT_NOTMD))
             {
                 int32_t v = getangle(t->xvel, t->zvel>>4);
 
@@ -4137,7 +4137,7 @@ void G_DoSpriteAnimations(int32_t ourx, int32_t oury, int32_t ourz, int32_t oura
             break;
 
         case RECON__:
-            if (tilehasmodelorvoxel(t->picnum,t->pal) && !(spriteext[i].flags&SPREXT_NOTMD))
+            if (tilehasmodelorvoxel(t->picnum, sprite_model_palette(t)) && !(spriteext[i].flags&SPREXT_NOTMD))
             {
                 t->cstat &= ~4;
                 break;
@@ -4163,7 +4163,7 @@ void G_DoSpriteAnimations(int32_t ourx, int32_t oury, int32_t ourz, int32_t oura
                 t->ang = fix16_to_int(
                 g_player[playerNum].ps->q16ang
                 + mulscale16((((g_player[playerNum].ps->q16ang + 1024 - g_player[playerNum].ps->oq16ang) & 2047) - 1024), smoothratio));
-                if (tilehasmodelorvoxel(t->picnum, t->pal))
+                if (tilehasmodelorvoxel(t->picnum, sprite_model_palette(t)))
                 {
                     static int32_t targetang = 0;
                     uint32_t const extBits = g_player[playerNum].input.extbits;
@@ -4229,7 +4229,7 @@ void G_DoSpriteAnimations(int32_t ourx, int32_t oury, int32_t ourz, int32_t oura
 
             if (pSprite->owner == -1)
             {
-                if (tilehasmodelorvoxel(pSprite->picnum,t->pal) && !(spriteext[i].flags&SPREXT_NOTMD))
+                if (tilehasmodelorvoxel(pSprite->picnum, sprite_model_palette(t)) && !(spriteext[i].flags&SPREXT_NOTMD))
                 {
                     frameOffset = 0;
                     t->cstat &= ~4;
@@ -4282,7 +4282,7 @@ void G_DoSpriteAnimations(int32_t ourx, int32_t oury, int32_t ourz, int32_t oura
                             continue;
                         }
 
-                        if (tilehasmodelorvoxel(pSprite->picnum, t->pal) && !(spriteext[i].flags&SPREXT_NOTMD))
+                        if (tilehasmodelorvoxel(pSprite->picnum, sprite_model_palette(t)) && !(spriteext[i].flags&SPREXT_NOTMD))
                         {
                             frameOffset = 0;
                             t->cstat &= ~4;
@@ -4372,7 +4372,7 @@ PALONLY:
             int const invertp = viewtype < 0;
             l = klabs(viewtype);
 
-            if (tilehasmodelorvoxel(pSprite->picnum,t->pal) && !(spriteext[i].flags&SPREXT_NOTMD))
+            if (tilehasmodelorvoxel(pSprite->picnum, sprite_model_palette(t)) && !(spriteext[i].flags&SPREXT_NOTMD))
             {
                 frameOffset = 0;
                 t->cstat &= ~4;
@@ -4502,7 +4502,7 @@ skip:
                         if (videoGetRenderMode() >= REND_POLYMOST)
                         {
                             tsprShadow->clipdist |= TSPR_FLAGS_NO_GLOW;
-                            if (!(spriteext[t->owner].flags & SPREXT_NOTMD) && tilehasmodelorvoxel(t->picnum,t->pal))
+                            if (!(spriteext[t->owner].flags & SPREXT_NOTMD) && tilehasmodelorvoxel(t->picnum, sprite_model_palette(t)))
                             {
                                 tsprShadow->yrepeat = 0;
                                 // 512:trans reverse

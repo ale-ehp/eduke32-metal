@@ -11,7 +11,7 @@ source/audiolib/src/xmp.cpp	// Modified for the EDuke32 Metal beta on 2027-01-02
 source/build/include/baselayer.h	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-29.
 source/build/include/build.h	// Modified for the EDuke32 Metal beta on 2026-12-25, 2027-01-02.
 source/build/include/glbuild.h	// Modified for the EDuke32 Metal beta on 2027-01-02.
-source/build/include/mdsprite.h	// Modified for the EDuke32 Metal beta on 2026-12-25.
+source/build/include/mdsprite.h	// Modified for the EDuke32 Metal beta on 2026-12-25, 2027-01-02.
 source/build/include/palette.h	// Modified for the EDuke32 Metal beta on 2026-12-06.
 source/build/include/polymer.h	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24, 2027-01-02.
 source/build/include/polymost.h	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-10, 2026-12-18, 2026-12-24.

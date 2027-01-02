@@ -1074,7 +1074,7 @@ JAnalyzeSprites(tspriteptr_t tspr)
 
     bool const allowModel = !(spriteext[tspr->owner].flags & SPREXT_NOTMD);
 #ifdef USE_OPENGL
-    if (allowModel && tilehasrenderablemodel(tspr->picnum, tspr->pal))
+    if (allowModel && tilehasrenderablemodel(tspr->picnum, sprite_model_palette(tspr)))
         return;
 #endif
 

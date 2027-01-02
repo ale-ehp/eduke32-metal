@@ -2876,8 +2876,7 @@ int32_t polymost_spriteIsModelOrVoxel(tspritetype const * const tspr)
     if ((unsigned)tspr->owner < MAXSPRITES && spriteext[tspr->owner].flags&SPREXT_NOTMD)
         return false;
 
-    if (polymost_usesReplacementModels() && tile2model[Ptile2tile(tspr->picnum, tspr->pal)].modelid >= 0 &&
-        tile2model[Ptile2tile(tspr->picnum, tspr->pal)].framenum >= 0)
+    if (polymost_usesReplacementModels() && md_sprite_mapping(tspr))
         return true;
 
     if (polymost_spriteIsModernVoxel(tspr))
@@ -7797,10 +7796,10 @@ void polymost2_drawsprite(int32_t snum)
     while (!(spriteext[spritenum].flags & SPREXT_NOTMD))
     {
     	//POGOTODO: switch these to if/else for readability and rearrange for performance
-        if (polymost_usesReplacementModels() && tile2model[Ptile2tile(tspr->picnum, tspr->pal)].modelid >= 0 &&
-            tile2model[Ptile2tile(tspr->picnum, tspr->pal)].framenum >= 0)
+        auto const *mapping = polymost_usesReplacementModels() ? md_sprite_mapping(tspr) : nullptr;
+        if (mapping)
         {
-            if (polymost_mddraw(tspr)) return;
+            if (polymost_mddraw(tspr, *mapping)) return;
             break;  // else, render as flat sprite
         }
 
@@ -8378,16 +8377,16 @@ void polymost_drawsprite(int32_t snum)
 
     sec = (usectorptr_t)&sector[tspr->sectnum];
 
+    auto const *mapping = polymost_usesReplacementModels() ? md_sprite_mapping(tspr) : nullptr;
     if (polymost_usetileshades() != TS_SHADETABLE || (polymost_usesReplacementTextures() && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART))
-        || (polymost_usesReplacementModels() && md_tilehasmodel(globalpicnum, globalpal) >= 0))
+        || mapping)
         calc_and_apply_fog(fogshade(globalshade, globalpal), sec->visibility, get_floor_fogpal(sec));
 
     while (!(spriteext[spritenum].flags & SPREXT_NOTMD))
     {
-        if (polymost_usesReplacementModels() && tile2model[Ptile2tile(tspr->picnum, tspr->pal)].modelid >= 0 &&
-            tile2model[Ptile2tile(tspr->picnum, tspr->pal)].framenum >= 0)
+        if (mapping)
         {
-            if (polymost_mddraw(tspr))
+            if (polymost_mddraw(tspr, *mapping))
             {
                 if (editstatus)
                     polymost_mdeditorfunc(tspr);
@@ -9269,7 +9268,7 @@ void polymost_dorotatespritemodel(int32_t sx, int32_t sy, int32_t z, int16_t a, 
     tspriteptr[maxspritesonscreen] = &tspr;
 
     if (videoGetRenderMode() == REND_POLYMOST)
-        polymost_mddraw(&tspr);
+        polymost_mddraw(&tspr, tile2model[tilenum]);
 # ifdef POLYMER
     else
     {

@@ -192,11 +192,119 @@ int checkVoxelResources()
 }
 """
 
+PALETTES = r"""
+int checkModelPalettes()
+{
+#ifndef DEBUG_MAIN_ARRAYS
+    static spritetype owners[1];
+    static spriteext_t ext[1];
+    static spritesmooth_t smooth[1];
+    sprite = owners;
+    spriteext = ext;
+    spritesmooth = smooth;
+#endif
+    static md3model_t mesh{};
+    static md3frame_t frames[2]{};
+    mesh.mdnum = 3;
+    mesh.numframes = 2;
+    mesh.head.frames = frames;
+    Bstrcpy(frames[0].nam, "idle");
+    Bstrcpy(frames[1].nam, "turn");
+    static voxmodel_t kvx{};
+    kvx.mdnum = 1;
+    kvx.vbo = 42;
+    kvx.vboindex = 43;
+    kvx.qcnt = 2;
+    kvx.scale = kvx.bscale = 1.f;
+    static mdmodel_t *slots[] = { (mdmodel_t *)&mesh, (mdmodel_t *)&kvx };
+    models = slots;
+    nextmodelid = 2;
+    mdinited = usemodels = 1;
+    Bmemset(tile2model, -1, sizeof(tile2model));
+
+    // Both orders of MD3 and KVX, plus a palette-specific frame and skin.
+    if (md_defineframe(0, "idle", 228, 2, 0.f, 0) || md_defineframe(1, "vox", 228, 0, 0.f, 21) ||
+        md_defineframe(1, "vox", 229, 0, 0.f, 0) || md_defineframe(0, "idle", 229, 2, 0.f, 21) ||
+        md_defineframe(0, "idle", 230, 2, 0.f, 0) || md_defineframe(0, "turn", 230, 7, 0.f, 21) != 1)
+        return 81;
+    tspritetype t{};
+    struct Case { int tile, ownerPal, drawPal, model, frame, skin; };
+    Case const cases[] = {
+        { 228,  0,  0, 0, 0, 2 }, { 228, 21, 21, 1, 0, 0 },
+        { 228, 21,  0, 1, 0, 0 }, { 228, 21,  4, 1, 0, 0 },
+        { 229,  0, 21, 1, 0, 0 }, { 229, 21,  4, 0, 0, 2 },
+        { 230, 21,  4, 0, 1, 7 }, { 230,  0, 21, 0, 0, 2 },
+        { 230, 17,  4, 0, 0, 2 },
+    };
+    for (auto const &c : cases)
+    {
+        sprite[0].pal = c.ownerPal;
+        t.picnum = c.tile;
+        t.pal = c.drawPal;
+        t.clipdist = c.drawPal == 4 ? TSPR_FLAGS_MDHACK : 0;
+        auto const *mapping = polymer_sprite_mapping(&t);
+        if (!mapping || mapping != md_sprite_mapping(&t) || mapping->modelid != c.model ||
+            mapping->framenum != c.frame || mapping->skinnum != c.skin || t.pal != c.drawPal)
+            return 82;
+        if (mapping->modelid == 0)
+        {
+            updateanimation((md2model_t *)&mesh, &t, *mapping);
+            if (mesh.cframe != c.frame || mesh.nframe != c.frame)
+                return 83;
+        }
+    }
+
+    t.owner = MAXSPRITES;
+    t.pal = 21;
+    auto const *hud = polymer_sprite_mapping(&t);
+    if (!hud || hud->skinnum != 7)
+        return 84;
+    t.owner = 0;
+    sprite[0].pal = 21;
+    t.picnum = 228;
+    t.pal = 4;
+    kvx.vbo = 0;
+    if (polymer_sprite_mapping(&t))
+        return 85;
+    // Duke checks the original before flattening its shadow. Night vision
+    // changes draw palette 6 to shadow palette 4, with the owner still 21.
+    rendmode = REND_POLYMER;
+    usevoxels = 0;
+    for (int tile = 228; tile <= 229; ++tile)
+    {
+        t.picnum = tile;
+        t.pal = 6;
+        bool const flatten = tilehasmodelorvoxel(tile, sprite_model_palette(&t));
+        t.pal = 4;
+        if (flatten != (tile == 229) || flatten != !!polymer_sprite_mapping(&t))
+            return 89;
+    }
+    t.picnum = 228;
+    kvx.vbo = 42;
+    t.clipdist = TSPR_FLAGS_SLAB;
+    if (polymer_sprite_mapping(&t))
+        return 86;
+    t.clipdist = 0;
+    usemodels = 0;
+    if (polymer_sprite_mapping(&t))
+        return 87;
+    usemodels = 1;
+    mdinited = 0;
+    if (polymer_sprite_mapping(&t))
+        return 88;
+    models = nullptr;
+    nextmodelid = 0;
+    return 0;
+}
+"""
+
 BARREL = r"""
 #include "mdsprite.h"
 int checkBarrel()
 {
 #ifndef DEBUG_MAIN_ARRAYS
+    static spritetype owners[1];
+    sprite = owners;
     static spriteext_t ext[1];
     spriteext = ext;
 #endif
@@ -259,7 +367,7 @@ int checkBarrel()
 
     // A replacement disabled on this sprite must still leave the gun
     // barrel in its wall-aligned ART orientation.
-    static mdmodel_t *slots[1];
+    static mdmodel_t *slots[2];
     voxmodel_t kvx{};
     kvx.mdnum = 1;
     kvx.vbo = 42;
@@ -279,6 +387,26 @@ int checkBarrel()
     JAnalyzeSprites(&hidden);
     if ((hidden.cstat & CSTAT_SPRITE_ALIGNMENT) != CSTAT_SPRITE_ALIGNMENT_WALL)
         return 73;
+    // The sector palette has a resident voxel. The owner's variant has
+    // no vertex buffer, so ART still needs its wall alignment.
+    spriteext[0].flags = 0;
+    sprite[0].pal = 21;
+    voxmodel_t pending = kvx;
+    pending.vbo = 0;
+    models[1] = (mdmodel_t *)&pending;
+    nextmodelid = 2;
+    if (md_defineframe(1, "vox", 764, 0, 0.f, 21))
+        return 74;
+    tspritetype tinted{};
+    tinted.picnum = 764;
+    JAnalyzeSprites(&tinted);
+    if ((tinted.cstat & CSTAT_SPRITE_ALIGNMENT) != CSTAT_SPRITE_ALIGNMENT_WALL)
+        return 75;
+    tinted.cstat = 0;
+    pending.vbo = 42;
+    JAnalyzeSprites(&tinted);
+    if ((tinted.cstat & CSTAT_SPRITE_ALIGNMENT) != CSTAT_SPRITE_ALIGNMENT_FACING)
+        return 76;
     models = nullptr;
     nextmodelid = 0;
     return 0;
@@ -289,22 +417,29 @@ int checkBarrel()
 def instrument(name, text, sw):
     if name == "voxmodel":
         return text + VOXELS
+    if name == "polymer":
+        return text + PALETTES
     if name == "jsector":
         return text + BARREL
     anchor = "    engineSetupLogging(argc, argv);"
-    check = "checkBarrel" if sw else "checkVoxelResources"
-    return replace_once(text, anchor, f"{anchor}\n    extern int {check}();\n    return {check}();")
+    if sw:
+        return replace_once(text, anchor, f"{anchor}\n    extern int checkBarrel();\n    return checkBarrel();")
+    return replace_once(text, anchor, anchor + """
+    extern int checkVoxelResources(), checkModelPalettes();
+    int const status = checkVoxelResources();
+    return status ? status : checkModelPalettes();""")
 
 
 def main():
     with tempfile.TemporaryDirectory(prefix="metal-voxel-") as tmp:
         env = dict(os.environ, SDL_MAC_BACKGROUND_APP="1", SDL_AUDIODRIVER="dummy")
-        for sw, case in ((False, "layout and mesh availability"), (True, "gun barrel fallback")):
+        for sw, case in ((False, "layout, mesh availability and model palettes"), (True, "gun barrel fallback")):
             sources = {"sdlayer": Path("source/build/src/sdlayer.cpp")}
             if sw:
                 sources["jsector"] = Path("source/sw/src/jsector.cpp")
             else:
                 sources["voxmodel"] = Path("source/build/src/voxmodel.cpp")
+                sources["polymer"] = Path("source/build/src/polymer.cpp")
             probe = build_probe(Path(tmp) / ("sw" if sw else "duke"), sw, sources, instrument, qa=False)
             result = subprocess.run([probe], cwd=tmp, env=env, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, timeout=15)

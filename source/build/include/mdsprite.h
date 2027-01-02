@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-25.
+// Modified for the EDuke32 Metal beta on 2026-12-25, 2027-01-02.
 
 #ifndef mdsprite_h_
 # define mdsprite_h_
@@ -222,17 +222,29 @@ typedef struct
 
 EXTERN mdmodel_t **models;
 
-void updateanimation(md2model_t *m, tspriteptr_t tspr, uint8_t lpal);
+void updateanimation(md2model_t *m, tspriteptr_t tspr, tile2model_t const &mapping);
 int32_t mdloadskin(md2model_t *m, int32_t number, int32_t pal, int32_t surf);
 void mdinit(void);
 void freeallmodels(void);
 void clearskins(int32_t type);
-int32_t polymost_mddraw(tspriteptr_t tspr);
+int32_t polymost_mddraw(tspriteptr_t tspr, tile2model_t const &mapping);
 EXTERN void md3_vox_calcmat_common(tspriteptr_t tspr, const vec3f_t *a0, float f, float mat[16]);
 
 EXTERN int32_t mdpause;
 EXTERN int32_t nextmodelid;
 EXTERN voxmodel_t *voxmodels[MAXVOXELS];
+
+// Shadows can change the temporary palette. Keep the owner's geometry,
+// frame and skin together and leave the temporary palette for tinting.
+// HUD sprites have no world owner.
+static inline tile2model_t const *md_sprite_mapping(tspritetype const *tspr)
+{
+    if (!mdinited)
+        return nullptr;
+    auto const &mapping = tile2model[Ptile2tile(tspr->picnum, sprite_model_palette(tspr))];
+    return mapping.framenum >= 0 && (unsigned)mapping.modelid < (unsigned)nextmodelid &&
+        models && models[mapping.modelid] ? &mapping : nullptr;
+}
 
 #ifdef USE_GLEXT
 void voxvboalloc(voxmodel_t *vm);

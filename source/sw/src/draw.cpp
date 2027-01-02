@@ -455,7 +455,7 @@ DoShadows(tspriteptr_t tsp, int viewz, SWBOOL mirror)
 #ifdef USE_OPENGL
     if (videoGetRenderMode() >= REND_POLYMOST)
     {
-        if (!(spriteext[tsp->owner].flags & SPREXT_NOTMD) && tilehasmodelorvoxel(tsp->picnum,tsp->pal))
+        if (!(spriteext[tsp->owner].flags & SPREXT_NOTMD) && tilehasmodelorvoxel(tsp->picnum, sprite_model_palette(tsp)))
         {
             New->yrepeat = 0;
             // cstat:    trans reverse

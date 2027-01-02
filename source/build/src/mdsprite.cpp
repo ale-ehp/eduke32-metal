@@ -846,7 +846,7 @@ int32_t mdloadskin(md2model_t *m, int32_t number, int32_t pal, int32_t surf)
 }
 
 //Note: even though it says md2model, it works for both md2model&md3model
-void updateanimation(md2model_t *m, tspriteptr_t tspr, uint8_t lpal)
+void updateanimation(md2model_t *m, tspriteptr_t tspr, tile2model_t const &mapping)
 {
     if (m->numframes < 2)
     {
@@ -854,15 +854,14 @@ void updateanimation(md2model_t *m, tspriteptr_t tspr, uint8_t lpal)
         return;
     }
 
-    int32_t const tile = Ptile2tile(tspr->picnum,lpal);
-    m->cframe = m->nframe = tile2model[tile].framenum;
+    m->cframe = m->nframe = mapping.framenum;
 
 #ifdef DEBUGGINGAIDS
     if (m->cframe >= m->numframes)
         OSD_Printf("1: c > n\n");
 #endif
 
-    int32_t const smoothdurationp = (r_animsmoothing && (tile2model[tile].smoothduration != 0));
+    int32_t const smoothdurationp = (r_animsmoothing && (mapping.smoothduration != 0));
     spritesmooth_t * const smooth = &spritesmooth[((unsigned)tspr->owner < MAXSPRITES+MAXUNIQHUDID) ? tspr->owner : MAXSPRITES+MAXUNIQHUDID-1];
     spriteext_t * const sprext = &spriteext[((unsigned)tspr->owner < MAXSPRITES+MAXUNIQHUDID) ? tspr->owner : MAXSPRITES+MAXUNIQHUDID-1];
 
@@ -940,7 +939,7 @@ void updateanimation(md2model_t *m, tspriteptr_t tspr, uint8_t lpal)
         goto prep_return;
     }
 
-    fps = smooth->mdsmooth ? Blrintf((1.0f / ((float)tile2model[tile].smoothduration * (1.f / (float)UINT16_MAX))) * 66.f)
+    fps = smooth->mdsmooth ? Blrintf((1.0f / ((float)mapping.smoothduration * (1.f / (float)UINT16_MAX))) * 66.f)
                                    : anim ? anim->fpssc : 1;
 
     i = (mdtims - sprext->mdanimtims) * ((fps * timerGetClockRate()) / 120);
@@ -1985,7 +1984,7 @@ static inline mdskinmap_t* mdgetskinmap(md3model_t* m, uint8_t pal, int number, 
     return NULL;
 }
 
-static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
+static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr, tile2model_t const &mapping)
 {
     vec3f_t m0, m1, a0;
     md3xyzn_t *v0, *v1;
@@ -1996,7 +1995,6 @@ static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
 
     const int32_t owner = tspr->owner;
     const spriteext_t *const sext = &spriteext[((unsigned)owner < MAXSPRITES+MAXUNIQHUDID) ? owner : MAXSPRITES+MAXUNIQHUDID-1];
-    const uint8_t lpal = ((unsigned)owner < MAXSPRITES) ? sprite[tspr->owner].pal : tspr->pal;
     const int32_t sizyrep = tilesiz[tspr->picnum].y*tspr->yrepeat;
 
     buildgl_outputDebugMessage(3, "polymost_md3draw(m:%p, tspr:%p)", m, tspr);
@@ -2008,7 +2006,7 @@ static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
 
     // if (tspr->cstat & CSTAT_SPRITE_ALIGNMENT_FLOOR) return 0;
 
-    updateanimation((md2model_t *)m, tspr, lpal);
+    updateanimation((md2model_t *)m, tspr, mapping);
 
     auto const tsprflags = tspr->clipdist;
 
@@ -2276,11 +2274,10 @@ static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
         mat[3] = mat[7] = mat[11] = 0.f; mat[15] = 1.f; glLoadMatrixf(mat);
         // PLAG: End
 
-        auto skinNum = tile2model[Ptile2tile(tspr->picnum, lpal)].skinnum;
+        auto const skinNum = mapping.skinnum;
         i = mdloadskin((md2model_t *)m, skinNum, globalpal, surfi);
         if (!i)
             continue;
-        //i = mdloadskin((md2model *)m,tile2model[Ptile2tile(tspr->picnum,lpal)].skinnum,surfi); //hack for testing multiple surfaces per MD3
 
         auto sk = mdgetskinmap(m, globalpal, skinNum, surfi);
 
@@ -2627,7 +2624,7 @@ void md_allocvbos(void)
 }
 #endif
 
-int32_t polymost_mddraw(tspriteptr_t tspr)
+int32_t polymost_mddraw(tspriteptr_t tspr, tile2model_t const &mapping)
 {
 #ifdef USE_GLEXT
     if (r_vbocount > allocvbos)
@@ -2640,12 +2637,11 @@ int32_t polymost_mddraw(tspriteptr_t tspr)
         allocmodelverts = maxmodelverts;
     }
 
-    mdmodel_t *const vm = models[tile2model[Ptile2tile(tspr->picnum,
-    (tspr->owner >= MAXSPRITES) ? tspr->pal : sprite[tspr->owner].pal)].modelid];
+    mdmodel_t *const vm = models[mapping.modelid];
     if (vm->mdnum == 1)
         return polymost_voxdraw((voxmodel_t *)vm,tspr);
     else if (vm->mdnum == 3)
-        return polymost_md3draw((md3model_t *)vm,tspr);
+        return polymost_md3draw((md3model_t *)vm, tspr, mapping);
     return 0;
 }
 

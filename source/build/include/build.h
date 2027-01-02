@@ -1640,6 +1640,13 @@ static FORCE_INLINE int32_t md_tilehasmodel(int32_t const tilenume, int32_t cons
 }
 #endif  // defined USE_OPENGL
 
+// A sector tint, night vision or a shadow can change the temporary
+// palette. Use the same identity before modifying a sprite and at draw time.
+static FORCE_INLINE int sprite_model_palette(tspritetype const *tspr)
+{
+    return (unsigned)tspr->owner < MAXSPRITES ? sprite[tspr->owner].pal : tspr->pal;
+}
+
 // Only Polymer needs a resident mesh before a game replaces the ART tile
 // with a voxel ID or flattens a shadow for a model.
 #ifdef POLYMER

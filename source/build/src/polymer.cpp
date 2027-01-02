@@ -1712,6 +1712,15 @@ bool polymer_modelready(int32_t id)
     return model && (model->mdnum != 1 || polymer_canusevoxel((voxmodel_t const *)model));
 }
 
+static tile2model_t const *polymer_sprite_mapping(tspritetype const *tspr)
+{
+    // Slabs carry a voxel ID in picnum, not an ART tile.
+    if (!usemodels || (tspr->clipdist & TSPR_FLAGS_SLAB))
+        return nullptr;
+    auto const *mapping = md_sprite_mapping(tspr);
+    return mapping && polymer_modelready(mapping->modelid) ? mapping : nullptr;
+}
+
 static bool polymer_drawvoxel(tspriteptr_t tspr, voxmodel_t *m, int voxid);
 
 void                polymer_drawsprite(int32_t snum)
@@ -1748,18 +1757,13 @@ void                polymer_drawsprite(int32_t snum)
 
     if (!(spriteext[spritenum].flags & SPREXT_NOTMD))
     {
-        mdmodel_t *model = nullptr;
-        if (!slab && usemodels)
-        {
-            auto const &mapping = tile2model[Ptile2tile(tspr->picnum, tspr->pal)];
-            if (mapping.framenum >= 0 && polymer_modelready(mapping.modelid))
-                model = models[mapping.modelid];
-        }
+        auto const *mapping = polymer_sprite_mapping(tspr);
+        auto *const model = mapping ? models[mapping->modelid] : nullptr;
         if (model && model->mdnum != 1)
         {
             buildgl_setEnabled(GL_CULL_FACE);
             SWITCH_CULL_DIRECTION;
-            polymer_drawmdsprite(tspr);
+            polymer_drawmdsprite(tspr, *mapping);
             SWITCH_CULL_DIRECTION;
             buildgl_setDisabled(GL_CULL_FACE);
             return;
@@ -5464,9 +5468,8 @@ static bool polymer_drawvoxel(tspriteptr_t tspr, voxmodel_t *m, int voxid)
     return true;
 }
 
-void polymer_drawmdsprite(tspriteptr_t tspr)
+void polymer_drawmdsprite(tspriteptr_t tspr, tile2model_t const &mapping)
 {
-    md3model_t*     m;
     mdskinmap_t*    sk;
     md3surf_t       *s;
     char            targetpal, usinghighpal, foundpalskin;
@@ -5480,10 +5483,8 @@ void polymer_drawmdsprite(tspriteptr_t tspr)
     int16_t         modellights[PR_MAXPLANELIGHTS];
     char            modellightcount;
 
-    uint8_t lpal = (tspr->owner >= MAXSPRITES) ? tspr->pal : sprite[tspr->owner].pal;
-
-    m = (md3model_t*)models[tile2model[Ptile2tile(tspr->picnum,lpal)].modelid];
-    updateanimation((md2model_t *)m,tspr,lpal);
+    auto *const m = (md3model_t *)models[mapping.modelid];
+    updateanimation((md2model_t *)m, tspr, mapping);
 
     if (m->indices == NULL)
         polymer_loadmodelvbos(m);
@@ -5734,7 +5735,7 @@ void polymer_drawmdsprite(tspriteptr_t tspr)
 
         for (sk = m->skinmap; sk; sk = sk->next)
             if ((int32_t)sk->palette == tspr->pal &&
-                 sk->skinnum == tile2model[Ptile2tile(tspr->picnum,lpal)].skinnum &&
+                 sk->skinnum == mapping.skinnum &&
                  sk->surfnum == surfi)
         {
             if (sk->specpower != 1.0)
@@ -5755,37 +5756,37 @@ void polymer_drawmdsprite(tspriteptr_t tspr)
         }
 
         mdspritematerial.diffusemap =
-                mdloadskin((md2model_t *)m,tile2model[Ptile2tile(tspr->picnum,lpal)].skinnum,targetpal,surfi);
+                mdloadskin((md2model_t *)m,mapping.skinnum,targetpal,surfi);
         if (!mdspritematerial.diffusemap)
             continue;
 
         if (!(tsprflags & TSPR_FLAGS_MDHACK))
         {
             mdspritematerial.detailmap =
-                    mdloadskin((md2model_t *)m,tile2model[Ptile2tile(tspr->picnum,lpal)].skinnum,DETAILPAL,surfi);
+                    mdloadskin((md2model_t *)m,mapping.skinnum,DETAILPAL,surfi);
 
             for (sk = m->skinmap; sk; sk = sk->next)
                 if ((int32_t)sk->palette == DETAILPAL &&
-                    sk->skinnum == tile2model[Ptile2tile(tspr->picnum,lpal)].skinnum &&
+                    sk->skinnum == mapping.skinnum &&
                     sk->surfnum == surfi)
                     mdspritematerial.detailscale[0] = mdspritematerial.detailscale[1] = sk->param;
 
             mdspritematerial.specmap =
-                    mdloadskin((md2model_t *)m,tile2model[Ptile2tile(tspr->picnum,lpal)].skinnum,SPECULARPAL,surfi);
+                    mdloadskin((md2model_t *)m,mapping.skinnum,SPECULARPAL,surfi);
 
             mdspritematerial.normalmap =
-                    mdloadskin((md2model_t *)m,tile2model[Ptile2tile(tspr->picnum,lpal)].skinnum,NORMALPAL,surfi);
+                    mdloadskin((md2model_t *)m,mapping.skinnum,NORMALPAL,surfi);
 
             for (sk = m->skinmap; sk; sk = sk->next)
                 if ((int32_t)sk->palette == NORMALPAL &&
-                    sk->skinnum == tile2model[Ptile2tile(tspr->picnum,lpal)].skinnum &&
+                    sk->skinnum == mapping.skinnum &&
                     sk->surfnum == surfi) {
                     mdspritematerial.normalbias[0] = sk->specpower;
                     mdspritematerial.normalbias[1] = sk->specfactor;
                 }
 
             mdspritematerial.glowmap =
-                    mdloadskin((md2model_t *)m,tile2model[Ptile2tile(tspr->picnum,lpal)].skinnum,GLOWPAL,surfi);
+                    mdloadskin((md2model_t *)m,mapping.skinnum,GLOWPAL,surfi);
         }
 
         glEnableClientState(GL_NORMAL_ARRAY);

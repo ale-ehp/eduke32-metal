@@ -1,15 +1,15 @@
-# EDuke32 Metal Beta 0.1.24 quick start
+# EDuke32 Metal Beta 0.1.25 quick start
 
 You need an Apple silicon Mac with macOS 14 or later and your own game files. The app includes EDuke32 for Duke Nukem 3D and Ion Fury, and VoidSW for Shadow Warrior.
 
-1. Download the [0.1.24 Mac app ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/EDuke32-Metal-0.1.24-beta-macOS-app.zip) and its [checksum](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.24-beta/EDuke32-Metal-0.1.24-beta-macOS-app.zip.sha256). To verify the ZIP, run `shasum -c EDuke32-Metal-0.1.24-beta-macOS-app.zip.sha256` in Terminal from the download directory.
+1. Download the [0.1.25 Mac app ZIP](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.25-beta/EDuke32-Metal-0.1.25-beta-macOS-app.zip) and its [checksum](https://github.com/ale-ehp/eduke32-metal/releases/download/v0.1.25-beta/EDuke32-Metal-0.1.25-beta-macOS-app.zip.sha256). To verify the ZIP, run `shasum -c EDuke32-Metal-0.1.25-beta-macOS-app.zip.sha256` in Terminal from the download directory.
 2. Double-click the ZIP in Finder and open **EDuke32 Metal Beta.app**. The app is ad hoc signed and has no Apple notarization. See [Gatekeeper](#gatekeeper) if macOS blocks it. The offline guide is next to the app.
 3. Choose your game folder or one of the files below. The picker asks which game to run if it recognizes several in a folder.
 
 | Game | Select | First test |
 | --- | --- | --- |
 | Duke Nukem 3D, including shareware | `DUKE3D.GRP` | Start E1L1 in native Polymost. |
-| Ion Fury or Aftershock | `fury.grp` with the matching `.grpinfo` beside it | Launch directly in Polymer and [toggle voxels](#ion-fury-and-aftershock-voxels). |
+| Ion Fury or Aftershock | `fury.grp` or its folder. Keep the game’s `.grpinfo` alongside it if supplied. | Launch directly in Polymer and [toggle voxels](#ion-fury-and-aftershock-voxels). |
 | Shadow Warrior | `SW.GRP` | Choose a renderer in [VoidSW’s Screen Menu](#shadow-warrior). |
 
 To switch games, choose **Choose Game…** in **Setup**. If Setup is hidden, quit the game, hold **Option (⌥)** while reopening the app and choose **Choose Game…**. You can also run `open -n -a "/path/to/EDuke32 Metal Beta.app" --args --choose-game`.
@@ -27,6 +27,8 @@ Select a mode in **Setup**, or change it in **Options → Display Setup → Vide
 
 ## Ion Fury and Aftershock voxels
 
+The launcher keeps a fallback definition in the selected profile. A record matching both the archive size and CRC takes precedence. If the game loads the wrong scripts, check that the `.grpinfo` belongs to the same edition as `fury.grp`. [How I tested archive selection](TESTING.md#ion-fury-archive-selection)
+
 **Polymer (ANGLE Metal)** can draw voxel models supplied by the game. Select Polymer in Setup and enter a level. Under **Options → Display Setup → Voxels**, switch the setting off to see the original sprites, then on to restore their 3D replacements. You can also use `r_voxels 0` and `r_voxels 1` in the console. The menu entry appears when the game provides voxel definitions.
 
 Try a medkit in *The Washington Institute*. Walk around it and compare the edges of the box with the flat sprite. I use a fresh Polymer launch for this check because switching to Polymost first could hide a mesh loading problem. [Replacement test](TESTING.md#polymer-voxel-check) · [Separate point light test](TESTING.md#controlled-light-on-voxel-models)
@@ -43,7 +45,7 @@ Each game has its own settings and saves under `~/Library/Application Support/ED
 
 ## Tested games, maps, and mods
 
-See [0.1.24 checks](TESTING.md#build-25) and [my playthrough notes](TESTING.md#manual-playthroughs) for the scope of each test. The separate DOSBox checks use the games’ DOS executables.
+See [0.1.25 checks](TESTING.md#build-26) and [my playthrough notes](TESTING.md#manual-playthroughs) for the scope of each test. The separate DOSBox checks use the games’ DOS executables.
 
 ### User maps and mods
 
@@ -66,7 +68,7 @@ If macOS blocks the launcher, the launcher is damaged, or the recovery archive i
 
 ## EDuke32 Setup
 
-The standard **Setup** window opens before the game. **Start** launches with the selected settings, and **Cancel** cancels the launch. **Always show this window at startup** controls whether Setup opens automatically for the selected game. To reopen it, hold **Option (⌥)** while opening the app and choose **Startup Setup…**, or pass `--setup` to the launcher from Terminal.
+Duke Nukem 3D and Ion Fury use the **Setup** window. Shadow Warrior uses the [in-game Screen Menu](#shadow-warrior). **Start** launches with the selected settings, and **Cancel** cancels the launch. **Always show this window at startup** controls whether Setup opens automatically for the selected game. To reopen it, hold **Option (⌥)** while opening the app and choose **Startup Setup…**, or pass `--setup` to the launcher from Terminal.
 
 The **Game** row shows the active profile. **Choose Game…** lists registered games, and **Choose Game Folder…** adds a game or updates its path. Select the game's installation folder. **Cancel** returns to the current Setup window and keeps your unsaved choices. Use the Finder app to manage game profiles. The bundled `eduke32` executable retains the standard command-line interface. **Start** saves the selected renderer to that profile. You can still change the renderer and format in the game's **Video Mode** menu. The offline guide explains when to use each renderer.
 
@@ -88,4 +90,4 @@ The beta is ad hoc signed. If Gatekeeper blocks it after transfer, try opening i
 
 ## Build from source
 
-Download the matching source archive from the [0.1.24 release](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.24-beta) and follow the [build and packaging instructions](BUILD.md). Supply game data, saves and personal profiles separately.
+Download the matching source archive from the [0.1.25 release](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.25-beta) and follow the [build and packaging instructions](BUILD.md). Supply game data, saves and personal profiles separately.

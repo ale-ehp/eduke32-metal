@@ -211,6 +211,14 @@ The mesh therefore needs 104 bytes per quad before lighting and 152 with cached 
 
 I tested [sprite replacement](TESTING.md#polymer-voxel-check) and [dynamic lighting](TESTING.md#controlled-light-on-voxel-models) separately. The original medkit camera had no dynamic light affecting the models. The second test keeps the meshes on, adds one point light in a temporary build and suppresses only the voxel light contribution for the control frame.
 
+### Model identity and draw palette
+
+An EDuke32 tile can map to different model formats by palette. A temporary sprite can also take a new palette for a night-vision tint or a shadow. These lookups answer different questions.
+
+In 0.1.25 I use the [world sprite’s palette](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.25-beta/source/build/include/build.h#L1643-L1649) to choose the geometry. A HUD sprite has no world owner and keeps its own palette. The [mapping](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.25-beta/source/build/include/mdsprite.h#L237-L247) fixes the model ID, animation frame and skin number. Polymer [passes it to the draw routine](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.25-beta/source/build/src/polymer.cpp#L1758-L1778) and still uses [the draw palette](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.25-beta/source/build/src/polymer.cpp#L5733-L5739) when selecting a tinted skin.
+
+The choice has to agree with the game before drawing. Duke sets the shadow height to zero when it expects a model. If the owner’s KVX has no vertex buffer, drawing the original artwork with that height would leave no visible shadow. I check the owner variant before changing the height. [Mixed MD3 and KVX controls](TESTING.md#model-palettes-and-shadows)
+
 ### Reusing a voxel in another renderer
 
 Polymost swaps the texture coordinates in its indexed shader. Polymer expects the original axes. I [record the orientation of the uploaded texture](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.24-beta/source/build/src/voxmodel.cpp#L1049-L1068) and upload the indices again when the next renderer needs a different layout. There is a second case when the engine invalidates a texture. A driver can immediately return the deleted texture’s numeric name. I clear the old binding from every tracked texture unit so the next bind reaches the driver. Buffer names need the same treatment.

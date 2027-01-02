@@ -66,6 +66,8 @@ Each register contains four 32-bit floats. The first multiply scales a column by
 
 ### Dependency revisions
 
+The build saves a [copy of the recipe](../scripts/build-dependencies.sh) under `.build/deps` after all five dependencies install. The next build compares the script contents because CMake can preserve the timestamp of an unchanged library. I interrupted the build after FLAC and verified that the next run retried the install.
+
 To build the C and C++ dependencies separately, run `./scripts/build-dependencies.sh` before building the engine. `./scripts/fetch-angle.sh` downloads the official Electron v43.8.13 macOS arm64 archive, verifies its SHA-256 checksum, and extracts the two ANGLE libraries and their notices. The build compiles SDL 2.30.3, FLAC 1.5.0, libogg 1.3.6, and libvpx 1.16.0 from the included source archives. `metal-deps/gl4es-src` contains the complete GL4ES source used by the port, including the Darwin adaptation.
 
 | Component | Source or version |
@@ -86,8 +88,12 @@ The [macOS workflow](../.github/workflows/macos.yml) builds EDuke32 and VoidSW o
 
 ```sh
 python3 -B scripts/check-project.py
+python3 -B scripts/test-project.py
+python3 -B scripts/test-metal-package.py
+python3 -B scripts/test-metal-runpaths.py
 python3 -B scripts/test-metal-qa.py
 python3 -B scripts/test-launcher-archives.py --engine-checks
+python3 -B scripts/test-launcher-dialogs.py
 python3 -B scripts/test-metal-audio.py
 python3 -B scripts/test-upstream-10676.py
 python3 -B scripts/test-voxel-resources.py
@@ -103,7 +109,9 @@ The last check links EDuke32 and VoidSW with `METAL_BACKEND=0` in a temporary di
 
 The launcher test checks discovery through a linked folder. With `--engine-checks` I run the EDuke32 group scanner against synthetic Ion Fury and Aftershock archives, first with a fresh cache and then with a populated one. A CRC in a comment or in the wrong record must leave the profile fallback available. A matching record must override it, even when the data file has the same name as the old generated `selected-game.grpinfo`. I also check that the launcher preserves a custom profile record.
 
-To include a local Shadow Warrior archive, add `--sw-grp /path/to/SW.GRP`. The test opens no game window and leaves the archive and player profiles untouched.
+The [dialog test](../scripts/test-launcher-dialogs.py) runs the launcher and its helper against a temporary profile. I substitute the UI controls, device list and final engine launch so the test can check the saved audio preference and the engine arguments without opening a game or an audio device.
+
+To include a local Shadow Warrior archive, add `--sw-grp /path/to/SW.GRP` to either launcher test. Otherwise the dialog test simulates recognition of a Shadow Warrior archive.
 
 The audio probe links temporary code against the existing engine objects. It requests an unsupported PCM format twice, checks that the failed mixer has no available voices, retries with the silent driver and checks shutdown. I also run the decoder and shutdown tests on a paused SDL dummy device. No physical output is opened.
 
@@ -124,7 +132,17 @@ Starting with 0.1.22 I compile the scripted camera, frame capture, timers, menu 
 python3 -B scripts/engine_profiles.py --qa
 ```
 
-The [workflow](../.github/workflows/macos.yml) checks the SHA-256 hashes of both app engines before and after the QA build. The [package check](../scripts/check-metal-package.py) rejects test controls in either executable, including the copies in the offline repair payload. Temporary camera probes link the QA objects. The [bridge](TESTING.md#rotating-bridge-controllers) and audio tests link the normal objects.
+The [workflow](../.github/workflows/macos.yml) compares SHA-256 hashes of both app engines and all six runtime libraries before and after the QA build. The [package check](../scripts/check-metal-package.py) rejects test controls in either executable, including the copies in the offline repair payload. Temporary camera probes link the QA objects. The [bridge](TESTING.md#rotating-bridge-controllers) and audio tests link the normal objects.
+
+### Model palettes with Duke shareware
+
+After the QA build, run the [mixed model test](../scripts/qa-model-palettes.py) with a local shareware archive.
+
+```sh
+python3 -B scripts/qa-model-palettes.py /path/to/DUKE3D.GRP
+```
+
+The test builds a temporary probe and generates two models for tile 1051. It captures the object and the floor beneath it at 3840 × 2160 in Polymer and Polymost ANGLE. Four consecutive captures in each case must match. Switching model formats must change the image. The [test notes](TESTING.md#model-palettes-and-shadows) explain the two control runs.
 
 ## Run checks in the background
 
@@ -239,6 +257,8 @@ spctl --assess --type execute --verbose=4 "./dist/EDuke32 Metal Beta Signed.app"
 After stapling the notarization ticket, create the final ZIP under a new filename and generate its checksum.
 
 ## Runtime dependency checks
+
+The engines supply the search path for FLAC to load libogg. CMake used to add the build directory to FLAC’s load commands and remove it during installation. Its length still affected the offset of `__text`, even when all 33 object files matched. I [link FLAC with its installed paths](../scripts/build-dependencies.sh) from the start. Across three build directories of different lengths, the unsigned FLAC library had the same SHA-256. This check covers FLAC alone.
 
 During packaging, the script verifies that the bundled dependencies contain an arm64 slice, signs the components, and generates the launcher's SHA-256 manifest. It also copies those files into an offline recovery archive. The launcher checks the archive's hash before extracting it. The universal launcher uses macOS system frameworks. The engine and game libraries require Apple silicon. The dependency check and repair work without build tools.
 

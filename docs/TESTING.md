@@ -13,6 +13,49 @@ To try the published app, start with the [Mac checks](UPSTREAM-PROPOSAL.md#try-i
 
 ## Checks on main
 
+### Build 26
+
+I tested [0.1.25 Beta](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.25-beta) on 2 January 2027 on a Mac mini M4 Pro with macOS 27.2.1 (26B131) and Xcode 27.2. The [MacBook Air M3 results](#macbook-air-m3) are from 0.1.22.
+
+The QA engines entered [41 Duke Atomic maps](#atomic-map-tour) and [44 Ion Fury and Aftershock maps](#playable-ion-fury-tour) in each of native Polymost and Polymer. Both Ion Fury runs found 260 voxel meshes. These 170 entries check level startup. I keep [full playthroughs](#manual-playthroughs) separate.
+
+#### Ion Fury archive selection
+
+On 0.1.24, a comment containing the archive’s CRC could suppress the generated record. EDuke32 then found no game definition. I now keep the fallback outside `*.grpinfo` and [load it first](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.25-beta/source/duke3d/src/grpscan.cpp#L248-L260). EDuke32 prepends parsed records, so an installed definition with matching CRC and byte count takes priority. The separate filename matters because the file search discards duplicate names before parsing.
+
+The [scanner probe](../scripts/test-launcher-archives.py) runs nine cases per game with a fresh and a populated cache. I checked comments, wrong sizes, fields split across two records, custom definitions and migration from the old profile name. With a local Aftershock archive, the first three invalid inputs still selected `ashock.def`. A matching override selected `custom.def`. EDuke32 still checks dependencies on the selected record.
+
+#### Launcher choices
+
+The audio picker can save a preference, cancel or start a silent session. The last choice used to exit before calling the engine. I now pass that decision back from the dialog process. In the [dialog test](../scripts/test-launcher-dialogs.py), only **Play Without Audio** starts a game from that picker. The child process and preference file are real. Device discovery, button clicks and the final engine launch are simulated. This test cannot establish audible playback.
+
+VoidSW has no EDuke32 startup window. I checked that Option offers **Play Shadow Warrior**, then switched to Duke with `--game-data` and checked for **Startup Setup…** and `-setup`. I also ran the reverse transition with a local `SW.GRP`.
+
+#### Model palettes and shadows
+
+The [old dispatch](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.24-beta/source/build/src/polymer.cpp#L1749-L1766) could select MD3, then the [draw routine](https://github.com/ale-ehp/eduke32-metal/blob/v0.1.24-beta/source/build/src/polymer.cpp#L5483-L5486) could look up a KVX on the same tile. I now [carry one mapping through the draw](RENDERING.md#model-identity-and-draw-palette).
+
+I generated a tetrahedron (MD3) and a box (KVX) for tile 1051 in Duke shareware E1L1. The [QA probe](../scripts/qa-model-palettes.py) records the model at the draw call and hashes the complete 3840 × 2160 RGBA buffer. My first camera showed the object but missed the shadow on the floor. I added a second camera pointing down and required the two shapes to produce different images in each view.
+
+| Renderer on the M4 Pro | Object cases | Flattened shadow cases | Identical frames per case |
+| --- | ---: | ---: | ---: |
+| Polymer via ANGLE | 8 | 4 | 4 of 4 |
+| Polymost via ANGLE | 8 | 4 | 4 of 4 |
+
+With the tint fixed at palette 4, swapping the definitions and the owner palette together preserved the image. In two extra Polymer controls I forced the temporary palette into the lookup. Both the object and its shadow changed from the box to the tetrahedron. The probe supplies the temporary sprite directly. A [CPU test](../scripts/test-voxel-resources.py) covers the earlier decision to flatten it, the missing-buffer fallback, HUD selection and VoidSW barrel alignment. [Reproduction commands](BUILD.md#model-palettes-with-duke-shareware)
+
+#### Package controls
+
+I packaged from a private checkout with `umask 077`. The [ZIP check](../scripts/check-metal-package.py) verified nine signed arm64 components and compared all eight repair entries with the installed files. Building QA left the SHA-256 hashes of both production engines and six libraries unchanged.
+
+| Deliberate change to a test copy | Expected failure |
+| --- | --- |
+| [Store the launcher as 0700](../scripts/test-metal-package.py) without changing its bytes | Another account cannot execute the launcher. |
+| [Keep only the build-tree library path](../scripts/test-metal-runpaths.py) | The installed engine cannot resolve SDL from `Contents/MacOS`. |
+| [Pair an old ZIP with the current checksum](../scripts/test-project.py) | The quick start lacks a direct link to the current ZIP. |
+
+All three copies passed the 0.1.24 verifier and failed the new checks. The unmodified 0.1.24 downloads passed both.
+
 ### Build 25
 
 I tested [0.1.24 Beta](https://github.com/ale-ehp/eduke32-metal/releases/tag/v0.1.24-beta) on 2 January 2027 on a Mac mini M4 Pro running macOS 27.2.1 (26B131). The [MacBook Air M3 check](#macbook-air-m3) covers 0.1.22. [Download the four independent patches](RELEASES.md#four-changes-in-0124).

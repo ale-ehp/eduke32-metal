@@ -1,6 +1,6 @@
 # Build and package from source
 
-Start with the [matching Mac source archive](RELEASES.md#mac-builds) or a checkout of `main`. I build EDuke32 and VoidSW from [EDuke32 r10676](https://voidpoint.io/terminx/eduke32/-/commit/1ca05156a456ee0a60a6a0cb1c73c814369bea8c) with separate startup settings. The [nine review commits](UPSTREAM-PROPOSAL.md#review-series) remain based on r10673 and leave out the scripts and dependencies used here.
+To reproduce a published app, use its [matching source archive](RELEASES.md#mac-builds) and the instructions inside it. In this checkout I build EDuke32 and VoidSW from [EDuke32 r10676](https://voidpoint.io/terminx/eduke32/-/commit/1ca05156a456ee0a60a6a0cb1c73c814369bea8c) with separate startup settings. The [nine review commits](UPSTREAM-PROPOSAL.md#review-series) remain based on r10673 and leave out the scripts and dependencies used here.
 
 On an Apple silicon Mac, install Xcode or the Command Line Tools, CMake, pkg-config, GNU make and Python 3. I tested with Xcode 27.2. Use a source path without spaces for GNU make. The finished app can live in a path with spaces.
 
@@ -89,6 +89,7 @@ python3 -B scripts/check-project.py
 python3 -B scripts/test-metal-qa.py
 python3 -B scripts/test-launcher-archives.py
 python3 -B scripts/test-metal-audio.py
+python3 -B scripts/test-upstream-10676.py
 python3 -B scripts/test-rotating-bridge.py
 ./package-transfer.sh --public "dist/EDuke32 Metal Beta.app" dist/app.zip
 python3 -B scripts/check-metal-package.py dist/app.zip --runtime
@@ -99,11 +100,13 @@ The last check links EDuke32 and VoidSW with `METAL_BACKEND=0` in a temporary di
 
 The launcher test checks archive discovery from a linked folder using temporary files. To include a local Shadow Warrior archive, run `python3 -B scripts/test-launcher-archives.py --sw-grp /path/to/SW.GRP`. The test opens no game window and leaves the archive and player profiles untouched.
 
-The audio probe links temporary code against the existing engine objects. It requests an unsupported PCM format twice, checks that the failed mixer has no available voices, retries with the silent driver and checks shutdown. The probe never opens the physical output.
+The audio probe links temporary code against the existing engine objects. It requests an unsupported PCM format twice, checks that the failed mixer has no available voices, retries with the silent driver and checks shutdown. I also run the decoder and shutdown tests on a paused SDL dummy device. No physical output is opened.
+
+The [r10676 tests](TESTING.md#eduke32-r10676) use the same build objects. They check a masked wall and a sprite against the replacement table, block a simulated decoder on the PCM lock and compile a small CON event. The temporary executables live outside the source tree.
 
 The ZIP check extracts into a temporary directory and validates the signatures, arm64 slices, deployment targets, library paths, version strings, notices and offline repair files. On `main` I also compare every filename in the offline notice index with the extracted files, including case. The optional `--runtime` runs the launcher's dependency check on a Mac with Metal and a fresh support directory. CI omits this hardware-dependent step. The app is ad hoc signed by default.
 
-The engine log, app manifest and runtime report use [one version file](../package/metal-version.sh). I keep `published_version` at the last available download while testing a new build. For a release, set it to `version` and update the download links. The offline guide and archive notices always follow the build. Build with `./build-metal.sh` before packaging so both engines identify the same release.
+The engine log, app manifest and runtime report use [one version file](../package/metal-version.sh). I check both engine binaries against the [upstream revision](../EDUKE32_REVISION.mak) and the port version before packaging and again after extraction. I keep `published_version` at the last available download while testing a new build. For a release, set it to `version` and update the download links. The offline guide and archive notices always follow the build. Build with `./build-metal.sh` before packaging so both engines identify the same release.
 
 ## Build the QA engines
 

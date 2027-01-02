@@ -4,6 +4,8 @@ For a Mac test, use **0.1.22 Beta**. To review a change in an existing EDuke32 c
 
 ## Mac builds
 
+I am testing [0.1.23 with EDuke32 r10676](TESTING.md#eduke32-r10676) in the source tree. The links below point to published builds.
+
 The app ZIP includes the runtime libraries and an offline guide. It requires Apple silicon, macOS 14 or later and your own game files. The matching source archive includes the tools I used to package that version. [First launch](QUICKSTART.md) · [Build from source](BUILD.md)
 
 The published 0.1.22 app reports build **23** and runtime ID `6a950f875e35`. Hold **Option** at launch and open **Dependencies…** to check both. I moved the camera and timing controls to [separate QA executables](BUILD.md#build-the-qa-engines) in this version. The [Polymost timings](TESTING.md#native-polymost-and-angle) use the 0.1.21 executable.

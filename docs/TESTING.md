@@ -11,6 +11,24 @@ To try the published app, start with the [Mac checks](UPSTREAM-PROPOSAL.md#try-i
 
 ## Checks on main
 
+### EDuke32 r10676
+
+On 2 January 2027 I tested **0.1.23 Beta, build 24** on the Mac mini M4 Pro. The [MacBook Air M3 results](#macbook-air-m3) below cover 0.1.22.
+
+I applied three upstream commits in order. The [regression test](../scripts/test-upstream-10676.py) links against the production objects and needs no game data.
+
+| EDuke32 change | What I checked |
+| --- | --- |
+| [r10674 · texture lookup](https://voidpoint.io/terminx/eduke32/-/commit/6eb32928ef78f355a35bf6e196032016df0ac2a4) | A translucency query could upload an ART tile before it was ready. With replacements enabled and no matching texture, a masked wall and a sprite now make zero cache requests. Registering an alpha texture makes one request each. I count the calls with a stand-in for the cache. Native Polymost already selects indexed ART earlier. |
+| [r10675 · decoder waits](https://voidpoint.io/terminx/eduke32/-/commit/1aafc86777b29ecc59542d41f95b2c9205998318) | A worker needs the PCM lock to publish a voice. I stop that voice while holding the lock twice. The caller must get both levels back and detect a handle the mixer retired. Keeping the lock during the wait reproduces the stall. |
+| [r10676 · CON iteration](https://voidpoint.io/terminx/eduke32/-/commit/1ca05156a456ee0a60a6a0cb1c73c814369bea8c) | I compiled an event that visits active slots 1 and 4, skipping a disconnected slot and a missing player. I repeated it with only slot 0 active and checked the following `range` loop, `exit` and `return`. This checks the interpreter with synthetic state. |
+
+**Additional mixer fixes in this port.** A failed Vorbis or XMP open could leave a voice pointing at a decoder that had already been closed. I kept its completion callback and cleared the format before putting it on the play list. A second issue required looking outside that list. A voice can own a handle while a worker is still opening it. Stop-all drains pending effects. Shutdown drains music as well, then releases cached buffers and task references.
+
+I also stop a Vorbis loop if a seek fails or returns no samples. I apply XMP interpolation at the next tracker frame so a setting changed during loading reaches the new voice. The [audio tests](../scripts/test-metal-audio.py) exercise failure, reuse and shutdown with SDL’s dummy device. They do not measure physical output latency.
+
+**Game checks.** I loaded two 0.1.22 QA autosaves from *Ion Fury* (`z3a4.map`, campaign and Arrange) in both Polymost and Polymer. The [map tours](#atomic-map-tour) also entered 41 *Duke Nukem 3D Atomic* maps and [44 *Ion Fury* and *Aftershock* levels](#playable-ion-fury-tour) in each renderer. These are entry and reload checks. I did not replay the campaigns on 0.1.23.
+
 ### Sprite draw order
 
 I froze *Ion Fury: Aftershock* on `10_town_1.map` and changed only the camera angle between views. View A is the [frame on the project page](../README.md). I used 0.1.22 QA objects on an M4 Pro, native Polymost, `r_texfilter 0` and a 3840 × 2160 offscreen target.

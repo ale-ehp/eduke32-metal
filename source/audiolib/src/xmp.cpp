@@ -17,7 +17,10 @@ typedef struct {
    size_t length;
 
    xmp_context ctx;
+   int interpolation;
 } xmp_data;
+
+static std::atomic<int> mixerInterpolation{XMP_INTERP_NEAREST};
 
 int  MV_GetXMPPosition(VoiceNode *voice)               { return voice->position; }
 void MV_SetXMPPosition(VoiceNode *voice, int position) { xmp_seek_time(((xmp_data *)voice->rawdataptr)->ctx, position); }
@@ -30,7 +33,17 @@ static playbackstatus MV_GetNextXMPBlock(VoiceNode *voice)
         return NoMoreData;
     }
 
-    auto ctx = ((xmp_data *)voice->rawdataptr)->ctx;
+    auto xd = (xmp_data *)voice->rawdataptr;
+    auto ctx = xd->ctx;
+
+    // Apply console changes at the next tracker frame. This also covers a
+    // voice still loading when the setting changed, before it joined VoiceList.
+    int const interpolation = mixerInterpolation.load(std::memory_order_relaxed);
+    if (xd->interpolation != interpolation)
+    {
+        xmp_set_player(ctx, XMP_PLAYER_INTERP, interpolation);
+        xd->interpolation = interpolation;
+    }
 
     if (xmp_play_frame(ctx) != 0)
     {
@@ -143,8 +156,12 @@ int MV_PlayXMP(char *ptr, uint32_t length, int loopstart, int loopend, int pitch
             return MV_InvalidFile;
         }
 
-        xmp_start_player(ctx, MV_MixRate, 0);
-        xmp_set_player(ctx, XMP_PLAYER_INTERP, MV_XMPInterpolation);
+        if (xmp_start_player(ctx, MV_MixRate, 0) != 0)
+        {
+            xmp_free_context(ctx);
+            return MV_InvalidFile;
+        }
+        xd->interpolation = -1;
 
         // CODEDUP multivoc.c MV_SetVoicePitch
         voice->RateScale = divideu64((uint64_t)voice->SamplingRate * voice->PitchScale, MV_MixRate);
@@ -177,12 +194,7 @@ void MV_FreeXMPVoice(VoiceNode *voice)
 
 void MV_SetXMPInterpolation(int interp)
 {
-    if (!MV_Installed)
-        return;
-
-    for (VoiceNode *voice = VoiceList.next; voice != &VoiceList; voice = voice->next)
-        if (voice->wavetype == FMT_XMP)
-            xmp_set_player(((xmp_data *)voice->rawdataptr)->ctx, XMP_PLAYER_INTERP, interp);
+    mixerInterpolation.store(interp, std::memory_order_relaxed);
 }
 
 #else

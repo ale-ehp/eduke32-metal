@@ -103,7 +103,7 @@ static void MV_GetVorbisCommentLoops(VoiceNode *voice, vorbis_comment *vc)
     if (vc_loopstart != nullptr)
     {
         const ogg_int64_t ov_loopstart = Batol(vc_loopstart);
-        if ((unsigned)(ov_loopstart-1) <= total)
+        if (ov_loopstart >= 0 && ov_loopstart < total)
         {
             voice->Loop.Start = (const char *) (intptr_t) ov_loopstart;
             voice->Loop.Size  = 1;
@@ -115,9 +115,9 @@ static void MV_GetVorbisCommentLoops(VoiceNode *voice, vorbis_comment *vc)
         if (voice->Loop.Size > 0)
         {
             const ogg_int64_t ov_loopend = Batol(vc_loopend);
-            if ((unsigned)(ov_loopend-1) <= total)
+            if (ov_loopend > (intptr_t)voice->Loop.Start && ov_loopend <= total)
                 voice->Loop.End = (const char *) (intptr_t) ov_loopend;
-            else LOG_F(WARNING, "MV_GetVorbisCommentLoops: loop end is beyond end of data");
+            else LOG_F(WARNING, "MV_GetVorbisCommentLoops: loop end must follow the start and fit in the stream");
         }
     }
     if (vc_looplength != nullptr)
@@ -125,9 +125,9 @@ static void MV_GetVorbisCommentLoops(VoiceNode *voice, vorbis_comment *vc)
         if (voice->Loop.Size > 0 && voice->Loop.End == 0)
         {
             const ogg_int64_t ov_looplength = Batol(vc_looplength);
-            if (ov_looplength > 0) // a loop of length 0 is invalid
+            if (ov_looplength > 0 && ov_looplength <= total - (intptr_t)voice->Loop.Start)
                 voice->Loop.End = (const char *) ((intptr_t) ov_looplength + (intptr_t) voice->Loop.Start);
-            else LOG_F(WARNING, "MV_GetVorbisCommentLoops: loop length is zero");
+            else LOG_F(WARNING, "MV_GetVorbisCommentLoops: invalid loop length");
         }
     }
 }
@@ -214,6 +214,7 @@ static playbackstatus MV_GetNextVorbisBlock(VoiceNode *voice)
 {
     int bitstream;
     int bytesread = 0;
+    int lastRestart = -1;
     auto vd = (vorbis_data *)voice->rawdataptr;
 
     if (!vd)
@@ -229,53 +230,48 @@ static playbackstatus MV_GetNextVorbisBlock(VoiceNode *voice)
 #else
         int bytes = ov_read(&vd->vf, vd->block + bytesread, BLOCKSIZE - bytesread, 0, 2, 1, &bitstream);
 #endif
-        // fprintf(stderr, "ov_read = %d\n", bytes);
-        if (bytes > 0)
-        {
-            ogg_int64_t currentPosition;
-            bytesread += bytes;
-            if ((ogg_int64_t)(intptr_t)voice->Loop.End > 0 &&
-                (currentPosition = ov_pcm_tell(&vd->vf)) >= (ogg_int64_t)(intptr_t)voice->Loop.End)
-            {
-                bytesread -=
-                (currentPosition - (ogg_int64_t)(intptr_t)voice->Loop.End) * voice->channels * 2;  // (voice->bits>>3)
-
-                int const err = ov_pcm_seek(&vd->vf, (ogg_int64_t)(intptr_t)voice->Loop.Start);
-
-                if (err != 0)
-                {
-                    LOG_F(ERROR, "MV_GetNextVorbisBlock: error %d in ov_pcm_seek (LOOP_START %" PRIi64 ", LOOP_END %" PRIi64 ")",
-                              err, (ogg_int64_t)(intptr_t)voice->Loop.Start, (ogg_int64_t)(intptr_t)voice->Loop.End);
-                }
-            }
+        if (bytes == OV_HOLE)
             continue;
-        }
-        else if (bytes == OV_HOLE)
-            continue;
-        else if (bytes == 0)
-        {
-            if (voice->Loop.Size > 0)
-            {
-                int const err = ov_pcm_seek(&vd->vf, (ogg_int64_t)(intptr_t)voice->Loop.Start);
-
-                if (err != 0)
-                {
-                    LOG_F(ERROR, "MV_GetNextVorbisBlock: error %d in ov_pcm_seek (LOOP_START %" PRIi64 ")",
-                              err, (ogg_int64_t)(intptr_t)voice->Loop.Start);
-                }
-                else
-                    continue;
-            }
-            else
-            {
-                break;
-            }
-        }
-        else if (bytes < 0)
+        if (bytes < 0)
         {
             LOG_F(ERROR, "MV_GetNextVorbisBlock: error %d in ov_read", bytes);
             // The mixer closes the active stream in MV_ReleaseVorbisVoice.
             return NoMoreData;
+        }
+
+        if (bytes > 0)
+        {
+            auto const end = (ogg_int64_t)(intptr_t)voice->Loop.End;
+            auto const position = end > 0 ? ov_pcm_tell(&vd->vf) : -1;
+            if (end <= 0 || position < end)
+            {
+                bytesread += bytes;
+                continue;
+            }
+
+            // Trim only this read, including when a manual seek passed the end.
+            auto const extra = (position - end) * voice->channels * 2;
+            if (extra < bytes)
+                bytesread += bytes - (int)extra;
+        }
+        else if (!voice->Loop.Size)
+            break;
+
+        // A successful seek can still return EOF. Never retry a loop twice
+        // without adding a sample to this block while holding the PCM lock.
+        if (lastRestart == bytesread)
+        {
+            voice->Loop = {};
+            break;
+        }
+        lastRestart = bytesread;
+        auto const start = (ogg_int64_t)(intptr_t)voice->Loop.Start;
+        int const err = ov_pcm_seek(&vd->vf, start);
+        if (err != 0)
+        {
+            LOG_F(ERROR, "MV_GetNextVorbisBlock: error %d seeking to sample %" PRIi64, err, start);
+            voice->Loop = {};
+            break;
         }
     } while (bytesread < BLOCKSIZE);
 

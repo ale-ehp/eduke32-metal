@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-25.
+// Modified for the EDuke32 Metal beta on 2026-12-25, 2027-01-02.
 
 // "Build Engine & Tools" Copyright (c) 1993-1997 Ken Silverman
 // Ken Silverman's official web site: "http://www.advsys.net/ken"
@@ -1640,6 +1640,22 @@ static FORCE_INLINE int32_t md_tilehasmodel(int32_t const tilenume, int32_t cons
 }
 #endif  // defined USE_OPENGL
 
+// Only Polymer needs a resident mesh before a game replaces the ART tile
+// with a voxel ID or flattens a shadow for a model.
+#ifdef POLYMER
+bool polymer_voxelready(int32_t id);
+#endif
+static FORCE_INLINE int vox_isavailable(int32_t id)
+{
+    if ((unsigned)id >= MAXVOXELS)
+        return 0;
+#ifdef POLYMER
+    if (videoGetRenderMode() == REND_POLYMER)
+        return polymer_voxelready(id);
+#endif
+    return 1;
+}
+
 static FORCE_INLINE int tilehasmodelorvoxel(int const tilenume, int pal)
 {
     UNREFERENCED_PARAMETER(pal);
@@ -1647,7 +1663,7 @@ static FORCE_INLINE int tilehasmodelorvoxel(int const tilenume, int pal)
 #ifdef USE_OPENGL
     (videoGetRenderMode() >= REND_POLYMOST && mdinited && usemodels && tile2model[Ptile2tile(tilenume, pal)].modelid != -1) ||
 #endif
-    (usevoxels && tiletovox[tilenume] != -1);
+    (usevoxels && vox_isavailable(tiletovox[tilenume]));
 }
 
 int32_t md_defineframe(int32_t modelid, const char *framename, int32_t tilenume,

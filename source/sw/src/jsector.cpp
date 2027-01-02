@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-25.
+// Modified for the EDuke32 Metal beta on 2026-12-25, 2027-01-02.
 
 //-------------------------------------------------------------------------
 /*
@@ -1074,39 +1074,21 @@ JAnalyzeSprites(tspriteptr_t tspr)
 
     Bassert((unsigned)tspr->owner < MAXSPRITES);
 
-    // Check for voxels
-    //if (bVoxelsOn)
-    if (gs.Voxels && usevoxels)
-    {
-        if (aVoxelArray[tspr->picnum].Voxel >= 0 && !(spriteext[tspr->owner].flags&SPREXT_NOTMD))
-        {
-            // Turn on voxels
-            tspr->picnum = aVoxelArray[tspr->picnum].Voxel;     // Get the voxel number
-            tspr->clipdist |= TSPR_FLAGS_SLAB;                  // Set stat to voxelize sprite
-            tspr->cstat &= ~CSTAT_SPRITE_ALIGNMENT;
-        }
-    }
-    else
-    {
-        switch (tspr->picnum)
-        {
-        case 764: // Gun barrel
-            if (!usevoxels || (spriteext[tspr->owner].flags&SPREXT_NOTMD))
-            {
-                tspr->cstat |= CSTAT_SPRITE_ALIGNMENT_WALL;
-                break;
-            }
+    // The gun barrel uses its voxel even when the SW voxel option is off.
+    // Its flat ART replacement needs wall alignment to point along the gun.
+    bool const barrel = tspr->picnum == 764;
+    if (!gs.Voxels && !barrel)
+        return;
 
-            if (aVoxelArray[tspr->picnum].Voxel >= 0)
-            {
-                // Turn on voxels
-                tspr->picnum = aVoxelArray[tspr->picnum].Voxel;     // Get the voxel number
-                tspr->clipdist |= TSPR_FLAGS_SLAB;         // Set stat to voxelize sprite
-                tspr->cstat &= ~CSTAT_SPRITE_ALIGNMENT;
-            }
-            break;
-        }
+    int const id = aVoxelArray[tspr->picnum].Voxel;
+    if (usevoxels && !(spriteext[tspr->owner].flags & SPREXT_NOTMD) && vox_isavailable(id))
+    {
+        tspr->picnum = id;
+        tspr->clipdist |= TSPR_FLAGS_SLAB;
+        tspr->cstat &= ~CSTAT_SPRITE_ALIGNMENT;
     }
+    else if (barrel)
+        tspr->cstat = (tspr->cstat & ~CSTAT_SPRITE_ALIGNMENT) | CSTAT_SPRITE_ALIGNMENT_WALL;
 }
 
 //////////////////////////////////////////////////////////////////////////////////////////////

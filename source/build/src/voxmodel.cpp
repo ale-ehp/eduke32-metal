@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-18, 2026-12-25.
+// Modified for the EDuke32 Metal beta on 2026-12-18, 2026-12-25, 2027-01-02.
 
 //--------------------------------------- VOX LIBRARY BEGINS ---------------------------------------
 
@@ -40,10 +40,10 @@ static voxrect_t *gquad;
 static int32_t gqfacind[7];
 
 
-//pitch must equal xsiz*4
-static uint32_t gloadtex_indexed(const int32_t *picbuf, int32_t xsiz, int32_t ysiz, bool transpose)
+static void uploadvoxelindices(voxmodel_t *m, bool transpose)
 {
-    const coltype *const pic = (const coltype *)picbuf;
+    const coltype *const pic = (const coltype *)m->mytex;
+    int32_t const xsiz = m->mytexx, ysiz = m->mytexy;
     char *pic2 = (char *)Xmalloc(xsiz*ysiz*sizeof(char));
 
     for (int i=0; i < ysiz; i++)
@@ -54,10 +54,11 @@ static uint32_t gloadtex_indexed(const int32_t *picbuf, int32_t xsiz, int32_t ys
         }
     }
 
-    uint32_t rtexid;
-
-    glGenTextures(1, (GLuint *) &rtexid);
-    buildgl_bindTexture(GL_TEXTURE_2D, rtexid);
+    // Keep the GL name when changing layout. Deleting a bound texture can
+    // leave the state cache pointing at a name the driver immediately reuses.
+    if (!m->texid8bit)
+        glGenTextures(1, &m->texid8bit);
+    buildgl_bindTexture(GL_TEXTURE_2D, m->texid8bit);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -67,8 +68,7 @@ static uint32_t gloadtex_indexed(const int32_t *picbuf, int32_t xsiz, int32_t ys
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, transpose ? ysiz : xsiz, transpose ? xsiz : ysiz, 0, GL_RED, GL_UNSIGNED_BYTE, pic2);
 
     Xfree(pic2);
-
-    return rtexid;
+    m->indexedTransposed = transpose;
 }
 
 static uint32_t gloadtex(const int32_t *picbuf, int32_t xsiz, int32_t ysiz, int32_t is8bit, int32_t dapal)
@@ -1048,12 +1048,7 @@ uint32_t voxbindtexture(voxmodel_t *m, uint8_t pal, bool indexed)
         // Only Polymost swaps the texture coordinates in its indexed shader.
         bool const transpose = videoGetRenderMode() == REND_POLYMOST;
         if (!m->texid8bit || m->indexedTransposed != transpose)
-        {
-            if (m->texid8bit)
-                glDeleteTextures(1, &m->texid8bit);
-            m->texid8bit = gloadtex_indexed(m->mytex, m->mytexx, m->mytexy, transpose);
-            m->indexedTransposed = transpose;
-        }
+            uploadvoxelindices(m, transpose);
         else
             buildgl_bindTexture(GL_TEXTURE_2D, m->texid8bit);
         return m->texid8bit;

@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24, 2026-12-25, 2026-12-30.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24, 2026-12-25, 2026-12-30, 2027-01-02.
 
 // blah
 
@@ -1677,6 +1677,16 @@ void                polymer_drawmaskwall(int32_t damaskwallcnt)
     buildgl_setDisabled(GL_CULL_FACE);
 }
 
+static bool polymer_canusevoxel(voxmodel_t const *m)
+{
+    return m && m->vbo && m->vboindex && m->qcnt > 0 && m->scale && m->bscale;
+}
+
+bool polymer_voxelready(int32_t id)
+{
+    return (unsigned)id < MAXVOXELS && polymer_canusevoxel(voxmodels[id]);
+}
+
 static bool polymer_drawvoxel(tspriteptr_t tspr, voxmodel_t *m, int voxid);
 
 void                polymer_drawsprite(int32_t snum)
@@ -1713,9 +1723,13 @@ void                polymer_drawsprite(int32_t snum)
 
     if (!(spriteext[spritenum].flags & SPREXT_NOTMD))
     {
-        auto const &mapping = tile2model[Ptile2tile(tspr->picnum, tspr->pal)];
-        auto const model = !slab && usemodels && mapping.modelid >= 0 && mapping.framenum >= 0
-                             ? models[mapping.modelid] : nullptr;
+        mdmodel_t *model = nullptr;
+        if (!slab && usemodels)
+        {
+            auto const &mapping = tile2model[Ptile2tile(tspr->picnum, tspr->pal)];
+            if (mapping.modelid >= 0 && mapping.framenum >= 0)
+                model = models[mapping.modelid];
+        }
         if (model && model->mdnum != 1)
         {
             buildgl_setEnabled(GL_CULL_FACE);
@@ -1735,6 +1749,10 @@ void                polymer_drawsprite(int32_t snum)
                 return;
         }
     }
+
+    // A slab stores a voxel ID in picnum. Falling through would draw an unrelated ART tile.
+    if (slab)
+        return;
 
     cs = tspr->cstat;
 
@@ -5192,7 +5210,7 @@ static void polymer_bindvoxelnormals(voxmodel_t *m)
 
 static bool polymer_drawvoxel(tspriteptr_t tspr, voxmodel_t *m, int voxid)
 {
-    if (!m || !m->vbo || !m->vboindex || m->qcnt <= 0 || !m->scale || !m->bscale)
+    if (!polymer_canusevoxel(m))
         return false;
 
     auto const &ext = spriteext[tspr->owner];
@@ -5201,7 +5219,10 @@ static bool polymer_drawvoxel(tspriteptr_t tspr, voxmodel_t *m, int voxid)
     bool const yflip = tspr->cstat & CSTAT_SPRITE_YFLIP;
     bool const shadow = tspr->clipdist & TSPR_FLAGS_MDHACK;
     float const xy = tspr->xrepeat * m->bscale * (align == CSTAT_SPRITE_ALIGNMENT_WALL ? .25f : .20f);
-    float const z = tspr->yrepeat * m->bscale * .25f;
+    // Duke and SW give floor shadows zero yrepeat. Keep the transform
+    // invertible by fitting the entire mesh in one Build Z unit.
+    bool const flat = shadow && tspr->yrepeat == 0 && m->siz.z > 0;
+    float const z = flat ? (1.f/16.f) / (m->siz.z * fabsf(m->scale)) : tspr->yrepeat * m->bscale * .25f;
     if (!xy || !z)
         return false;
 
@@ -5257,7 +5278,7 @@ static bool polymer_drawvoxel(tspriteptr_t tspr, voxmodel_t *m, int voxid)
     if (yflip)
         pivotZ = m->siz.z - pivotZ;
 
-    float const yoff = tspr->yoffset * z * (yflip && align != CSTAT_SPRITE_ALIGNMENT_FACING ? -1.f : 1.f);
+    float const yoff = flat ? 0.f : tspr->yoffset * z * (yflip && align != CSTAT_SPRITE_ALIGNMENT_FACING ? -1.f : 1.f);
     float const angleUnit = 360.f / 2048.f;
     glMatrixMode(GL_MODELVIEW);
     glPushMatrix();
@@ -5270,7 +5291,7 @@ static bool polymer_drawvoxel(tspriteptr_t tspr, voxmodel_t *m, int voxid)
     // Voxel XYZ at angle zero maps to Build -Y, +X, +Z (down).
     glRotatef(90.f, 1.f, 0.f, 0.f);
     glScalef((xflip ? xy : -xy) * m->scale, -xy * m->scale, (yflip ? -z : z) * m->scale);
-    glTranslatef(-m->piv.x, -m->piv.y, -pivotZ - m->zadd * 64.f);
+    glTranslatef(-m->piv.x, -m->piv.y, flat ? -.5f * m->siz.z : -pivotZ - m->zadd * 64.f);
     polymer_applymodelmatrix();
 
     float const center[] = { m->siz.x * .5f, m->siz.y * .5f, m->siz.z * .5f };

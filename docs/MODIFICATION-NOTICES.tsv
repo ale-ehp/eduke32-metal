@@ -9,7 +9,7 @@ source/audiolib/src/vorbis.cpp	// Modified for the EDuke32 Metal beta on 2027-01
 source/audiolib/src/xa.cpp	// Modified for the EDuke32 Metal beta on 2027-01-02.
 source/audiolib/src/xmp.cpp	// Modified for the EDuke32 Metal beta on 2027-01-02.
 source/build/include/baselayer.h	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-29.
-source/build/include/build.h	// Modified for the EDuke32 Metal beta on 2026-12-25.
+source/build/include/build.h	// Modified for the EDuke32 Metal beta on 2026-12-25, 2027-01-02.
 source/build/include/mdsprite.h	// Modified for the EDuke32 Metal beta on 2026-12-25.
 source/build/include/palette.h	// Modified for the EDuke32 Metal beta on 2026-12-06.
 source/build/include/polymer.h	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24.
@@ -20,11 +20,11 @@ source/build/src/engine_priv.h	// Modified for the EDuke32 Metal beta on 2026-12
 source/build/src/glsurface.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.
 source/build/src/mdsprite.cpp	// Modified for the EDuke32 Metal beta on 2026-12-25.
 source/build/src/palette.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.
-source/build/src/polymer.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24, 2026-12-25, 2026-12-30.
+source/build/src/polymer.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24, 2026-12-25, 2026-12-30, 2027-01-02.
 source/build/src/polymost.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-08, 2026-12-10, 2026-12-17, 2026-12-18, 2026-12-24, 2026-12-29, 2026-12-30, 2027-01-02.
 source/build/src/sdlayer.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24, 2026-12-30.
 source/build/src/texcache.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-24.
-source/build/src/voxmodel.cpp	// Modified for the EDuke32 Metal beta on 2026-12-18, 2026-12-25.
+source/build/src/voxmodel.cpp	// Modified for the EDuke32 Metal beta on 2026-12-18, 2026-12-25, 2027-01-02.
 source/duke3d/src/GameListSource.game.h	// Modified for the EDuke32 Metal beta on 2026-12-08.
 source/duke3d/src/GameListSource.game.mm	// Modified for the EDuke32 Metal beta on 2026-12-08.
 source/duke3d/src/actors.cpp	// Modified for the EDuke32 Metal beta on 2026-12-24, 2026-12-30.
@@ -45,9 +45,10 @@ source/duke3d/src/startosx.game.mm	// Modified for the EDuke32 Metal beta on 202
 source/imgui/src/imgui_impl_opengl3.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.
 source/sw/src/config.cpp	// Modified for the EDuke32 Metal beta on 2026-12-18, 2026-12-24.
 source/sw/src/config.h	// Modified for the EDuke32 Metal beta on 2026-12-24.
+source/sw/src/draw.cpp	// Modified for the EDuke32 Metal beta on 2027-01-02.
 source/sw/src/game.cpp	// Modified for the EDuke32 Metal beta on 2026-12-09, 2026-12-18.
 source/sw/src/game.h	// Modified for the EDuke32 Metal beta on 2026-12-18.
-source/sw/src/jsector.cpp	// Modified for the EDuke32 Metal beta on 2026-12-25.
+source/sw/src/jsector.cpp	// Modified for the EDuke32 Metal beta on 2026-12-25, 2027-01-02.
 source/sw/src/menus.cpp	// Modified for the EDuke32 Metal beta on 2026-12-18, 2026-12-24.
 source/sw/src/menus.h	// Modified for the EDuke32 Metal beta on 2026-12-18, 2026-12-24.
 source/sw/src/sounds.cpp	// Modified for the EDuke32 Metal beta on 2026-12-24.

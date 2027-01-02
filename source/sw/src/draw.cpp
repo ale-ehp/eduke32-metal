@@ -1,3 +1,5 @@
+// Modified for the EDuke32 Metal beta on 2027-01-02.
+
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 1997, 2005 - 3D Realms Entertainment
@@ -453,7 +455,7 @@ DoShadows(tspriteptr_t tsp, int viewz, SWBOOL mirror)
 #ifdef USE_OPENGL
     if (videoGetRenderMode() >= REND_POLYMOST)
     {
-        if (tilehasmodelorvoxel(tsp->picnum,tsp->pal))
+        if (!(spriteext[tsp->owner].flags & SPREXT_NOTMD) && tilehasmodelorvoxel(tsp->picnum,tsp->pal))
         {
             New->yrepeat = 0;
             // cstat:    trans reverse

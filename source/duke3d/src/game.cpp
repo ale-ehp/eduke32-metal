@@ -4502,7 +4502,7 @@ skip:
                         if (videoGetRenderMode() >= REND_POLYMOST)
                         {
                             tsprShadow->clipdist |= TSPR_FLAGS_NO_GLOW;
-                            if (tilehasmodelorvoxel(t->picnum,t->pal))
+                            if (!(spriteext[t->owner].flags & SPREXT_NOTMD) && tilehasmodelorvoxel(t->picnum,t->pal))
                             {
                                 tsprShadow->yrepeat = 0;
                                 // 512:trans reverse

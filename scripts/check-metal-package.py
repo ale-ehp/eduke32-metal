@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import stat
 import subprocess
 import tempfile
 import zipfile
@@ -31,6 +32,19 @@ NOTICES = {
 def require(condition, message):
     if not condition:
         raise SystemExit(message)
+
+
+def verify_permissions(archive):
+    """Inspect stored modes before ditto applies the extracting account's umask."""
+    for entry in archive.infolist():
+        path = Path(entry.filename)
+        if path.parts[0] == "__MACOSX":
+            continue
+        mode = stat.S_IMODE(entry.external_attr >> 16)
+        executable = entry.is_dir() or path.parent.name == "MacOS"
+        required = 0o555 if executable else 0o444
+        require(mode & required == required,
+                f"Permissions {mode:04o} prevent a shared install — {entry.filename}")
 
 
 def verify_binary(path, minimum):
@@ -90,6 +104,7 @@ def verify(root, runtime):
              if path.is_file() and (path.suffix == ".dylib" or path.parent.name == "MacOS")}
     require(files == RUNTIME | {"MacOS/" + launcher.name}, f"Unexpected runtime files {files}")
     with zipfile.ZipFile(resources / "runtime-repair.zip") as payload:
+        verify_permissions(payload)
         names = sorted("Contents/" + name for name in RUNTIME)
         require(sorted(payload.namelist()) == names, "Unexpected repair archive contents")
         for name in names:
@@ -112,6 +127,7 @@ def main():
     parser.add_argument("--runtime", action="store_true", help="Run the launcher check on a Mac with Metal")
     args = parser.parse_args()
     with zipfile.ZipFile(args.archive) as z:
+        verify_permissions(z)
         for name in z.namelist():
             path = Path(name)
             require(path.parts[0] in {APP, GUIDE, "Licenses", "__MACOSX"} and ".." not in path.parts,

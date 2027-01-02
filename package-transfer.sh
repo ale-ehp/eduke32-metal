@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 022
 
 standalone=0
 if [ "${1:-}" = "--public" ]; then
@@ -21,6 +22,7 @@ mkdir "$stage"
 /usr/bin/codesign --verify --deep --strict "$app"
 /usr/bin/ditto "$app" "$stage/EDuke32 Metal Beta.app"
 cp "$root/package/1 - EDuke32 Metal Beta Guide.html" "$stage/"
+chmod 0644 "$stage/1 - EDuke32 Metal Beta Guide.html"
 if [ "$standalone" = 1 ]; then
     licenses="$stage/Licenses"
     mkdir "$licenses"
@@ -33,6 +35,7 @@ if [ "$standalone" = 1 ]; then
         -e 's@](\.\./source/duke3d/gpl-2\.0\.txt)@](gpl-2.0.txt)@g' \
         -e 's@](\.\./source/build/buildlic\.txt)@](BUILDLIC.TXT)@g' \
         "$root/package/App Archive Notices.md" > "$licenses/README.md"
+    chmod 0644 "$licenses/"*
 fi
 /usr/bin/ditto -c -k --sequesterRsrc "$stage" "$work/complete.zip"
 # Publish only the complete archive and fail if the destination already exists.

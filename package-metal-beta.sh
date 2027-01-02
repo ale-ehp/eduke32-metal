@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 022
 cd -- "$(dirname -- "$0")"
 . ./package/metal-version.sh
 python3 -B scripts/engine_profiles.py
@@ -51,6 +52,12 @@ cat > "$root/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+# cp can preserve owner-only permissions from a private source checkout.
+# Set modes on the new bundle before signing and building the repair ZIP.
+find "$app" -type d -exec chmod 0755 {} +
+find "$app" -type f -exec chmod 0644 {} +
+chmod 0755 "$root/MacOS/eduke32" "$root/MacOS/voidsw" \
+    "$frameworks/"*.dylib "$resources/metal-deps/gl4es/lib/libGL.dylib"
 identity=${EDUKE32_CODESIGN_IDENTITY:--}
 sign() {
     if [ "$identity" = '-' ]; then

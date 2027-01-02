@@ -132,6 +132,7 @@ int checkPlayers()
     sprite = sprites;
 #endif
     // Slots 1 and 4 are active. Slot 2 left and slot 3 has no player state.
+    g_mostConcurrentPlayers = 5;
     for (int p : {0, 1, 2, 4})
         G_MaybeAllocPlayer(p);
     for (int p : {1, 3, 4})
@@ -146,7 +147,18 @@ int checkPlayers()
     g_player[0].playerquitflag = 1;
     g_player[1].playerquitflag = g_player[4].playerquitflag = 0;
     VM_OnEvent(EVENT_INIT);
-    return value("Seen") == 0 && value("Count") == 1 ? 0 : 32;
+    if (value("Seen") != 0 || value("Count") != 1)
+        return 32;
+
+    // A single-player load allocates all slots and sets every quit flag.
+    g_mostConcurrentPlayers = 1;
+    for (int p = 0; p < MAXPLAYERS; ++p)
+    {
+        G_MaybeAllocPlayer(p);
+        g_player[p].playerquitflag = 1;
+    }
+    VM_OnEvent(EVENT_INIT);
+    return value("Count") == 1 && value("Seen") == 0 ? 0 : 33;
 }
 """
 

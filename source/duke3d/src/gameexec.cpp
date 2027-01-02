@@ -3118,7 +3118,8 @@ GAMEEXEC_STATIC void VM_Execute(int vm_execution_depth /*= false*/)
                             break;
 
                         case ITER_ALLPLAYERS:
-                            for (native_t jj = 0; jj < MAXPLAYERS; jj++)
+                            // postloadplayer sets playerquitflag on unused slots, too.
+                            for (native_t jj = 0; jj < g_mostConcurrentPlayers && jj < MAXPLAYERS; jj++)
                             {
                                 if (g_player[jj].ps == NULL || !g_player[jj].playerquitflag)
                                     continue;

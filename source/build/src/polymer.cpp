@@ -115,9 +115,23 @@ GLintptr prwalldataoffset;
 static std::vector<unsigned char> polymerMapVertices;
 static bool polymerBuildingMapBuffer;
 
+static bool polymer_deduplicateuploads()
+{
+    if (auto const *setting = polymerTestOption("ION_POLYMER_DEDUP_UPLOADS"))
+        return Bstrcmp(setting, "0") != 0;
+#ifdef __APPLE__
+    // On Apple OpenGL even an identical write can flush the current draw.
+    // The Metal path normally draws these planes from client arrays.
+    return !metalBackendActive();
+#else
+    return false;
+#endif
+}
+
 static void polymer_updatemapbuffer(GLintptr offset, GLsizeiptr size, const void *data)
 {
-    if (!polymerMapVertices.empty())
+    if (!polymerMapVertices.empty() && (size_t)offset <= polymerMapVertices.size() &&
+        (size_t)size <= polymerMapVertices.size() - (size_t)offset)
     {
         auto *previous = polymerMapVertices.data() + offset;
         if (polymerBuildingMapBuffer)
@@ -1123,7 +1137,7 @@ void                polymer_loadboard(void)
     glGenBuffers(1, &prmapvbo);
     buildgl_bindBuffer(GL_ARRAY_BUFFER, prmapvbo);
     const GLsizeiptr mapSize = prwalldataoffset + numwalls * prwalldatasize;
-    static const bool deduplicateUploads = polymerTestOption("ION_POLYMER_DEDUP_UPLOADS") != nullptr;
+    bool const deduplicateUploads = polymer_deduplicateuploads();
     polymerBuildingMapBuffer = metalBackendActive() && mapSize > 0;
     if (deduplicateUploads || polymerBuildingMapBuffer)
         polymerMapVertices.assign(mapSize, 0);
@@ -1177,7 +1191,7 @@ void                polymer_loadboard(void)
         buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
         polymerBuildingMapBuffer = false;
         if (!deduplicateUploads)
-            polymerMapVertices.clear();
+            std::vector<unsigned char>().swap(polymerMapVertices);
     }
 
     polymer_resetlights();
@@ -3182,6 +3196,8 @@ static void         polymer_freeboard(void)
         glDeleteBuffers(1, &prindexringvbo);
     }
     prmapvbo = prindexringvbo = 0;
+    std::vector<unsigned char>().swap(polymerMapVertices);
+    polymerBuildingMapBuffer = false;
     prindexring = nullptr;
     prindexringoffset = 0;
 

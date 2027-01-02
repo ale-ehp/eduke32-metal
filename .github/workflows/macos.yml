@@ -52,6 +52,8 @@ jobs:
         run: python3 scripts/test-upstream-10676.py
       - name: Check voxel texture orientation and missing meshes without game data
         run: python3 scripts/test-voxel-resources.py
+      - name: Check Polymer map updates and board reset without game data
+        run: python3 scripts/test-polymer-uploads.py
       - name: Test rotating bridge controllers without game data
         run: python3 scripts/test-rotating-bridge.py
       - name: Check that the QA build leaves both app engines unchanged

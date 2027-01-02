@@ -8,6 +8,7 @@ source_paths="-ffile-prefix-map=$root=. -fdebug-prefix-map=$root=."
 work="$root/.build"
 prefix="$work/deps"
 mkdir -p "$work/sources" "$prefix"
+rm -f "$prefix/.metal-dependency-recipe"
 shasum -c vendor/source-sha256.txt
 src() {
     dest="$work/sources/$1"
@@ -34,8 +35,11 @@ src flac flac-1.5.0-source.tar.xz
 src vpx libvpx-1.16.0-source.tar.gz
 build sdl -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST=OFF -DSDL_TESTS=OFF
 build ogg -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF
+# FLAC inherits the engine's run paths for libogg. Adding the build
+# directory here and removing it at install time still shifts __text
+# by a path-dependent number of bytes in the linked Mach-O image.
 build flac -DBUILD_SHARED_LIBS=ON -DBUILD_CXXLIBS=OFF -DBUILD_PROGRAMS=OFF \
-    -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_DOCS=OFF
+    -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_DOCS=OFF -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
 if [ ! -e "$work/vpx/Makefile" ]; then
     mkdir -p "$work/vpx"
     (cd "$work/vpx" && "$work/sources/vpx/configure" --prefix="$prefix" --target=arm64-darwin20-gcc \
@@ -44,3 +48,6 @@ fi
 make -C "$work/vpx" -j "$jobs"
 make -C "$work/vpx" install
 "$root/scripts/build-gl4es.sh"
+# An unchanged library can keep its old mtime after a successful install.
+# Record the recipe only once all dependencies have been installed.
+cp "$root/scripts/build-dependencies.sh" "$prefix/.metal-dependency-recipe"

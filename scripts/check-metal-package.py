@@ -56,12 +56,48 @@ def verify_binary(path, minimum):
             f"Missing or incompatible macOS deployment target in {path.name}")
     # otool -L also lists each dylib's own install name. Only inspect loads.
     dependencies = re.findall(r"cmd LC_(?:LOAD|LOAD_WEAK|REEXPORT|LOAD_UPWARD)_DYLIB\s+cmdsize \d+\s+name (.+?) \(offset", load)
+    paths = re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (.+?) \(offset", load)
     require(dependencies, f"No load commands found for {path.name}")
+    bundled = []
     for dep in dependencies:
         if dep.startswith(("/System/Library/", "/usr/lib/")):
             continue
         require(dep.startswith("@rpath/") and dep.replace("@rpath/", "Frameworks/") in RUNTIME,
                 f"Unexpected dependency in {path.name} — {dep}")
+        bundled.append(dep)
+    return paths, bundled
+
+
+def verify_runpaths(contents, images):
+    """Check declared loads against this bundle, without using the build directory."""
+    for executable in (path for path in images if path.parent == contents / "MacOS"):
+        visited = set()
+
+        def visit(binary, inherited):
+            if binary in visited:
+                return
+            visited.add(binary)
+            paths, dependencies = images[binary]
+            search = []
+            for path in paths:
+                anchor, _, suffix = path.partition("/")
+                require(anchor in ("@loader_path", "@executable_path"),
+                        f"Non-portable run path in {binary.name} — {path}")
+                origin = binary.parent if anchor == "@loader_path" else executable.parent
+                folder = (origin / suffix).resolve()
+                require(folder == contents or contents in folder.parents,
+                        f"Run path outside the app in {binary.name} — {path}")
+                search.append(folder)
+            # FLAC loads libogg through the engine's inherited run paths.
+            search.extend(inherited)
+            for dep in dependencies:
+                name = dep.removeprefix("@rpath/")
+                target = contents / "Frameworks" / name
+                require(target in images and any((folder / name).resolve() == target for folder in search),
+                        f"Unresolved {dep} in {binary.name} when starting {executable.name}")
+                visit(target, search)
+
+        visit(executable, [])
 
 
 def verify(root, runtime):
@@ -109,8 +145,8 @@ def verify(root, runtime):
         require(sorted(payload.namelist()) == names, "Unexpected repair archive contents")
         for name in names:
             require(payload.read(name) == (app / name).read_bytes(), f"Repair mismatch for {name}")
-    for name in sorted(files):
-        verify_binary(contents / name, (14, 0))
+    images = {contents / name: verify_binary(contents / name, (14, 0)) for name in sorted(files)}
+    verify_runpaths(contents, images)
 
     if runtime:
         env = dict(os.environ, EDUKE32_METAL_BETA_SUPPORT=str(root / "test-profile"))
@@ -136,7 +172,7 @@ def main():
                                                 ".sav", ".cfg", ".log", ".dmo"}, f"Unexpected data file {name}")
     with tempfile.TemporaryDirectory(prefix="Metal ZIP test ") as tmp:
         subprocess.run(["ditto", "-x", "-k", args.archive, tmp], check=True)
-        verify(Path(tmp), args.runtime)
+        verify(Path(tmp).resolve(), args.runtime)
 
 
 if __name__ == "__main__":

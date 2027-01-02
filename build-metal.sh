@@ -12,7 +12,10 @@ esac
 . ./package/metal-version.sh
 deps="$root/.build/deps"
 gl4es="$root/metal-deps/gl4es/lib/libGL.dylib"
-if [ ! -x "$deps/bin/sdl2-config" ] || [ ! -f "$deps/lib/libvpx.a" ]; then
+if [ ! -x "$deps/bin/sdl2-config" ] || [ ! -f "$deps/lib/libvpx.a" ] ||
+   [ ! -f "$deps/lib/libSDL2-2.0.0.dylib" ] || [ ! -f "$deps/lib/libogg.0.dylib" ] ||
+   [ ! -f "$deps/lib/libFLAC.14.dylib" ] ||
+   ! cmp -s "$root/scripts/build-dependencies.sh" "$deps/.metal-dependency-recipe"; then
     "$root/scripts/build-dependencies.sh"
 elif [ ! -f "$gl4es" ] || [ "$root/scripts/build-gl4es.sh" -nt "$gl4es" ] ||
      [ -n "$(find "$root/metal-deps/gl4es-src/src" "$root/metal-deps/gl4es-src/include" "$root/metal-deps/gl4es-src/CMakeLists.txt" -type f -newer "$gl4es" -print -quit)" ]; then

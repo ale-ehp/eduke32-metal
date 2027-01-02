@@ -18,6 +18,7 @@
 #include "xxhash_config.h"
 #include "texcache.h"
 
+#include <algorithm>
 #include <unordered_set>
 #include <vector>
 
@@ -1650,13 +1651,13 @@ static void         polymer_setupdiffusemodulation(_prplane *plane, GLubyte modu
     plane->material.diffusemodulation[3] = 0xFF;
 }
 
-static void         polymer_drawsearchplane(_prplane *plane, GLubyte *oldcolor, GLubyte modulation, GLubyte const *data)
+static void         polymer_drawsearchplane(_prplane *plane, GLubyte *oldcolor, GLubyte modulation, GLubyte const *data, int wallnum = -1)
 {
     Bmemcpy(oldcolor, plane->material.diffusemodulation, sizeof(GLubyte) * 4);
 
     polymer_setupdiffusemodulation(plane, modulation, data);
 
-    polymer_drawplane(plane);
+    polymer_drawplane(plane, wallnum);
 
     Bmemcpy(plane->material.diffusemodulation, oldcolor, sizeof(GLubyte) * 4);
 }
@@ -1676,7 +1677,7 @@ void                polymer_drawmaskwall(int32_t damaskwallcnt)
     buildgl_setEnabled(GL_CULL_FACE);
 
     if (searchit == 2) {
-        polymer_drawsearchplane(&w->mask, oldcolor, 0x04, (GLubyte const *)&wallnum);
+        polymer_drawsearchplane(&w->mask, oldcolor, 0x04, (GLubyte const *)&wallnum, wallnum);
     } else {
         calc_and_apply_fog(fogshade(wal->shade, wal->pal), sec->visibility, get_floor_fogpal(sec));
 #ifdef NEW_MAP_FORMAT
@@ -1685,7 +1686,7 @@ void                polymer_drawmaskwall(int32_t damaskwallcnt)
         uint8_t const blend = wallext[wallnum].blend;
 #endif
         handle_blend(!!(wal->cstat & CSTAT_WALL_TRANSLUCENT), blend, !!(wal->cstat & CSTAT_WALL_TRANS_FLIP));
-        polymer_drawplane(&w->mask);
+        polymer_drawplane(&w->mask, wallnum);
     }
 
     buildgl_setDisabled(GL_CULL_FACE);
@@ -2488,10 +2489,10 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
                             overridematerial = 0;
 
                             if ((w->underover & 4) && (w->underover & 1))
-                                polymer_drawplane(&w->wall);
-                            polymer_drawplane(&w->mask);
+                                polymer_drawplane(&w->wall, sec->wallptr + i);
+                            polymer_drawplane(&w->mask, sec->wallptr + i);
                             if ((w->underover & 8) && (w->underover & 2))
-                                polymer_drawplane(&w->over);
+                                polymer_drawplane(&w->over, sec->wallptr + i);
 
                             overridematerial = oldoverridematerial;
 
@@ -2713,7 +2714,7 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, previousFramebuffer);
 
         mirrorlist[i].plane->material.mirrormap = prrts[0].color;
-        polymer_drawplane(mirrorlist[i].plane);
+        polymer_drawplane(mirrorlist[i].plane, mirrorlist[i].wallnum);
         mirrorlist[i].plane->material.mirrormap = 0;
 
         i--;
@@ -2893,7 +2894,101 @@ static FORCE_INLINE _prprograminfo *polymer_getprogram(int32_t materialbits)
     return (progptr != -1) ? (_prprograminfo *)progptr : polymer_compileprogram(materialbits);
 }
 
-static void         polymer_drawplane(_prplane* plane)
+// At a T-junction the GPU can round one long edge differently from two
+// short edges. Walk the sectors connected at this corner, just as dragpoint
+// does. Coincident coordinates alone would join unrelated stacked rooms.
+static void polymer_wallcuts(int corner, float start, float end, std::vector<float> &cuts)
+{
+    cuts.clear();
+    if (start == end || (unsigned)corner >= (unsigned)numwalls)
+        return;
+
+    auto addHeights = [&](int sectnum)
+    {
+        if ((unsigned)sectnum >= (unsigned)numsectors)
+            return;
+        int32_t ceiling, floor;
+        getzsofslope(sectnum, wall[corner].x, wall[corner].y, &ceiling, &floor);
+        for (int z : {ceiling, floor})
+        {
+            float const y = -float(z) / 16.f;
+            if (y > min(start, end) && y < max(start, end))
+                cuts.push_back(y);
+        }
+    };
+
+    // A one-way mask can extend beyond its own floor and ceiling.
+    addHeights(wallsect[corner]);
+    int current = corner;
+    bool reverse = false;
+    for (int remaining = numwalls; remaining > 0; --remaining)
+    {
+        int const edge = reverse ? lastwall(current) : current;
+        if ((unsigned)edge >= (unsigned)numwalls)
+            break;
+        int const opposite = wall[edge].nextwall;
+        if ((unsigned)opposite >= (unsigned)numwalls)
+        {
+            if (reverse)
+                break;
+            current = corner;
+            reverse = true;
+            continue;
+        }
+        if (wall[opposite].nextwall != edge)
+            break;
+        current = reverse ? opposite : wall[opposite].point2;
+        if (current == corner || (unsigned)current >= (unsigned)numwalls ||
+            wall[current].x != wall[corner].x || wall[current].y != wall[corner].y)
+            break;
+
+        addHeights(wallsect[current]);
+    }
+
+    if (cuts.size() > 1)
+    {
+        std::sort(cuts.begin(), cuts.end(), [=](float a, float b) { return start < end ? a < b : a > b; });
+        cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+    }
+}
+
+// Keep the original 0-2 diagonal. Each new triangle shares the opposite
+// corner of its parent, with UVs interpolated along the same vertical edge.
+static void polymer_splitwall(int wallnum, const _prvert *v, std::vector<_prvert> &triangles)
+{
+    static std::vector<float> left, right;
+    polymer_wallcuts(wallnum, v[0].y, v[3].y, left);
+    polymer_wallcuts(wall[wallnum].point2, v[1].y, v[2].y, right);
+    if (left.empty() && right.empty())
+        return;
+
+    auto split = [&](int side, const std::vector<float> &cuts)
+    {
+        auto const &a = v[side], &b = v[3 - side];
+        _prvert previous = a;
+        auto emit = [&](const _prvert &next)
+        {
+            triangles.push_back(side ? v[0] : previous);
+            triangles.push_back(side ? previous : v[2]);
+            triangles.push_back(next);
+            previous = next;
+        };
+        for (float y : cuts)
+        {
+            float const t = (y - a.y) / (b.y - a.y);
+            _prvert mid = a;
+            mid.y = y;
+            mid.u += t * (b.u - a.u);
+            mid.v += t * (b.v - a.v);
+            emit(mid);
+        }
+        emit(b);
+    };
+    split(1, right);
+    split(0, left);
+}
+
+static void         polymer_drawplane(_prplane* plane, int wallnum)
 {
     int32_t         materialbits;
 
@@ -2920,6 +3015,11 @@ static void         polymer_drawplane(_prplane* plane)
         return;
     }
 
+    static std::vector<_prvert> splitWall;
+    splitWall.clear();
+    if ((unsigned)wallnum < (unsigned)numwalls && plane->vertcount == 4 && !plane->indices)
+        polymer_splitwall(wallnum, plane->buffer, splitWall);
+
     if (polymerCollectShadow)
     {
         const auto append = [&](int index)
@@ -2927,7 +3027,12 @@ static void         polymer_drawplane(_prplane* plane)
             const auto &v = plane->buffer[index];
             polymerShadowVertices.push_back({v.x, v.y, v.z});
         };
-        if (plane->indices)
+        if (!splitWall.empty())
+        {
+            for (auto const &v : splitWall)
+                polymerShadowVertices.push_back({v.x, v.y, v.z});
+        }
+        else if (plane->indices)
         {
             for (int i = 0; i < plane->indicescount; ++i)
                 append(plane->indices[i]);
@@ -2981,7 +3086,7 @@ static void         polymer_drawplane(_prplane* plane)
 //     glEnd();
 //     glEnable(GL_TEXTURE_2D);
 
-    if (pr_buckets && prcanbucket && plane->bucket && !plane->extraVertexCount)
+    if (pr_buckets && prcanbucket && plane->bucket && !plane->extraVertexCount && splitWall.empty())
     {
         polymer_bucketplane(plane);
         return;
@@ -2995,7 +3100,7 @@ static void         polymer_drawplane(_prplane* plane)
     // On ANGLE Metal, both GL4ES quad conversion and client-side indexed
     // draws can leave stale geometry in later light passes and reflections.
     // Upload one ordered triangle list per plane, shared by all light passes.
-    const int triangleVertices = metalBackendActive()
+    const int triangleVertices = !splitWall.empty() ? int(splitWall.size()) : metalBackendActive()
         ? (plane->indices ? plane->indicescount : (plane->vertcount == 4 ? 6 : 0)) : 0;
     if (triangleVertices > 0)
     {
@@ -3006,14 +3111,19 @@ static void         polymer_drawplane(_prplane* plane)
         buildgl_bindBuffer(GL_ARRAY_BUFFER, planevbo);
         buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 
-        static const GLushort quad[] = { 0, 1, 2, 0, 2, 3 };
-        const auto *indices = plane->indices ? plane->indices : quad;
-        static std::vector<_prvert> expanded;
-        if (expanded.size() < size_t(triangleVertices))
-            expanded.resize(triangleVertices);
-        for (int j = 0; j < triangleVertices; ++j)
-            expanded[j] = plane->buffer[indices[j]];
-        glBufferData(GL_ARRAY_BUFFER, triangleVertices * sizeof(_prvert), expanded.data(), GL_STREAM_DRAW);
+        auto const *vertices = splitWall.data();
+        if (splitWall.empty())
+        {
+            static const GLushort quad[] = { 0, 1, 2, 0, 2, 3 };
+            const auto *indices = plane->indices ? plane->indices : quad;
+            static std::vector<_prvert> expanded;
+            if (expanded.size() < size_t(triangleVertices))
+                expanded.resize(triangleVertices);
+            for (int j = 0; j < triangleVertices; ++j)
+                expanded[j] = plane->buffer[indices[j]];
+            vertices = expanded.data();
+        }
+        glBufferData(GL_ARRAY_BUFFER, triangleVertices * sizeof(_prvert), vertices, GL_STREAM_DRAW);
     }
     else if (polymer_useclientarrays())
     {
@@ -4410,28 +4520,28 @@ static void         polymer_drawwall(int16_t sectnum, int16_t wallnum)
     if ((w->underover & 1) && (!parallaxedfloor || (searchit == 2)))
     {
         if (searchit == 2) {
-            polymer_drawsearchplane(&w->wall, oldcolor, 0x05, (GLubyte *) &wallnum);
+            polymer_drawsearchplane(&w->wall, oldcolor, 0x05, (GLubyte *) &wallnum, wallnum);
         }
         else
-            polymer_drawplane(&w->wall);
+            polymer_drawplane(&w->wall, wallnum);
     }
 
     if ((w->underover & 2) && (!parallaxedceiling || (searchit == 2)))
     {
         if (searchit == 2) {
-            polymer_drawsearchplane(&w->over, oldcolor, 0x00, (GLubyte *) &wallnum);
+            polymer_drawsearchplane(&w->over, oldcolor, 0x00, (GLubyte *) &wallnum, wallnum);
         }
         else
-            polymer_drawplane(&w->over);
+            polymer_drawplane(&w->over, wallnum);
     }
 
     if ((wall[wallnum].cstat & 32) && (wall[wallnum].nextsector >= 0))
     {
         if (searchit == 2) {
-            polymer_drawsearchplane(&w->mask, oldcolor, 0x04, (GLubyte *) &wallnum);
+            polymer_drawsearchplane(&w->mask, oldcolor, 0x04, (GLubyte *) &wallnum, wallnum);
         }
         else
-            polymer_drawplane(&w->mask);
+            polymer_drawplane(&w->mask, wallnum);
     }
 
     if (automapping)

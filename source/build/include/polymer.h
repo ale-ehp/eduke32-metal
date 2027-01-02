@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24.
+// Modified for the EDuke32 Metal beta on 2026-12-06, 2026-12-18, 2026-12-24, 2027-01-02.
 
 // Here lies the slow as shit renderer!
 
@@ -418,7 +418,7 @@ static void         polymer_displayrooms(int16_t sectnum);
 static void         polymer_emptybuckets(void);
 static _prbucket*   polymer_findbucket(int16_t tilenum, char pal);
 static void         polymer_bucketplane(_prplane* plane);
-static void         polymer_drawplane(_prplane* plane);
+static void         polymer_drawplane(_prplane* plane, int wallnum = -1);
 static inline void  polymer_inb4mirror(_prvert* buffer, const GLfloat* plane);
 static void         polymer_animatesprites(void);
 static void         polymer_freeboard(void);

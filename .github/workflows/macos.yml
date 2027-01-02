@@ -48,6 +48,8 @@ jobs:
         run: ./build-metal.sh
       - name: Test audio failure and recovery without a device
         run: python3 scripts/test-metal-audio.py
+      - name: Check r10676 texture lookup, decoder waits and CON iteration
+        run: python3 scripts/test-upstream-10676.py
       - name: Test rotating bridge controllers without game data
         run: python3 scripts/test-rotating-bridge.py
       - name: Check that the QA build leaves both app engines unchanged

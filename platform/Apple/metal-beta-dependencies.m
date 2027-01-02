@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include "metal-beta-dependencies.h"
+#include "metal-beta-dialog.h"
 #include "metal-beta-manifest.h"
 
 static NSString *sha256(NSData *data)
@@ -87,6 +88,8 @@ static NSString *checkSystem(NSMutableString *details)
 
 static NSModalResponse dependencyDialog(NSString *title, NSString *summary, NSString *details, BOOL repair)
 {
+    if (!EDuke32PrepareLauncherDialog())
+        return NSModalResponseCancel;
     NSAlert *alert = [NSAlert new];
     alert.messageText = title;
     alert.informativeText = summary;

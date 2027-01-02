@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #include "coreaudio_outputs.h"
 #include "metal-beta-audio.h"
+#include "metal-beta-dialog.h"
 
 static NSArray<NSDictionary *> *playbackOutputs(void)
 {
@@ -52,6 +53,8 @@ BOOL EDuke32ChooseAudioOutput(NSURL *support, BOOL showChoice)
         }
     }
 
+    if (!EDuke32PrepareLauncherDialog())
+        return NO;
     NSArray<NSDictionary *> *outputs = playbackOutputs();
     NSAlert *alert = [NSAlert new];
     alert.messageText = @"EDuke32 playback output";

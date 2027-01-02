@@ -2,23 +2,73 @@
 """Check Finder launcher archive discovery on macOS without opening any windows."""
 import argparse
 import json
+import os
+import plistlib
 from pathlib import Path
 import subprocess
 import tempfile
 import zipfile
 
 
-# Use the launcher's own discovery and profile checks. Dead stripping drops
-# the application entry point and the interactive setup and recovery paths.
+# Use the launcher's own discovery, selection and profile code. In the
+# handoff test, provide a healthy runtime and audio device and stop at execv.
 PROBE = r'''
+#import <AppKit/AppKit.h>
+#include <unistd.h>
+
+static int checkHandoff(const char *file, char *const argv[])
+{
+    if (NSApp != nil || !file || !argv[0] || !getenv("EDUKE32_METAL_BETA_LAUNCHER"))
+        _exit(10);
+    if (getenv("TEST_CHOICE"))
+    {
+        BOOL setup = NO;
+        for (int i = 0; argv[i]; ++i)
+            setup |= !strcmp(argv[i], "-setup");
+        if (!setup || !getenv("EDUKE32_AUDIO_DISABLED"))
+            _exit(11);
+    }
+    _exit(0);
+}
+
+#define execv checkHandoff
 #define main launcher_main
 #import "metal-beta-launch.m"
 #undef main
+#undef execv
+
+NSURL *EDuke32CheckDependencies(NSURL *bundle, NSURL *support, BOOL show, BOOL textOnly, int *status)
+{
+    *status = 0;
+    return bundle;
+}
+
+BOOL EDuke32ChooseAudioOutput(NSURL *support, BOOL show)
+{
+    if (allowDialogs && getenv("TEST_CHOICE"))
+        setenv("EDUKE32_AUDIO_DISABLED", "1", 1);
+    return !show;
+}
 
 int main(int argc, char **argv)
 {
     @autoreleasepool
     {
+        if (argc > 1 && !strcmp(argv[1], "--dialog"))
+        {
+            // Substitute a selection for a click in the child process. The
+            // real helper writes the reply and the parent validates it.
+            char *choice = getenv("TEST_CHOICE");
+            if (!choice) return 12;
+            if (!*choice) return 0;
+            char *selected[] = {argv[0], argv[1], "--game-data", choice, "--setup", NULL};
+            return launcher_main(5, selected);
+        }
+        if (argc > 1 && !strcmp(argv[1], "--handoff"))
+        {
+            int status = launcher_main(argc-1, argv+1);
+            return getenv("TEST_CHOICE") && !*getenv("TEST_CHOICE") ? status : 20 + status;
+        }
         if (argc != 2) return 2;
         NSArray *choices = gameChoicesAt([NSURL fileURLWithPath:@(argv[1])]) ?: @[];
         for (NSDictionary *item in choices)
@@ -77,6 +127,25 @@ def main():
         check(folder, ("DukeNukem3D", duke), ("IonFury", fury), ("IonFury", copy))
         copy.unlink()
         print("PASS linked folder, duplicate target, distinct copies and unsupported files")
+
+        # A dialog-free launch must leave NSApplication to the engine. Start
+        # a new process for the saved choice so it has to read Game.plist.
+        env = dict(os.environ, EDUKE32_METAL_BETA_SUPPORT=str(root / "support"))
+        for selection in (["--game-data", duke], [], ["--game-data", fury], []):
+            subprocess.run([probe, "--handoff", *selection, "-nosetup"], env=env, cwd=root,
+                           check=True, timeout=30)
+        print("PASS explicit and saved games reach execv without an NSApplication")
+
+        prefs = root / "support/Game.plist"
+        previous = prefs.read_bytes()
+        command = [probe, "--handoff", "--choose-game"]
+        subprocess.run(command, env=dict(env, TEST_CHOICE=""), cwd=root, check=True, timeout=30)
+        if prefs.read_bytes() != previous:
+            raise RuntimeError("Cancel changed the active game")
+        subprocess.run(command, env=dict(env, TEST_CHOICE=str(duke)), cwd=root, check=True, timeout=30)
+        if plistlib.loads(prefs.read_bytes())["Game"] != "DukeNukem3D":
+            raise RuntimeError("The selection did not reach the engine process")
+        print("PASS dialog handoff, setup and silent choices, cancellation preserves the profile")
 
         if args.sw_grp:
             source = args.sw_grp.resolve(strict=True)

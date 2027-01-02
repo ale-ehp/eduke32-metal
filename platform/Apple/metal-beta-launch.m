@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #include "metal-beta-dependencies.h"
 #include "metal-beta-audio.h"
+#include "metal-beta-dialog.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/file.h>
@@ -8,9 +9,29 @@
 #include <zlib.h>
 
 static NSString *const BetaName = @"EDuke32 Metal Beta";
+static NSApplicationActivationPolicy dialogPolicy = NSApplicationActivationPolicyRegular;
+static BOOL allowDialogs, needsDialog;
+
+// The engine creates its own NSApplication after execv. If the launcher
+// already created one in the same process, RunningBoard can reject the
+// engine's App Nap request with "Specified target process does not exist".
+BOOL EDuke32PrepareLauncherDialog(void)
+{
+    if (!allowDialogs)
+    {
+        needsDialog = YES;
+        return NO;
+    }
+    NSApplication *app = NSApplication.sharedApplication;
+    [app setActivationPolicy:dialogPolicy];
+    [app activate];
+    return YES;
+}
 
 static void report(NSString *message)
 {
+    if (!EDuke32PrepareLauncherDialog())
+        return;
     fprintf(stderr, "%s\n", message.UTF8String);
     NSAlert *alert = [NSAlert new];
     alert.messageText = BetaName;
@@ -149,6 +170,8 @@ static NSDictionary *selectionAt(NSURL *url, BOOL *cancelled)
     NSMutableArray<NSDictionary *> *choices = gameChoicesAt(url);
     if (choices.count <= 1)
         return choices.firstObject;
+    if (!EDuke32PrepareLauncherDialog())
+        return nil;
     NSSize size = NSMakeSize(400, 26);
     NSPopUpButton *games = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height) pullsDown:NO];
     [choices sortUsingComparator:^NSComparisonResult(NSDictionary *first, NSDictionary *second) {
@@ -188,6 +211,8 @@ static NSDictionary *selectionAt(NSURL *url, BOOL *cancelled)
 
 static NSDictionary *chooseData(NSURL *initialFolder)
 {
+    if (!EDuke32PrepareLauncherDialog())
+        return nil;
     for (;;)
     {
         NSOpenPanel *panel = [NSOpenPanel openPanel];
@@ -279,6 +304,8 @@ static NSDictionary *chooseRegisteredGame(NSDictionary<NSString *, NSString *> *
     if (!archives.count)
         return chooseData(initialFolder);
 
+    if (!EDuke32PrepareLauncherDialog())
+        return nil;
     NSPopUpButton *games = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 420, 26) pullsDown:NO];
     for (NSString *game in gameOrder())
     {
@@ -362,7 +389,7 @@ static BOOL prepareProfile(NSURL *folder, NSURL *archive, NSString *game, NSErro
                    encoding:NSUTF8StringEncoding error:error];
 }
 
-int main(int argc, char **argv)
+static int launchGame(int argc, char **argv, BOOL optionHeld, BOOL helper, NSDictionary *selection)
 {
     @autoreleasepool
     {
@@ -373,7 +400,6 @@ int main(int argc, char **argv)
                                                URLByAppendingPathComponent:BetaName isDirectory:YES];
         NSURL *prefs = [support URLByAppendingPathComponent:@"Game.plist" isDirectory:NO];
 
-        BOOL optionHeld = (NSEvent.modifierFlags & NSEventModifierFlagOption) != 0;
         BOOL choose = NO, showDependencies = NO, checkDependencies = NO, chooseAudio = NO, forceSetup = NO;
         BOOL chooseFromSetup = NO;
         NSURL *explicitURL = nil;
@@ -402,28 +428,34 @@ int main(int argc, char **argv)
                 [extra addObject:arg];
         }
 
-        if (!checkDependencies)
+        // These modes finish in the launcher and never replace it with an engine.
+        allowDialogs = helper || chooseFromSetup || showDependencies || chooseAudio;
+        if (selection)
         {
-            NSApplication *app = NSApplication.sharedApplication;
-            [app setActivationPolicy:chooseFromSetup ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
-            [app activate];
-            if (optionHeld && !choose && !showDependencies && !chooseAudio && !forceSetup)
-            {
-                NSAlert *options = [NSAlert new];
-                options.messageText = BetaName;
-                [options addButtonWithTitle:@"Startup Setup…"];
-                [options addButtonWithTitle:@"Choose Game"];
-                [options addButtonWithTitle:@"Dependencies…"];
-                [options addButtonWithTitle:@"Audio Output…"];
-                [options addButtonWithTitle:@"Cancel"];
-                NSModalResponse choice = [options runModal];
-                if (choice == NSAlertFirstButtonReturn + 4 || choice == NSModalResponseAbort)
-                    return 0;
-                forceSetup = choice == NSAlertFirstButtonReturn;
-                choose = choice == NSAlertSecondButtonReturn;
-                showDependencies = choice == NSAlertThirdButtonReturn;
-                chooseAudio = choice == NSAlertFirstButtonReturn + 3;
-            }
+            explicitURL = [NSURL fileURLWithPath:selection[@"Archive"]];
+            forceSetup = [selection[@"Setup"] boolValue];
+            optionHeld = NO;
+        }
+        if (chooseFromSetup)
+            dialogPolicy = NSApplicationActivationPolicyAccessory;
+        if (!checkDependencies && optionHeld && !choose && !showDependencies && !chooseAudio && !forceSetup)
+        {
+            if (!EDuke32PrepareLauncherDialog())
+                return 0;
+            NSAlert *options = [NSAlert new];
+            options.messageText = BetaName;
+            [options addButtonWithTitle:@"Startup Setup…"];
+            [options addButtonWithTitle:@"Choose Game"];
+            [options addButtonWithTitle:@"Dependencies…"];
+            [options addButtonWithTitle:@"Audio Output…"];
+            [options addButtonWithTitle:@"Cancel"];
+            NSModalResponse choice = [options runModal];
+            if (choice == NSAlertFirstButtonReturn + 4 || choice == NSModalResponseAbort)
+                return 0;
+            forceSetup = choice == NSAlertFirstButtonReturn;
+            choose = choice == NSAlertSecondButtonReturn;
+            showDependencies = choice == NSAlertThirdButtonReturn;
+            chooseAudio = choice == NSAlertFirstButtonReturn + 3;
         }
 
         NSURL *runtime = nil;
@@ -434,7 +466,12 @@ int main(int argc, char **argv)
                                                        showDependencies, checkDependencies, &dependencyStatus);
             if (!runtime || showDependencies || checkDependencies)
                 return dependencyStatus;
-            if (!EDuke32ChooseAudioOutput(support, chooseAudio) || chooseAudio)
+            if ([selection[@"Silent"] boolValue])
+            {
+                unsetenv("EDUKE32_AUDIO_OUTPUT_UID");
+                setenv("EDUKE32_AUDIO_DISABLED", "1", 1);
+            }
+            else if (!EDuke32ChooseAudioOutput(support, chooseAudio) || chooseAudio)
                 return 0;
         }
 
@@ -451,6 +488,8 @@ int main(int argc, char **argv)
         NSDictionary *current = validGame(active, activeArchive);
         BOOL cancelled = NO;
         NSDictionary *cfg = explicitURL ? selectionAt(explicitURL, &cancelled) : choose ? nil : current;
+        if (needsDialog)
+            return 0;
         if (explicitURL && !cfg)
         {
             if (cancelled)
@@ -478,6 +517,19 @@ int main(int argc, char **argv)
         if (!cfg)
             return 0;
 
+        if (helper)
+        {
+            // Return choices only. The original process rechecks the bundle,
+            // audio device and archive before writing the game profile.
+            NSDictionary *reply = @{@"Archive":cfg[@"Archive"], @"Setup":@(forceSetup),
+                                    @"Silent":@(getenv("EDUKE32_AUDIO_DISABLED") != NULL)};
+            NSData *data = [NSJSONSerialization dataWithJSONObject:reply options:0 error:nil];
+            return data && fwrite(data.bytes, 1, data.length, stdout) == data.length ? 0 : 2;
+        }
+
+        // A terminal error may still need an alert, but must never trigger
+        // another selection or retry a failed execv.
+        allowDialogs = YES;
         NSString *game = cfg[@"Game"];
         NSURL *archive = [NSURL fileURLWithPath:cfg[@"Archive"]];
         NSURL *profile = [[support URLByAppendingPathComponent:@"Profiles" isDirectory:YES]
@@ -535,6 +587,66 @@ int main(int argc, char **argv)
         execv(engine.fileSystemRepresentation, args);
         report([NSString stringWithFormat:@"Could not start EDuke32. %s", strerror(errno)]);
         free(args);
+        return 2;
+    }
+}
+
+int main(int argc, char **argv)
+{
+    @autoreleasepool
+    {
+        // Preserve the Option key sampled at startup even if it is released
+        // while the launcher checks the runtime or starts the dialog process.
+        if (argc > 1 && (!strcmp(argv[1], "--dialog") || !strcmp(argv[1], "--dialog-option")))
+            return launchGame(argc - 1, argv + 1, !strcmp(argv[1], "--dialog-option"), YES, nil);
+
+        BOOL optionHeld = (NSEvent.modifierFlags & NSEventModifierFlagOption) != 0;
+        int status = launchGame(argc, argv, optionHeld, NO, nil);
+        if (!needsDialog)
+            return status;
+
+        NSTask *task = [NSTask new];
+        task.executableURL = NSBundle.mainBundle.executableURL;
+        NSMutableArray *arguments = [NSMutableArray arrayWithObject:optionHeld ? @"--dialog-option" : @"--dialog"];
+        for (int i = 1; i < argc; ++i)
+            [arguments addObject:@(argv[i])];
+        task.arguments = arguments;
+        NSPipe *reply = [NSPipe pipe];
+        task.standardOutput = reply;
+        NSError *error = nil;
+        if (![task launchAndReturnError:&error])
+        {
+            allowDialogs = YES;
+            report(error.localizedDescription);
+            return 2;
+        }
+        NSData *data = [reply.fileHandleForReading readDataToEndOfFile];
+        [task waitUntilExit];
+        if (task.terminationReason != NSTaskTerminationReasonExit)
+        {
+            allowDialogs = YES;
+            report(@"The game selection window closed unexpectedly.");
+            return 2;
+        }
+        if (task.terminationStatus || !data.length)
+            return task.terminationStatus; // Error, Cancel, or a settings-only action.
+
+        NSDictionary *selection = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![selection isKindOfClass:NSDictionary.class] ||
+            ![selection[@"Archive"] isKindOfClass:NSString.class] || ![selection[@"Archive"] isAbsolutePath] ||
+            ![selection[@"Setup"] isKindOfClass:NSNumber.class] || ![selection[@"Silent"] isKindOfClass:NSNumber.class])
+        {
+            allowDialogs = YES;
+            report(@"The launcher could not read the selected game.");
+            return 2;
+        }
+
+        needsDialog = NO;
+        status = launchGame(argc, argv, NO, NO, selection);
+        if (!needsDialog)
+            return status;
+        allowDialogs = YES;
+        report(@"The game, playback device or runtime changed during selection. Open the app again.");
         return 2;
     }
 }

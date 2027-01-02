@@ -42,7 +42,7 @@ source/duke3d/src/osdfuncs.h	// Modified for the EDuke32 Metal beta on 2026-12-0
 source/duke3d/src/premap.cpp	// Modified for the EDuke32 Metal beta on 2026-12-24.
 source/duke3d/src/sector.cpp	// Modified for the EDuke32 Metal beta on 2026-12-24.
 source/duke3d/src/sounds.cpp	// Modified for the EDuke32 Metal beta on 2026-12-24, 2026-12-29.
-source/duke3d/src/startosx.game.mm	// Modified for the EDuke32 Metal beta on 2026-12-08.
+source/duke3d/src/startosx.game.mm	// Modified for the EDuke32 Metal beta on 2026-12-08, 2027-01-02.
 source/imgui/src/imgui_impl_opengl3.cpp	// Modified for the EDuke32 Metal beta on 2026-12-06.
 source/sw/src/config.cpp	// Modified for the EDuke32 Metal beta on 2026-12-18, 2026-12-24.
 source/sw/src/config.h	// Modified for the EDuke32 Metal beta on 2026-12-24.

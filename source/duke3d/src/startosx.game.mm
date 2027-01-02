@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-08.
+// Modified for the EDuke32 Metal beta on 2026-12-08, 2027-01-02.
 
 
 #import <Cocoa/Cocoa.h>
@@ -14,9 +14,6 @@
 #include "osxbits.h"
 
 #include "metal_backend.h"
-#ifdef EDUKE32_METAL_BACKEND
-# include <unistd.h>
-#endif
 
 #import "GrpFile.game.h"
 #import "GameListSource.game.h"
@@ -640,6 +637,8 @@ static struct {
 - (void)chooseGame:(id)sender
 {
     UNREFERENCED_PARAMETER(sender);
+    NSError *error = nil;
+    NSString *failure = @"Unable to open the game data chooser";
     char const *launcher = Bgetenv("EDUKE32_METAL_BETA_LAUNCHER");
     NSString *path = launcher ? [[NSFileManager defaultManager] stringWithFileSystemRepresentation:launcher length:strlen(launcher)] : nil;
     if (path)
@@ -650,31 +649,49 @@ static struct {
         [chooser setExecutableURL:[NSURL fileURLWithPath:path]];
         [chooser setArguments:@[@"--choose-game-from-setup"]];
         [chooser setStandardOutput:reply];
-        if ([chooser launchAndReturnError:nullptr])
+        if ([chooser launchAndReturnError:&error])
         {
             NSData *selection = [[reply fileHandleForReading] readDataToEndOfFile];
             [chooser waitUntilExit];
             int const status = [chooser terminationStatus];
             [chooser release];
-            [nsapp activate];
-            [self makeKeyAndOrderFront:nil];
             if (status == 0)
             {
                 if (![selection length])
+                {
+                    [nsapp activate];
+                    [self makeKeyAndOrderFront:nil];
                     return;
+                }
+                failure = @"Unable to start the selected game";
                 NSString *archive = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:
                     (char const *)[selection bytes] length:[selection length]];
                 if (archive)
-                    execl(launcher, launcher, "--setup", "--game-data", [archive fileSystemRepresentation], (char *)nullptr);
+                {
+                    // Setup already owns an NSApplication. Start the new title in
+                    // a fresh process and close this window only after launch.
+                    NSTask *next = [[NSTask alloc] init];
+                    [next setExecutableURL:[NSURL fileURLWithPath:path]];
+                    [next setArguments:@[@"--setup", @"--game-data", archive]];
+                    BOOL const started = [next launchAndReturnError:&error];
+                    [next release];
+                    if (started)
+                    {
+                        retval = 0;
+                        return;
+                    }
+                }
             }
         }
         else
             [chooser release];
     }
 
+    [nsapp activate];
+    [self makeKeyAndOrderFront:nil];
     NSAlert *alert = [[NSAlert alloc] init];
-    [alert setMessageText:@"Unable to open the game data chooser"];
-    [alert setInformativeText:@"Close the Setup window, then hold Option while reopening EDuke32 Metal Beta and choose Choose Game."];
+    [alert setMessageText:failure];
+    [alert setInformativeText:[error localizedDescription] ?: @"Reopen EDuke32 Metal Beta while holding Option and select Choose Game."];
     [alert runModal];
     [alert release];
 }

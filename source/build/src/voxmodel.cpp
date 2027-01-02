@@ -415,10 +415,10 @@ void voxvboalloc(voxmodel_t *vm)
 
 void voxvbofree(voxmodel_t *vm)
 {
-    if (!vm->vbo)
-        return;
-    glDeleteBuffers(1, &vm->vbo);
-    glDeleteBuffers(1, &vm->vboindex);
+    if (vm->vbo)
+        glDeleteBuffers(1, &vm->vbo);
+    if (vm->vboindex)
+        glDeleteBuffers(1, &vm->vboindex);
     if (vm->vbonormals)
         glDeleteBuffers(1, &vm->vbonormals);
     vm->vbo = vm->vboindex = vm->vbonormals = 0;

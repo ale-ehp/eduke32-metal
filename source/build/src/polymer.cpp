@@ -1701,6 +1701,16 @@ bool polymer_voxelready(int32_t id)
     return (unsigned)id < MAXVOXELS && polymer_canusevoxel(voxmodels[id]);
 }
 
+// A KVX can be declared as a model as well as a voxel. Check both
+// registration paths before a game replaces a sprite or its shadow.
+bool polymer_modelready(int32_t id)
+{
+    if (!models || (unsigned)id >= (unsigned)nextmodelid)
+        return false;
+    auto const *model = models[id];
+    return model && (model->mdnum != 1 || polymer_canusevoxel((voxmodel_t const *)model));
+}
+
 static bool polymer_drawvoxel(tspriteptr_t tspr, voxmodel_t *m, int voxid);
 
 void                polymer_drawsprite(int32_t snum)
@@ -1741,7 +1751,7 @@ void                polymer_drawsprite(int32_t snum)
         if (!slab && usemodels)
         {
             auto const &mapping = tile2model[Ptile2tile(tspr->picnum, tspr->pal)];
-            if (mapping.modelid >= 0 && mapping.framenum >= 0)
+            if (mapping.framenum >= 0 && polymer_modelready(mapping.modelid))
                 model = models[mapping.modelid];
         }
         if (model && model->mdnum != 1)

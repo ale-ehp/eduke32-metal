@@ -1644,6 +1644,7 @@ static FORCE_INLINE int32_t md_tilehasmodel(int32_t const tilenume, int32_t cons
 // with a voxel ID or flattens a shadow for a model.
 #ifdef POLYMER
 bool polymer_voxelready(int32_t id);
+bool polymer_modelready(int32_t id);
 #endif
 static FORCE_INLINE int vox_isavailable(int32_t id)
 {
@@ -1656,14 +1657,29 @@ static FORCE_INLINE int vox_isavailable(int32_t id)
     return 1;
 }
 
+#ifdef USE_OPENGL
+static FORCE_INLINE int tilehasrenderablemodel(int const tilenume, int pal)
+{
+    if (videoGetRenderMode() < REND_POLYMOST || !mdinited || !usemodels)
+        return 0;
+    auto const &mapping = tile2model[Ptile2tile(tilenume, pal)];
+#ifdef POLYMER
+    if (videoGetRenderMode() == REND_POLYMER)
+        return mapping.framenum >= 0 && polymer_modelready(mapping.modelid);
+#endif
+    return mapping.modelid >= 0;
+}
+#endif
+
 static FORCE_INLINE int tilehasmodelorvoxel(int const tilenume, int pal)
 {
-    UNREFERENCED_PARAMETER(pal);
-    return
 #ifdef USE_OPENGL
-    (videoGetRenderMode() >= REND_POLYMOST && mdinited && usemodels && tile2model[Ptile2tile(tilenume, pal)].modelid != -1) ||
+    if (tilehasrenderablemodel(tilenume, pal))
+        return 1;
+#else
+    UNREFERENCED_PARAMETER(pal);
 #endif
-    (usevoxels && vox_isavailable(tiletovox[tilenume]));
+    return usevoxels && vox_isavailable(tiletovox[tilenume]);
 }
 
 int32_t md_defineframe(int32_t modelid, const char *framename, int32_t tilenume,

@@ -1,4 +1,4 @@
-// Modified for the EDuke32 Metal beta on 2026-12-25.
+// Modified for the EDuke32 Metal beta on 2026-12-25, 2027-01-02.
 
 //------------------------------------- MD2/MD3 LIBRARY BEGINS -------------------------------------
 
@@ -179,19 +179,26 @@ static void nullskintexids(GLuint texid)
     }
 }
 
+static void clearvoxeltexture(GLuint &id)
+{
+    if (!id)
+        return;
+
+    // GL unbinds a deleted texture on every unit. Reflect that in Build's
+    // state cache before the driver can return the same name again.
+    glDeleteTextures(1, &id);
+    for (auto &state : gl.state)
+        if (state.items && (GLuint)inthash_find(&state, GL_TEXTURE_2D) == id)
+            inthash_add(&state, GL_TEXTURE_2D, 0, 1);
+    id = 0;
+}
+
 static void clearvoxelskin(voxmodel_t *v)
 {
-    for (int j=0; j<MAXPALOOKUPS; j++)
-        if (v->texid[j])
-        {
-            glDeleteTextures(1, &v->texid[j]);
-            v->texid[j] = 0;
-        }
-    if (v->texid8bit)
-    {
-        glDeleteTextures(1, &v->texid8bit);
-        v->texid8bit = 0;
-    }
+    if (v->texid)
+        for (int j=0; j<MAXPALOOKUPS; j++)
+            clearvoxeltexture(v->texid[j]);
+    clearvoxeltexture(v->texid8bit);
 }
 
 void clearskins(int32_t type)

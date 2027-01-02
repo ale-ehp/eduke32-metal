@@ -15,7 +15,7 @@ VOXELS = r"""
 int checkVoxelResources()
 {
     static int allocs, deletes, uploads, width, height;
-    static GLuint bound;
+    static GLuint bound, unit, other[3], bindCount[3];
     static unsigned char pixels[32];
 
     buildgl_resetStateAccounting();
@@ -24,8 +24,22 @@ int checkVoxelResources()
         *ids = 41;
         ++allocs;
     };
-    glad_glDeleteTextures = [](GLsizei, GLuint const *) { ++deletes; bound = 0; };
-    glBindTexture = [](GLenum, GLuint id) { bound = id; };
+    glad_glDeleteTextures = [](GLsizei n, GLuint const *ids) {
+        if (n != 1) abort();
+        ++deletes;
+        for (auto &id : other)
+            if (id == ids[0]) id = 0;
+        bound = other[unit];
+    };
+    glad_glActiveTexture = [](GLenum name) {
+        unit = name - GL_TEXTURE0;
+        if (unit >= 3) abort();
+        bound = other[unit];
+    };
+    glBindTexture = [](GLenum, GLuint id) {
+        ++bindCount[unit];
+        other[unit] = bound = id;
+    };
     glTexParameteri = [](GLenum, GLenum, GLint) {};
     glTexParameterf = [](GLenum, GLenum, GLfloat) {};
     glTexImage2D = [](GLenum, GLint, GLint, GLsizei w, GLsizei h, GLint, GLenum format,
@@ -78,7 +92,71 @@ int checkVoxelResources()
         return 43;
     voxmodels[7] = nullptr;
     rendmode = REND_CLASSIC;
-    return vox_isavailable(7) ? 0 : 44;
+    if (!vox_isavailable(7))
+        return 44;
+
+    // Model definitions can also point at KVX. A registered frame without
+    // vertex data cannot take the place of the ART tile or its shadow.
+    rendmode = REND_POLYMER;
+    usemodels = usevoxels = mdinited = 1;
+    model.mdnum = 1;
+    static mdmodel_t *slots[1];
+    models = slots;
+    models[0] = (mdmodel_t *)&model;
+    nextmodelid = 1;
+    tile2model[228].modelid = tile2model[228].nexttile = -1;
+    tiletovox[228] = -1;
+    if (md_defineframe(0, "vox", 228, 0, 0.f, 0) || tilehasmodelorvoxel(228, 0))
+        return 60;
+    model.vbo = 42;
+    if (!tilehasmodelorvoxel(228, 0))
+        return 61;
+    model.vboindex = 0;
+    if (tilehasmodelorvoxel(228, 0))
+        return 62;
+    rendmode = REND_POLYMOST;
+    if (!tilehasmodelorvoxel(228, 0))
+        return 63;
+    rendmode = REND_POLYMER;
+
+    // Deleting an atlas unbinds it from every unit. A different texture
+    // on unit 2 must keep its binding when the deleted name is reused.
+    static GLuint skins[MAXPALOOKUPS];
+    model.texid = skins;
+    buildgl_activeTexture(GL_TEXTURE1);
+    buildgl_bindTexture(GL_TEXTURE_2D, 41);
+    buildgl_activeTexture(GL_TEXTURE2);
+    buildgl_bindTexture(GL_TEXTURE_2D, 73);
+    buildgl_activeTexture(GL_TEXTURE0);
+    gltexinvalidatetype(INVALIDATE_ALL);
+    if (bound || other[1] || other[2] != 73 || model.texid8bit || deletes != 1)
+        return 64;
+    if (voxbindtexture(&model, 0, true) != 41 || bound != 41 || allocs != 2 || uploads != 4)
+        return 65;
+    buildgl_activeTexture(GL_TEXTURE1);
+    buildgl_bindTexture(GL_TEXTURE_2D, 41);
+    if (bound != 41)
+        return 66;
+    buildgl_activeTexture(GL_TEXTURE2);
+    buildgl_bindTexture(GL_TEXTURE_2D, 73);
+    if (bound != 73 || bindCount[2] != 1)
+        return 67;
+
+    static int freed;
+    glad_glDeleteBuffers = [](GLsizei n, GLuint const *ids) {
+        for (int i = 0; i < n; ++i)
+            if (ids[i]) ++freed;
+    };
+    model.vbo = 0;
+    model.vboindex = 43;
+    model.vbonormals = 44;
+    voxvbofree(&model);
+    voxvbofree(&model);
+    if (freed != 2 || model.vbo || model.vboindex || model.vbonormals)
+        return 68;
+    models = nullptr;
+    nextmodelid = 0;
+    return 0;
 }
 """
 
@@ -137,8 +215,40 @@ int checkBarrel()
         if (barrel.picnum != 7 || !(barrel.clipdist & TSPR_FLAGS_SLAB) ||
             (barrel.cstat & CSTAT_SPRITE_ALIGNMENT) != CSTAT_SPRITE_ALIGNMENT_FACING)
             return 56+enabled;
+        // A sprite removed by the parental filter has no spriteext entry.
+        tspritetype removed{};
+        removed.owner = -1;
+        removed.picnum = 764;
+        JAnalyzeSprites(&removed);
+        if (removed.picnum != 764 || removed.clipdist || removed.cstat)
+            return 70+enabled;
         voxmodels[7] = nullptr;
     }
+
+    // A replacement disabled on this sprite must still leave the gun
+    // barrel in its wall-aligned ART orientation.
+    static mdmodel_t *slots[1];
+    voxmodel_t kvx{};
+    kvx.mdnum = 1;
+    kvx.vbo = 42;
+    kvx.vboindex = 43;
+    kvx.qcnt = 2;
+    kvx.scale = kvx.bscale = 1.f;
+    models = slots;
+    models[0] = (mdmodel_t *)&kvx;
+    nextmodelid = usemodels = mdinited = 1;
+    tile2model[764].modelid = tile2model[764].nexttile = -1;
+    if (md_defineframe(0, "vox", 764, 0, 0.f, 0))
+        return 72;
+    tspritetype hidden{};
+    hidden.owner = 0;
+    hidden.picnum = 764;
+    spriteext[0].flags = SPREXT_NOTMD;
+    JAnalyzeSprites(&hidden);
+    if ((hidden.cstat & CSTAT_SPRITE_ALIGNMENT) != CSTAT_SPRITE_ALIGNMENT_WALL)
+        return 73;
+    models = nullptr;
+    nextmodelid = 0;
     return 0;
 }
 """

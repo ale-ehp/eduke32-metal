@@ -1060,6 +1060,10 @@ short rotang = 0;
 void
 JAnalyzeSprites(tspriteptr_t tspr)
 {
+    // The parental filter marks removed sprites with owner = -1.
+    if ((unsigned)tspr->owner >= MAXSPRITES || (unsigned)tspr->picnum >= MAXTILES)
+        return;
+
     rotang += 4;
     if (rotang > 2047)
         rotang = 0;
@@ -1068,11 +1072,11 @@ JAnalyzeSprites(tspriteptr_t tspr)
     // Take care of autosizing
     DoAutoSize(tspr);
 
+    bool const allowModel = !(spriteext[tspr->owner].flags & SPREXT_NOTMD);
 #ifdef USE_OPENGL
-    if (videoGetRenderMode() >= REND_POLYMOST && md_tilehasmodel(tspr->picnum, 0) >= 0 && usemodels) return;
+    if (allowModel && tilehasrenderablemodel(tspr->picnum, tspr->pal))
+        return;
 #endif
-
-    Bassert((unsigned)tspr->owner < MAXSPRITES);
 
     // The gun barrel uses its voxel even when the SW voxel option is off.
     // Its flat ART replacement needs wall alignment to point along the gun.
@@ -1081,7 +1085,7 @@ JAnalyzeSprites(tspriteptr_t tspr)
         return;
 
     int const id = aVoxelArray[tspr->picnum].Voxel;
-    if (usevoxels && !(spriteext[tspr->owner].flags & SPREXT_NOTMD) && vox_isavailable(id))
+    if (usevoxels && allowModel && vox_isavailable(id))
     {
         tspr->picnum = id;
         tspr->clipdist |= TSPR_FLAGS_SLAB;

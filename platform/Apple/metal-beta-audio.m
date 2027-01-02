@@ -28,7 +28,7 @@ static NSArray<NSDictionary *> *playbackOutputs(void)
     return outputs;
 }
 
-BOOL EDuke32ChooseAudioOutput(NSURL *support, BOOL showChoice)
+EDuke32AudioChoice EDuke32ChooseAudioOutput(NSURL *support, BOOL showChoice)
 {
     unsetenv("EDUKE32_AUDIO_DISABLED");
     NSURL *prefs = [support URLByAppendingPathComponent:@"Audio Output.plist"];
@@ -44,17 +44,17 @@ BOOL EDuke32ChooseAudioOutput(NSURL *support, BOOL showChoice)
         if (uid && edukeAudioQueueRate(edukeAudioOutputForUID((__bridge CFStringRef)uid)))
         {
             setenv("EDUKE32_AUDIO_OUTPUT_UID", uid.UTF8String, 1);
-            return YES;
+            return EDuke32AudioReady;
         }
         if (!uid && systemOutputSupported)
         {
             unsetenv("EDUKE32_AUDIO_OUTPUT_UID");
-            return YES;
+            return EDuke32AudioReady;
         }
     }
 
     if (!EDuke32PrepareLauncherDialog())
-        return NO;
+        return EDuke32AudioCancelled;
     NSArray<NSDictionary *> *outputs = playbackOutputs();
     NSAlert *alert = [NSAlert new];
     alert.messageText = @"EDuke32 playback output";
@@ -64,10 +64,8 @@ BOOL EDuke32ChooseAudioOutput(NSURL *support, BOOL showChoice)
         [alert addButtonWithTitle:@"Play Without Audio"];
         [alert addButtonWithTitle:@"Cancel"];
         if ([alert runModal] != NSAlertFirstButtonReturn)
-            return NO;
-        unsetenv("EDUKE32_AUDIO_OUTPUT_UID");
-        setenv("EDUKE32_AUDIO_DISABLED", "1", 1);
-        return YES;
+            return EDuke32AudioCancelled;
+        return EDuke32AudioPlaySilent;
     }
 
     alert.informativeText = @"Choose where EDuke32 plays music and sound effects. macOS audio settings stay the same. Hold Option at launch to change this choice.";
@@ -85,7 +83,7 @@ BOOL EDuke32ChooseAudioOutput(NSURL *support, BOOL showChoice)
     [alert addButtonWithTitle:@"Use This Output"];
     [alert addButtonWithTitle:@"Cancel"];
     if ([alert runModal] != NSAlertFirstButtonReturn)
-        return NO;
+        return EDuke32AudioCancelled;
 
     uid = picker.selectedItem.representedObject;
     if (![@{@"DeviceUID": uid ?: @""} writeToURL:prefs error:nil])
@@ -93,11 +91,11 @@ BOOL EDuke32ChooseAudioOutput(NSURL *support, BOOL showChoice)
         NSAlert *failure = [NSAlert new];
         failure.messageText = @"Could not save the audio output choice.";
         [failure runModal];
-        return NO;
+        return EDuke32AudioCancelled;
     }
     if (uid)
         setenv("EDUKE32_AUDIO_OUTPUT_UID", uid.UTF8String, 1);
     else
         unsetenv("EDUKE32_AUDIO_OUTPUT_UID");
-    return YES;
+    return EDuke32AudioReady;
 }

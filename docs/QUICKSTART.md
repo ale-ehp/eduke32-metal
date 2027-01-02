@@ -80,7 +80,7 @@ The **Game** row shows the active profile. **Choose Game…** lists registered g
 
 The beta plays music and sound effects through Core Audio. To select an output, quit the game, hold **Option (⌥)** while opening the app, and choose **Audio Output…**. The beta remembers the choice across games and leaves the macOS output setting alone. Select the default output to follow macOS on subsequent launches. When you open the app bundle, playback on devices with both output and input uses an output-only queue and does not request microphone access.
 
-If the launcher finds no compatible output, select **Play Without Audio** to continue for that session.
+If the launcher finds no compatible output, **Play Without Audio** starts a silent session, including from the **Audio Output…** menu. **Cancel** closes the dialog without starting a game. Selecting a working device from that menu saves it for the next launch.
 
 ## Gatekeeper
 

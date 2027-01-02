@@ -425,8 +425,9 @@ static int launchGame(int argc, char **argv, BOOL optionHeld, BOOL helper, NSDic
                 [extra addObject:arg];
         }
 
-        // These modes finish in the launcher and never replace it with an engine.
-        allowDialogs = helper || chooseFromSetup || showDependencies || chooseAudio;
+        // Audio Output can also start a silent session. Keep its AppKit work
+        // in the helper so the process that calls execv has no NSApplication.
+        allowDialogs = helper || chooseFromSetup || showDependencies;
         if (selection)
         {
             explicitURL = [NSURL fileURLWithPath:selection[@"Archive"]];
@@ -456,6 +457,7 @@ static int launchGame(int argc, char **argv, BOOL optionHeld, BOOL helper, NSDic
         }
 
         NSURL *runtime = nil;
+        BOOL silent = [selection[@"Silent"] boolValue];
         if (!chooseFromSetup)
         {
             int dependencyStatus;
@@ -463,13 +465,13 @@ static int launchGame(int argc, char **argv, BOOL optionHeld, BOOL helper, NSDic
                                                        showDependencies, checkDependencies, &dependencyStatus);
             if (!runtime || showDependencies || checkDependencies)
                 return dependencyStatus;
-            if ([selection[@"Silent"] boolValue])
+            if (!silent)
             {
-                unsetenv("EDUKE32_AUDIO_OUTPUT_UID");
-                setenv("EDUKE32_AUDIO_DISABLED", "1", 1);
+                EDuke32AudioChoice result = EDuke32ChooseAudioOutput(support, chooseAudio);
+                if (result == EDuke32AudioCancelled || (chooseAudio && result == EDuke32AudioReady))
+                    return 0;
+                silent = result == EDuke32AudioPlaySilent;
             }
-            else if (!EDuke32ChooseAudioOutput(support, chooseAudio) || chooseAudio)
-                return 0;
         }
 
         NSDictionary *saved = [NSDictionary dictionaryWithContentsOfURL:prefs];
@@ -519,7 +521,7 @@ static int launchGame(int argc, char **argv, BOOL optionHeld, BOOL helper, NSDic
             // Return choices only. The original process rechecks the bundle,
             // audio device and archive before writing the game profile.
             NSDictionary *reply = @{@"Archive":cfg[@"Archive"], @"Setup":@(forceSetup),
-                                    @"Silent":@(getenv("EDUKE32_AUDIO_DISABLED") != NULL)};
+                                    @"Silent":@(silent)};
             NSData *data = [NSJSONSerialization dataWithJSONObject:reply options:0 error:nil];
             return data && fwrite(data.bytes, 1, data.length, stdout) == data.length ? 0 : 2;
         }
@@ -567,6 +569,11 @@ static int launchGame(int argc, char **argv, BOOL optionHeld, BOOL helper, NSDic
                 [arguments addObject:@"-setup"];
         }
         [arguments addObjectsFromArray:extra];
+        if (silent)
+        {
+            unsetenv("EDUKE32_AUDIO_OUTPUT_UID");
+            setenv("EDUKE32_AUDIO_DISABLED", "1", 1);
+        }
         setenv("EDUKE32_METAL_BETA_FIXED_GAME", "1", 1);
         setenv("EDUKE32_METAL_BETA_ACTIVE_GAME", game.UTF8String, 1);
         setenv("EDUKE32_METAL_BETA_ACTIVE_ARCHIVE", archive.fileSystemRepresentation, 1);

@@ -17,10 +17,15 @@ PROBE = r'''
 #import <AppKit/AppKit.h>
 #include <unistd.h>
 
+static BOOL audioHelper;
+
 static int checkHandoff(const char *file, char *const argv[])
 {
     if (NSApp != nil || !file || !argv[0] || !getenv("EDUKE32_METAL_BETA_LAUNCHER"))
         _exit(10);
+    if (getenv("TEST_AUDIO") && (strcmp(getenv("TEST_AUDIO"), "silent") ||
+        !getenv("EDUKE32_AUDIO_DISABLED") || getenv("EDUKE32_AUDIO_OUTPUT_UID")))
+        _exit(13);
     if (getenv("TEST_CHOICE"))
     {
         BOOL setup = NO;
@@ -44,11 +49,23 @@ NSURL *EDuke32CheckDependencies(NSURL *bundle, NSURL *support, BOOL show, BOOL t
     return bundle;
 }
 
-BOOL EDuke32ChooseAudioOutput(NSURL *support, BOOL show)
+EDuke32AudioChoice EDuke32ChooseAudioOutput(NSURL *support, BOOL show)
 {
-    if (allowDialogs && getenv("TEST_CHOICE"))
-        setenv("EDUKE32_AUDIO_DISABLED", "1", 1);
-    return !show;
+    char const *response = getenv("TEST_AUDIO");
+    if (response)
+    {
+        if (!show) _exit(14);
+        if (!allowDialogs)
+        {
+            EDuke32PrepareLauncherDialog();
+            return EDuke32AudioCancelled;
+        }
+        if (!audioHelper) _exit(15);
+        if (!strcmp(response, "cancel")) return EDuke32AudioCancelled;
+        if (!strcmp(response, "silent")) return EDuke32AudioPlaySilent;
+        return EDuke32AudioReady;
+    }
+    return allowDialogs && getenv("TEST_CHOICE") ? EDuke32AudioPlaySilent : EDuke32AudioReady;
 }
 
 int main(int argc, char **argv)
@@ -57,6 +74,11 @@ int main(int argc, char **argv)
     {
         if (argc > 1 && !strcmp(argv[1], "--dialog"))
         {
+            if (getenv("TEST_AUDIO"))
+            {
+                audioHelper = YES;
+                return launcher_main(argc, argv);
+            }
             // Substitute a selection for a click in the child process. The
             // real helper writes the reply and the parent validates it.
             char *choice = getenv("TEST_CHOICE");
@@ -233,6 +255,15 @@ def main():
         if plistlib.loads(prefs.read_bytes())["Game"] != "DukeNukem3D":
             raise RuntimeError("The selection did not reach the engine process")
         print("PASS dialog handoff, setup and silent choices, cancellation preserves the profile")
+
+        # A normal return from launcher_main is tagged 20 by the probe.
+        # Only the silent choice should reach the engine, which exits with 0.
+        for choice, expected in (("saved", 20), ("cancel", 20), ("silent", 0)):
+            audio = dict(env, TEST_AUDIO=choice, EDUKE32_AUDIO_OUTPUT_UID="stale")
+            result = subprocess.run([probe, "--handoff", "--audio-output"], env=audio, cwd=root, timeout=30)
+            if result.returncode != expected:
+                raise RuntimeError(f"Audio Output {choice}: unexpected handoff, status {result.returncode}")
+        print("PASS Audio Output handoff after save, cancel and Play Without Audio")
 
         if args.sw_grp:
             source = args.sw_grp.resolve(strict=True)

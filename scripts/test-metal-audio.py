@@ -205,6 +205,24 @@ int checkLoop()
         if (MV_ParseVorbisLoopPoint(tag) >= 0)
             return 63;
 
+    // A real zero starts a loop. A NUL followed by extra bytes must not
+    // turn the same prefix into a valid tag. Supply the packet byte count.
+    VoiceNode tagVoice{};
+    char entry[] = "LOOP_START=0\0bad";
+    char *entries[] = { entry };
+    int length = sizeof(entry) - 1;
+    vorbis_comment comments{};
+    comments.comments = 1;
+    comments.user_comments = entries;
+    comments.comment_lengths = &length;
+    MV_GetVorbisCommentLoops(&tagVoice, &comments);
+    if (tagVoice.Loop.Size)
+        return 64;
+    length = sizeof("LOOP_START=0") - 1;
+    MV_GetVorbisCommentLoops(&tagVoice, &comments);
+    if (!tagVoice.Loop.Size || tagVoice.Loop.Start != nullptr)
+        return 65;
+
     VoiceNode voice{};
     auto stream = Xaligned_calloc(16, 1, sizeof(vorbis_data));
     voice.rawdataptr = stream;
@@ -230,6 +248,8 @@ def instrument(name, text, sw):
     if name == "vorbis":
         start = "static playbackstatus MV_GetNextVorbisBlock(VoiceNode *voice)"
         end = "int MV_PlayVorbis3D(char *ptr,"
+        # The comment test has no decoder. Give it a known stream length.
+        text = replace_once(text, "ov_pcm_total(&vd->vf, -1)", "ogg_int64_t{8820}")
         text = replace_once(text, start, LOOP + start)
         return replace_once(text, end, LOOP_CHECK + end)
     if name == "xmp":

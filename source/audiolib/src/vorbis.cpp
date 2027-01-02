@@ -82,7 +82,10 @@ static void MV_GetVorbisCommentLoops(VoiceNode *voice, vorbis_comment *vc)
         {
             const char *value = Bstrchr(entry, '=');
 
-            if (!value)
+            // The packet stores a byte count. An embedded NUL must not turn
+            // a longer comment into a valid numeric prefix such as LOOP_START=0.
+            if (!value || !vc->comment_lengths || vc->comment_lengths[comment] < 0 ||
+                Bstrlen(entry) != (size_t)vc->comment_lengths[comment])
                 continue;
 
             const size_t field = value - entry;

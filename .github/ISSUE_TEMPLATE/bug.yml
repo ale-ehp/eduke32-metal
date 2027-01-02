@@ -13,7 +13,7 @@ body:
     attributes:
       label: Beta version or commit
       description: Hold Option at launch and open Dependencies for the build number and runtime ID.
-      placeholder: 0.1.23 Beta, build 24
+      placeholder: 0.1.24 Beta, build 25
     validations:
       required: true
   - type: input
